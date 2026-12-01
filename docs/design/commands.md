@@ -18,7 +18,7 @@ Common resources are generated before the loop using a similar process. They use
 
 ## `octoba relay <subject>=<message>...`
 
-Takes one or more `<subject>=<message>` pairs as arguments. `<subject>` is the NATS subject that will publish `<message>`. `<message>` should be a JSON value or empty. `<subject>=` is a valid argument. Valid non-empty message objects are published. Empty message values are ignored. If one message is invalid JSON `octoba relay` errors and publishes nothing.
+Takes one or more `<subject>=<message>` pairs as arguments. `<subject>` is the NATS subject that will publish `<message>`. `<message>` should be a UTF-8 JSON value or empty. `<subject>=` is a valid argument. Valid non-empty JSON values are published. Empty JSON values are ignored. If one message is invalid JSON `octoba relay` errors and publishes nothing.
 
 ## `octoba webhooks <config>`
 
