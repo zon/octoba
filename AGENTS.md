@@ -1,3 +1,5 @@
+Read the [README](README.md) before starting any work.
+
 ## Zpecs
 
 * [Milestones](docs/milestones.md) - High level objectives
