@@ -28,14 +28,29 @@ tag: string
 An object defining an Argo Workflow invoked following a message.
 
 ```yaml
-image: <image>    # overrides the default image
-command: [string] # workflow command
-args: [string]    # workflow args
+image: <image>           # overrides the default image
+command: [string]        # workflow command
+args: [string]           # workflow args
+out: [string | <output>] # output subjects or objects
 ```
 
 ### Input Mapping
 
 Strings within workflow objects may contain input mapping. `{{subject}}`, `{{headers}}`, or `{{body.order.total}}` for example. These values come from the NATS message.
+
+### Output
+
+When workflows complete they send messages to NATS subjects mapped to a file path. The file path is calculated matching the subject. An environment variable is also created containing the output file path. A subject of `review.created` would result in an env var named `OUTPUT_REVIEW_CREATED` containing the path `/outputs/review-created.json`.
+
+Output can be an object instead of a string. Output objects can override the env var or file path. Workflows will fail if declaired output is empty. Output objects can make output optional or provide a default value:
+
+```yaml
+subject: string
+env: string
+file: string
+default: string
+optional: bool
+```
 
 ## Event Sources
 
