@@ -16,6 +16,10 @@ Loops through every `.octoba/*.yaml` config file and:
 
 Common resources are generated before the loop using a similar process. They use use `app.kubernetes.io/component: common` instead of `app.kubernetes.io/instance`.
 
+## `octoba relay`
+
+Takes workflow input, validates it, and publishes to NATS subjects.
+
 ## `octoba webhooks <config>`
 
 Start Octoba as a webhook gateway. This service handles webhook requests and relays them as [CloudEvents](https://github.com/cloudevents/spec) to NATS subjects. One gateway can handle webhooks for a whole cluster.

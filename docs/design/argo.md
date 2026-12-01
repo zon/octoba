@@ -1,0 +1,22 @@
+# Argo Design
+
+How Octoba integrates with Argo Workflows and Events.
+
+## Input
+
+`octoba apply` generates for each workflow in the Octoba namespace:
+
+* An EventSource subscribed to a NATS subject
+* A Sensor responding to the event that triggers an Argo Workflow
+* A WorkflowTemplate defining the workflow
+* A ServiceAccount for the sensor
+* ClusterRole and RoleBinding allowing the sensor to create list and get workflows
+
+A NATS JetStream EventBus is created in the Octoba namespace if none already exists.
+
+## Output
+
+`octoba apply` creates workflow templates with two steps:
+
+* A step that performs work from config
+* A [relay](./commands.md#octoba-relay) step that publishes it's input to NATS
