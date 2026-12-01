@@ -10,9 +10,9 @@ events:
   <subject>: <workflow>
 ```
 
-* `<image>` defines the default container image used by each workflow
-* `<triggers>` maps NATS subjects to external event sources
-* `<events>` maps NATS subjects to workflows
+* `<image>` defines the default container [image](#image) used by each workflow
+* `<triggers>` maps NATS subjects to external [event sources](#event-sources)
+* `<events>` maps NATS subjects to [workflows](#workflows)
 
 ## Image
 
@@ -42,7 +42,9 @@ Strings within workflow objects may contain input mapping. `{{subject}}`, `{{hea
 
 When workflows complete they send messages to NATS subjects mapped to a file path. The file path is calculated matching the subject. An environment variable is also created containing the output file path. A subject of `review.created` would result in an env var named `OUTPUT_REVIEW_CREATED` containing the path `/outputs/review-created.json`.
 
-Output can be an object instead of a string. Output objects can override the env var or file path. Workflows will fail if declaired output is empty. Output objects can make output optional or provide a default value:
+Workflows will fail if a declaired output is empty. A failed workflows sends none of it's output.
+
+Output can be an object instead of a string. Output objects can override the env var or file path. Output objects can make output optional or provide a default value:
 
 ```yaml
 subject: string

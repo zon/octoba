@@ -13,3 +13,5 @@ Loops through every `.octoba/*.yaml` config file and:
 * Applies the updated resource set
 
 `<config>` is the config file name minus it's extension. `<repo>` is the base name of the Git repo origin.
+
+Common resources are generated before the loop using a similar process. They use use `app.kubernetes.io/component: common` instead of `app.kubernetes.io/instance`.
