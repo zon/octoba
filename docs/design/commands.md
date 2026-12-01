@@ -16,15 +16,9 @@ Loops through every `.octoba/*.yaml` config file and:
 
 Common resources are generated before the loop using a similar process. They use use `app.kubernetes.io/component: common` instead of `app.kubernetes.io/instance`.
 
-## `octoba relay <messages>`
+## `octoba relay <subject>=<message>...`
 
-Takes a `<messages>` JSON string in this format:
-
-```yaml
-<subject>: <message>
-```
-
-`<subject>` is the NATS subject that will publish `<message>`. `<message>` should be a JSON object or empty. Valid non-empty message objects are published. Empty message values are ignored. If even one message is invalid JSON `octoba relay` errors and publishes nothing.
+Takes one or more `<subject>=<message>` pairs as arguments. `<subject>` is the NATS subject that will publish `<message>`. `<message>` should be a JSON value or empty. `<subject>=` is a valid argument. Valid non-empty message objects are published. Empty message values are ignored. If one message is invalid JSON `octoba relay` errors and publishes nothing.
 
 ## `octoba webhooks <config>`
 

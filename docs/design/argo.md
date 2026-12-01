@@ -21,4 +21,4 @@ A NATS JetStream EventBus is created in the Octoba namespace if none already exi
 * A step that performs work from config
 * A [relay](./commands.md#octoba-relay) step that publishes it's input to NATS
 
-The work step includes output parameters that match the Octoba workflow config. The relay step takes the work output as input. The Argo integration enforces required parameters and defaults. `octoba relay` only publishes what it is given.
+The work step includes output parameters that match the Octoba workflow config. An empty dir is mounted at `/outputs`. The relay step takes the work output as input. The Argo integration enforces required parameters and defaults. `octoba relay` only publishes what it is given.

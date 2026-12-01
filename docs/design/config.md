@@ -37,9 +37,7 @@ Strings within workflow objects may contain input mapping. `{{subject}}`, `{{hea
 
 ### Output
 
-When workflows complete they send messages to NATS subjects mapped to a file path. The file path is calculated matching the subject. An environment variable is also created containing the output file path. A subject of `review.created` would result in an env var named `OUTPUT_REVIEW_CREATED` containing the path `/outputs/review-created.json`.
-
-Workflows will fail if a declaired output is empty. A failed workflows sends none of it's output.
+When workflows complete they send messages to NATS subjects mapped to a file path. The file path is calculated matching the subject. An environment variable is also created containing the output file path. A subject of `review.created` would result in an env var named `OUTPUT_REVIEW_CREATED` containing the path `/outputs/review-created.json`. Output env vars replace non-alpha-numeric values with `_` and upper case letters.
 
 Output can be an object instead of a string. Output objects can override the env var or file path. Output objects can make output optional or provide a default value:
 
