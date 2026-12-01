@@ -4,14 +4,11 @@
 
 ```yaml
 image: <image>
-triggers:
-  <subject>: <event-source>
 events:
   <subject>: <workflow>
 ```
 
 * `<image>` defines the default container [image](#image) used by each workflow
-* `<triggers>` maps NATS subjects to external [event sources](#event-sources)
 * `<events>` maps NATS subjects to [workflows](#workflows)
 
 ## Image
@@ -36,7 +33,7 @@ out: [string | <output>] # output subjects or objects
 
 ### Input Mapping
 
-Strings within workflow objects may contain input mapping. `{{subject}}`, `{{headers}}`, or `{{body.order.total}}` for example. These values come from the NATS message.
+Strings within workflow objects may contain input mapping. `{{subject}}`, `{{headers}}`, or `{{body.order.total}}` for example. These values come from the NATS message and assume the message is a JSON object.
 
 ### Output
 
@@ -53,19 +50,3 @@ file: string
 default: string
 optional: bool
 ```
-
-## Event Sources
-
-Configures an external event source.
-
-### GitHub
-
-Creates a web hook event source that can be integrated with GitHub.
-
-```yaml
-github:
-  repo: <repo-path>
-  events: [<gh-event-type>]
-```
-
-Event types are appended to the trigger subject. A `push` event mapped to the trigger subect `repo` will send to the `repo.push` subject for example.
