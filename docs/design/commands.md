@@ -15,3 +15,11 @@ Loops through every `.octoba/*.yaml` config file and:
 `<config>` is the config file name minus it's extension. `<repo>` is the base name of the Git repo origin.
 
 Common resources are generated before the loop using a similar process. They use use `app.kubernetes.io/component: common` instead of `app.kubernetes.io/instance`.
+
+## `octoba webhooks <config>`
+
+Start Octoba as a webhook gateway. This service handles webhook requests and relays them as [CloudEvents](https://github.com/cloudevents/spec) to NATS subjects. One gateway can handle webhooks for a whole cluster.
+
+Different event sources and types are filtered to different subjects. A GitHub push event from the `zon/octoba` repo sends a message to the `github.zon/octoba.push` NATS subject for example.
+
+The `<config>` argument is a path to a [webhooks config](./webhooks-config.md) file.
