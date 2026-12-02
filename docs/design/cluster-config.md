@@ -25,7 +25,11 @@ limits:
 
 `tls` enables TLS. The client verifies the server certificate with `ca.crt`.
 
-`stream` names the JetStream stream that carries application messages. The operator creates it with subjects that cover every workflow trigger, output subject, and webhook subject. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it. A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
+`stream` names the JetStream stream that carries application messages. The operator creates it. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
+
+A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
+
+`octoba apply` adds missing workflow trigger and output subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects, because another config may use the same subject and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject, including when another stream already captures it. The cluster credential must allow stream updates.
 
 The stream must use `limits` retention. The dispatcher acknowledges a message after it creates the Workflow. `octoba work` then fetches the message by sequence. `max_age` must exceed the longest time a Workflow may wait to start. `octoba bootstrap` checks the retention setting.
 
