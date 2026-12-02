@@ -6,6 +6,7 @@
 namespace: string       # required
 octobaNamespace: string
 image: <image>
+deadLetter: <subject | <dead-letter>> # default for every workflow
 workflows:
   <subject-pattern>: <workflow>
 ```
@@ -13,6 +14,7 @@ workflows:
 * `namespace` - Sets the namespace the workflows run in
 * `octobaNamespace` - Where to find the cluster-wide Octoba namespace. The dispatcher lives here. Defaults to `octoba`. All config files must use the same value.
 * `<image>` - Defines the default container [image](#image) used by each workflow
+* `deadLetter` - Sets where to publish messages that a workflow cannot process. See [Dead Letter](dead-letter.md)
 * `<workflows>` - Maps a NATS subject pattern to a [workflow](#workflows)
 
 ## Image
@@ -24,6 +26,17 @@ repository: string # required
 tag: string
 ```
 
+## Dead Letter
+
+`deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `null` to disable it. A string is shorthand for `{subject: <string>}`.
+
+```yaml
+subject: string   # required
+attempts: integer # default: 5 for dispatch, 1 for work
+```
+
+`subject` must be a literal subject. It cannot use input mapping. `attempts` must be 1 or more. See [Dead Letter](dead-letter.md).
+
 ## Workflows
 
 An object defining an Argo Workflow that a message triggers.
@@ -32,6 +45,7 @@ An object defining an Argo Workflow that a message triggers.
 name: string             # defaults to <file-name>-<subject-pattern>
 subjects: [string]       # additional subject patterns
 image: <image>           # overrides the default image
+deadLetter: <subject | <dead-letter> | null> # overrides the default
 command: [string]        # workflow command, required
 args: [string]           # workflow args
 out: [string | <output>] # output subjects or objects
@@ -49,7 +63,7 @@ A subject pattern may use `*` to match one token or `>` to match the rest.
 
 The workflow `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
 
-`octoba work` resolves the mapping at runtime. The `name`, `subjects`, and `image` fields cannot use input mapping.
+`octoba work` resolves the mapping at runtime. The `name`, `subjects`, `image`, and `deadLetter` fields cannot use input mapping.
 
 ### Output
 

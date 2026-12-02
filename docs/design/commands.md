@@ -25,7 +25,7 @@ Shared resources use `app.kubernetes.io/component: common` and have no `part-of`
 
 The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the config. `octoba apply` searches both namespaces for existing resources.
 
-After it applies the resources, `octoba apply` adds missing workflow trigger patterns and output subjects to the stream in the [cluster config](cluster-config.md).
+After it applies the resources, `octoba apply` adds missing workflow trigger patterns, output subjects, and dead-letter subjects to the stream in the [cluster config](cluster-config.md). It rejects a dead-letter subject with a wildcard, input mapping, or a match for one of its own workflow's trigger patterns.
 
 * `--context` - Target this Kubernetes context
 * `--repo` - Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
@@ -78,7 +78,7 @@ Runs the cluster-wide dispatcher service. It uses `nats.stream` from the [cluste
 
 ## `octoba work`
 
-Runs one workflow step. [`octoba apply`](#octoba-apply) generates the WorkflowTemplate and work ConfigMap that run it. See [Work](work.md).
+Runs one workflow step. [`octoba apply`](#octoba-apply) generates the WorkflowTemplate and work ConfigMap that run it. See [Work](work.md) and [Dead Letter](dead-letter.md).
 
 Users do not normally run it by hand.
 
