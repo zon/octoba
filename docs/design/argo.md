@@ -4,15 +4,16 @@ How Octoba integrates with Argo Workflows and Events.
 
 ## Input
 
-`octoba apply` generates for each workflow in the Octoba namespace:
+Argo Events resources are shared within a config. `octoba apply` creates one EventSource and one Sensor per `.octoba/*.yaml` config in the Octoba namespace. Their names include the [normalized repository identifier](commands.md) and the config name.
 
-* An EventSource subscribed to a NATS subject
-* A Sensor responding to the event that triggers an Argo Workflow
-* A WorkflowTemplate defining the workflow
-* A ServiceAccount for the sensor
-* ClusterRole and RoleBinding allowing the sensor to create list and get workflows
+* The EventSource has one event for each subject in the config.
+* The Sensor has one dependency for each subject and one trigger for each workflow. Each trigger sets `conditions` to its subject dependency.
+
+The sensor ServiceAccount in the Octoba namespace and the ClusterRole are shared by every Sensor. A RoleBinding in each workflow namespace binds the ServiceAccount and lets the sensor create and read workflows there.
 
 A NATS JetStream EventBus is created in the Octoba namespace if none already exists. The EventSource uses the NATS connection from the [cluster config](cluster-config.md).
+
+The WorkflowTemplate is created per workflow in the namespace from the repository config. Its name includes the [normalized repository identifier](commands.md), config, and workflow names. The Sensor sets that namespace on each Workflow it submits and references the WorkflowTemplate there. The Workflow gets a generated name with the same parts.
 
 ## Output
 

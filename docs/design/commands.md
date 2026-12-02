@@ -4,7 +4,7 @@
 
 Reads the [cluster config](cluster-config.md) from the cluster. It then loops through every `.octoba/*.yaml` config file and:
 
-* Looks for existing resources labels matching:
+* Looks for existing resources with labels matching:
   * `app.kubernetes.io/managed-by: Octoba`
   * `app.kubernetes.io/part-of: <repo>`
   * `app.kubernetes.io/instance: <config>`
@@ -12,9 +12,13 @@ Reads the [cluster config](cluster-config.md) from the cluster. It then loops th
 * Deletes any existing resources not in the updated set
 * Applies the updated resource set
 
-`<config>` is the config file name minus it's extension. `<repo>` is the base name of the Git repo origin.
+`<config>` is the config file name minus its extension. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
-Common resources are generated before the loop using a similar process. They use use `app.kubernetes.io/component: common` instead of `app.kubernetes.io/instance`.
+`<normalized-path>` is the lowercased path of the Git repo origin, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation.
+
+Common resources are generated before the loop using a similar process. They use `app.kubernetes.io/component: common` instead of `app.kubernetes.io/instance`.
+
+Argo Events resources go to `octobaNamespace`. Workflow templates go to the namespace from the config. Each config gets one EventSource and one Sensor. Both namespaces are searched for existing resources.
 
 * `--context` - Target this Kubernetes context
 

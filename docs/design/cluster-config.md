@@ -4,7 +4,7 @@ Cluster config sets values shared by every Octoba component in a cluster.
 
 ## File
 
-`octoba bootstrap` creates the `cluster` ConfigMap in the target namespace. The ConfigMap holds the cluster config under the `cluster.yaml` key.
+`octoba bootstrap` creates the `cluster` ConfigMap in the Octoba namespace. The ConfigMap holds the cluster config under the `cluster.yaml` key.
 
 ```yaml
 nats:
