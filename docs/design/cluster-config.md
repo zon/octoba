@@ -12,6 +12,9 @@ nats:
   secret: nats                     # default: nats
   auth: basic                      # basic | token | credential | nkey
   tls: true
+limits:
+  natsPayload: 1M
+  argoOutput: 256Ki
 ```
 
 `url` holds one or more comma-separated NATS URLs.
@@ -21,6 +24,14 @@ nats:
 `auth` selects the authentication method. Omit it when the server does not require authentication.
 
 `tls` enables TLS. The client verifies the server certificate with `ca.crt`.
+
+`limits` values use Kubernetes quantity units.
+
+`limits.natsPayload` is the maximum NATS message payload. Defaults to the server's `max_payload`. Octoba uses the smaller of this value and the server's `max_payload`.
+
+`limits.argoOutput` is the per-message limit Octoba enforces for Argo output parameters. Defaults to `256Ki`. Argo fixes its script `result` limit at `256Ki`. The workflow size limit is configurable with `MAX_WORKFLOW_SIZE` and defaults to `1Mi`. Set `argoOutput` below that limit.
+
+The Argo EventBus has its own `maxPayload` setting for EventSource to Sensor messages. It does not affect the application NATS.
 
 `octoba bootstrap` writes `auth` and `tls` from the keys in the Secret.
 

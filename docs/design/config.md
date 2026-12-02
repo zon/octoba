@@ -41,16 +41,17 @@ Strings within workflow objects may contain input mapping. `{{subject}}`, `{{hea
 
 ### Output
 
-When workflows complete they send UTF-8 JSON messages to NATS subjects mapped to a file path. The file path is calculated matching the subject. An environment variable is also created containing the output file path. A subject of `review.created` would result in an env var named `OUTPUT_REVIEW_CREATED` containing the path `/outputs/review-created.json`. Output env vars replace non-alpha-numeric values with `_` and upper case letters. File paths replace non-alpha-numeric values with `-` and lower case letters.
+When workflows complete they send UTF-8 JSON messages to NATS subjects mapped to a file path. The file path is calculated matching the subject. An environment variable is also created containing the output file path. A subject of `review.created` would result in an env var named `OUTPUT_REVIEW_CREATED` containing the path `/outputs/review-created.json`. Output env vars replace non-alpha-numeric values with `_` and upper case letters. File paths replace non-alpha-numeric values with `-` and lower case letters. Each output also has an Argo parameter name. It is the file stem, using the same lower-case `-` rule.
 
-Output can be an object instead of a string. Output objects can override the env var or file path. Output objects can make output optional or provide a default value:
+Output can be an object instead of a string. Output objects can override the env var or file path. Output objects can provide a default value:
 
 ```yaml
 subject: string # required
 env: string
 file: string
 default: string
-optional: bool
 ```
 
-`out` strings and output object `subjects` can not be set with a mapped input value. `default` and `optional` match Argo Workflow parameter behavior. All workflow output is validated together. No messages are sent if a single output is invalid.
+`octoba apply` errors if two outputs produce the same Argo parameter name, environment variable, or file path. It rejects an output subject equal to the workflow's trigger subject.
+
+`out` strings and output object `subjects` can not be set with a mapped input value. `default` matches Argo Workflow parameter behavior. All workflow output is validated together. No messages are sent if a single output is invalid.

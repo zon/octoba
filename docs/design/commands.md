@@ -35,10 +35,20 @@ The referenced NATS Secret must already exist.
 * `--namespace | -n` - Target this Kubernetes namespace. Defaults to `octoba`
 * `--nats-url` - NATS URL
 * `--nats-secret` - Existing Secret holding NATS credentials and TLS files. Defaults to `nats`
+* `--nats-max-payload` - NATS maximum message payload. Defaults to the server value
+* `--argo-output-limit` - Argo output parameter limit. Defaults to 256Ki
 
 ## `octoba relay <subject>=<message>...`
 
-Takes one or more `<subject>=<message>` pairs as arguments. `<subject>` is the NATS subject that will publish `<message>`. `<message>` should be a UTF-8 JSON value or empty. `<subject>=` is a valid argument. Valid non-empty JSON values are published. Empty JSON values are ignored. If one message is invalid JSON `octoba relay` errors and publishes nothing.
+Takes one or more `<subject>=<message>` pairs as arguments. `<subject>` is the NATS subject that will publish `<message>`. `<message>` should be a UTF-8 JSON value or empty. `<subject>=` is a valid argument. Valid non-empty JSON values are published. Empty JSON values are ignored. If one message cannot be sent `octoba relay` errors and publishes nothing.
+
+`octoba relay` validates only that each message can be sent. It checks JSON syntax, that the subject can be published to, and that the message fits `limits.natsPayload` from the [cluster config](cluster-config.md). It does not validate a schema.
+
+## `octoba validate <subject>=<message>...`
+
+Takes the same arguments as `octoba relay` and does not publish. It checks only that each message can be sent, using the same JSON and subject checks. It also checks that the message fits the smaller of `limits.argoOutput` and `limits.natsPayload` from the [cluster config](cluster-config.md). It does not validate a schema. It uses the same NATS connection settings as `octoba relay`.
+
+Workflows can call it before writing output to predict whether the output fits.
 
 ## `octoba webhooks <config>`
 

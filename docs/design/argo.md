@@ -22,4 +22,4 @@ The WorkflowTemplate is created per workflow in the namespace from the repositor
 * A step that performs work from config
 * A [relay](./commands.md#octoba-relay) step that publishes it's input to NATS
 
-The work step includes output parameters that match the Octoba workflow config. An empty dir is mounted at `/outputs`. The relay step takes the work output as input. The Argo integration enforces required parameters and defaults. `octoba relay` only publishes what it is given.
+The work step includes output parameters that match the Octoba workflow config. The work step can call [`octoba validate`](./commands.md) before writing output to check it fits. An empty dir is mounted at `/outputs`. The relay step takes the work output as input. The Argo integration enforces required parameters and defaults. `octoba relay` only publishes what it is given.
