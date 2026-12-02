@@ -9,9 +9,11 @@ Reads every `.octoba/*.yaml` config file. It errors if they set different `octob
   * `app.kubernetes.io/part-of: <repo>`
   * `app.kubernetes.io/instance: <config>`
 * Generates updated Kubernetes resources from the config file
-* Errors if a generated resource already exists by name with a different or missing `part-of` label
+* Errors if a generated resource already exists by name with a different or missing `part-of` or `instance` label
 * Applies the updated resource set
 * Deletes any existing resources not in the updated set
+
+It adds stream subjects before it applies workflow resources. It applies every workflow resource before the dispatcher ConfigMap. It deletes removed resources after it updates the dispatcher ConfigMap.
 
 `<config>` is the config file name minus its extension. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
@@ -25,7 +27,9 @@ Shared resources use `app.kubernetes.io/component: common` and have no `part-of`
 
 The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the repository config. `octoba apply` searches both namespaces for existing resources.
 
-After it applies the resources, `octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream in the [cluster config](cluster-config.md). It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules.
+`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream in the [cluster config](cluster-config.md). It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules.
+
+It records the stream creation time and each workflow's activation sequence in the dispatcher ConfigMap. Existing workflows keep their sequence. New workflows start at the next stream sequence. See [Consumers](consumers.md#start-position).
 
 * `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
@@ -50,7 +54,11 @@ It does not delete:
 
 It does not remove stream subjects.
 
-`octoba delete` reads `.octoba/*.yaml` to find `octobaNamespace` and the workflow namespaces. It errors if the config files set conflicting `octobaNamespace` values. It deletes resources with `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. With `--config`, it also filters on `app.kubernetes.io/instance: <config>`. Without `--config`, it deletes every config file for the repository. It deletes the dispatcher ConfigMap first, then the remaining resources.
+`octoba delete` reads `.octoba/*.yaml` to find `octobaNamespace` and the workflow namespaces. It errors if the config files set conflicting `octobaNamespace` values. It deletes resources with `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. With `--config`, it also filters on `app.kubernetes.io/instance: <config>`. Without `--config`, it deletes every config file for the repository.
+
+It deletes the dispatcher ConfigMap first, then the remaining resources.
+
+The dispatcher deletes the consumer when it sees the ConfigMap deletion. If the dispatcher is not running, it deletes the consumer at its next start.
 
 * `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
@@ -60,10 +68,10 @@ It does not remove stream subjects.
 
 Creates the [cluster config](cluster-config.md) ConfigMap and the shared resources:
 
-* The cluster-wide dispatcher Deployment
+* The cluster-wide dispatcher Deployment. See [Consumers](consumers.md#active-dispatcher) for its replica and update strategy
 * The dispatcher ServiceAccount, ClusterRole, and RoleBinding in the Octoba namespace
 
-The referenced NATS Secret must already exist. The `--nats-stream` stream must exist and use `limits` retention. The command errors if the stream is missing or uses another retention policy.
+The referenced NATS Secret and `--nats-stream` stream must exist. The stream must meet the [cluster config](cluster-config.md#stream) requirements. The NATS server must be 2.10 or later. The command errors when a requirement fails.
 
 * `--context` — Target this Kubernetes context
 * `--namespace | -n` — Target this Kubernetes namespace. Defaults to `octoba`
@@ -71,6 +79,7 @@ The referenced NATS Secret must already exist. The `--nats-stream` stream must e
 * `--nats-secret` — Existing Secret holding NATS credentials and TLS files. Defaults to `nats`
 * `--nats-stream` — Name of the JetStream stream carrying application messages. Defaults to `octoba`
 * `--nats-max-payload` — NATS maximum message payload. Defaults to the server value
+* `--dispatch-timeout` — Terminal deadline for dispatch. Defaults to `1h`
 * `--image-repository` — Dispatcher image repository
 * `--image-tag` — Dispatcher image tag
 
@@ -82,7 +91,7 @@ Workflows can validate an output file before publishing it. [`octoba work`](#oct
 
 ## `octoba dispatcher`
 
-Runs the cluster-wide dispatcher service. It uses `nats.stream` from the [cluster config](cluster-config.md). [`octoba apply`](#octoba-apply) generates the ConfigMaps. See [Argo Workflows](argo.md#dispatcher) for the dispatch behavior.
+Runs the cluster-wide dispatcher service. It uses `nats.stream` from the [cluster config](cluster-config.md). [`octoba apply`](#octoba-apply) generates the ConfigMaps. See [Consumers](consumers.md) and [Argo Workflows](argo.md#dispatcher).
 
 ## `octoba work`
 
@@ -92,7 +101,7 @@ Users do not normally run it by hand.
 
 ## `octoba webhooks <config>`
 
-Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443 and the Service exposes port 443. It handles webhook requests and publishes each provider payload to `nats.stream`. It waits for the stream to store the message, then returns 202. It returns 503 when the stream does not store it. It verifies each request with the repo's GitHub webhook secret before publishing. It writes the payload as the NATS body and the webhook headers as NATS headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a GitHub retry within the stream duplicate window does not queue a second message. The dispatcher consumes the messages directly. One gateway can handle webhooks for a whole cluster.
+Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443 and the Service exposes port 443. It handles webhook requests and publishes each provider payload to `nats.stream`. It waits for the stream to store the message, then returns 202. It returns 503 when the stream does not store it. It verifies each request with the repo's GitHub webhook secret before publishing. It writes the payload as the NATS body and the webhook headers as NATS headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message. The dispatcher consumes the messages directly. One gateway can handle webhooks for a whole cluster.
 
 The gateway filters different webhook event types to different subjects. For example, a GitHub push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` NATS subject. The command adds any missing subjects to the stream in the [cluster config](cluster-config.md) before it deploys the gateway.
 

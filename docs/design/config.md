@@ -52,6 +52,8 @@ A subject pattern may use `*` to match one token or `>` to match the rest.
 
 `octoba apply` errors if two workflows produce the same name.
 
+Octoba records an activation sequence when it first applies a workflow. The workflow processes only messages published at or after that sequence. See [Consumers](consumers.md#start-position).
+
 ### Input Mapping
 
 The workflow `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.

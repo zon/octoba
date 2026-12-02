@@ -4,11 +4,13 @@ How Octoba dispatches messages and runs Argo Workflows.
 
 ## Dispatcher
 
-`octoba bootstrap` creates one cluster-wide dispatcher Deployment in the Octoba namespace. `octoba apply` creates one dispatcher ConfigMap per `.octoba/*.yaml` repository config file. The ConfigMap lists the stream subject patterns, WorkflowTemplate names, target namespaces, and dead-letter settings. Its name includes the [normalized repository identifier](commands.md) and the config name. It carries `app.kubernetes.io/component: dispatcher`.
+`octoba bootstrap` creates one cluster-wide dispatcher Deployment in the Octoba namespace. `octoba apply` creates one dispatcher ConfigMap per `.octoba/*.yaml` repository config file. The ConfigMap lists the workflow subject patterns, WorkflowTemplate names, target namespace, dead-letter settings, activation sequences, and the stream creation time. Its name includes the [normalized repository identifier](commands.md) and the config name. It carries `app.kubernetes.io/component: dispatcher`.
 
-The dispatcher watches the dispatcher ConfigMaps. It consumes each unique subject pattern from the application NATS stream with a durable consumer. For each WorkflowTemplate with a subject pattern that matches the message subject, it creates a Workflow from that template. It does not copy the message or resolve input mapping for the Workflow. It acknowledges the source message only after it creates each matching Workflow, or publishes a dead letter for the workflows it cannot create. It derives the Workflow name from the configured workflow name, stream name, and sequence, so a message delivered again does not create a second Workflow. See [Work](work.md) for the step inputs and [Dead Letter](dead-letter.md#dispatch) for retry and give-up behavior.
+The dispatcher watches the dispatcher ConfigMaps and creates their consumers. See [Consumers](consumers.md).
 
-When a Workflow create fails, the dispatcher retries the message. It gives up and publishes a dead letter according to the [Dead Letter](dead-letter.md#dispatch) rules.
+For each workflow in the ConfigMap with a subject pattern that matches the message subject, it creates a Workflow from the workflow's WorkflowTemplate. It does not copy the message or resolve input mapping for the Workflow. It acknowledges the source message only after it resolves each matching workflow.
+
+It derives the Workflow name from the configured workflow name, stream name, and sequence. A message delivered again does not create a second Workflow. See [Work](work.md) for the step inputs and [Dead Letter](dead-letter.md#dispatch) for retry and give-up behavior.
 
 `octoba bootstrap` creates the dispatcher ServiceAccount in the Octoba namespace and the ClusterRole. The ServiceAccount can list and watch dispatcher ConfigMaps in the Octoba namespace. A RoleBinding in each workflow namespace binds the ServiceAccount and lets the dispatcher create and read Workflows there. Its name uses the [normalized repository identifier](commands.md) and the config name.
 

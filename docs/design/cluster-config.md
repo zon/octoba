@@ -15,6 +15,7 @@ nats:
   stream: octoba                   # required
 limits:
   natsPayload: 1M
+  dispatchTimeout: 1h
 ```
 
 ## Connection
@@ -33,19 +34,27 @@ limits:
 
 `stream` names the JetStream stream that carries application messages. The operator creates it. `octoba bootstrap` writes it from `--nats-stream`. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
 
+The NATS server must be 2.10 or later. See [Consumers](consumers.md#updates).
+
 A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
 
-`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects, because another repository config may use the same subject or pattern and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The cluster credential must allow stream updates.
+`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The cluster credential must allow stream updates.
 
-The stream must use `limits` retention. The dispatcher acknowledges a message after it creates each matching workflow, or publishes a dead letter for the workflows it cannot create. `octoba work` then fetches the message by sequence. `max_age` must exceed the longest time a Workflow may wait to start. `octoba bootstrap` checks the retention setting.
+The dispatcher credential needs consumer management. It does not need stream update. See [Consumers](consumers.md#permissions).
+
+The stream must use `limits` retention. The dispatcher acknowledges a message before `octoba work` fetches it by sequence.
+
+`max_age` must cover `limits.dispatchTimeout`, the longest Workflow start delay, and the Workflow retries. `max_bytes` can remove messages before `max_age`. Size it for the dispatch deadline and the Workflow queue. `octoba bootstrap` checks the retention setting.
 
 Set `duplicate_window` to cover Workflow retries and webhook retries. `octoba work` and the webhook gateway set `Nats-Msg-Id`.
 
 ## Limits
 
-`limits` values use Kubernetes quantity units.
+`limits` values use Kubernetes quantity units, except `dispatchTimeout`, which uses a duration.
 
-`limits.natsPayload` is the maximum NATS message payload for input and output messages. Defaults to the server's `max_payload`. Octoba uses the smaller of this value and the server's `max_payload`.
+`limits.natsPayload` is the maximum NATS message payload for input and output messages. It defaults to the server's `max_payload`. Octoba uses the smaller value.
+
+`limits.dispatchTimeout` is the terminal deadline for dispatch. It defaults to 1 hour. `octoba bootstrap` writes it from `--dispatch-timeout`. It must be less than the stream `max_age`. The dispatcher stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
 
 ## Secret
 
@@ -79,8 +88,8 @@ stringData:
 
 A Secret belongs to one namespace. `octoba apply` copies it into the namespace set by the repository config. The copy name uses the [normalized repository identifier](commands.md) and the config name.
 
-## Consumers
+## Components
 
 `octoba apply` validates that the required keys exist by name. It does not write secret values into resources other than the Secret copy.
 
-`octoba bootstrap` renders the connection into the dispatcher Deployment. `octoba webhooks` renders it into the webhook gateway Deployment. `octoba apply` renders it into the work step environment. The components do not read the cluster config at runtime.
+`octoba bootstrap` renders the connection and limits into the dispatcher Deployment. `octoba webhooks` renders the connection into the webhook gateway Deployment. `octoba apply` renders the connection and limits into the work step environment. The components do not read the cluster config at runtime. Rerun `octoba bootstrap`, `octoba apply`, or `octoba webhooks` after changing it.
