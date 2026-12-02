@@ -16,6 +16,8 @@ A consumer filters on the ConfigMap's workflow subject patterns. The dispatcher 
 
 NATS rejects a filter list where one pattern covers another. It accepts patterns that partly overlap.
 
+The filter list follows the number of workflow patterns. Octoba sets no separate filter limit. A config that is too large fails the [dispatcher ConfigMap size check](commands.md#octoba-apply).
+
 The dispatcher deletes the consumer when the ConfigMap has no workflow patterns. A dead-letter subject that does not trigger a workflow is not a filter. It is only a destination.
 
 Two ConfigMaps may use the same subject pattern. Both receive the message and create their own workflows. This is intentional.

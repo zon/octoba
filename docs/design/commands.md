@@ -10,10 +10,13 @@ Reads every `.octoba/*.yaml` config file. It errors if they set different `octob
   * `app.kubernetes.io/instance: <config>`
 * Generates updated Kubernetes resources from the config file
 * Errors if a generated resource already exists by name with a different or missing `part-of` or `instance` label
+* Errors if the generated dispatcher ConfigMap would exceed 1 MiB
 * Applies the updated resource set
 * Deletes any existing resources not in the updated set
 
 It adds stream subjects before it applies workflow resources. It applies every workflow resource before the dispatcher ConfigMap. It deletes removed resources after it updates the dispatcher ConfigMap.
+
+When the dispatcher ConfigMap is too large, the error names the config file and tells the user to split it into multiple `.octoba/*.yaml` files.
 
 `<config>` is the config file name minus its extension. It must be at most 63 characters, because it is a label value. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 

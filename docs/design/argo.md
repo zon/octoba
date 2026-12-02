@@ -4,7 +4,7 @@ How Octoba dispatches messages and runs Argo Workflows.
 
 ## Dispatcher
 
-`octoba bootstrap` creates one cluster-wide dispatcher Deployment in the Octoba namespace. `octoba apply` creates one dispatcher ConfigMap per `.octoba/*.yaml` repository config file. The ConfigMap lists the workflow subject patterns with their activation sequences, WorkflowTemplate names, target namespace, dead-letter settings, and the stream creation time. Its name includes the [normalized repository identifier](commands.md) and the config name. It carries `app.kubernetes.io/component: dispatcher`.
+`octoba bootstrap` creates one cluster-wide dispatcher Deployment in the Octoba namespace. `octoba apply` creates one dispatcher ConfigMap per `.octoba/*.yaml` repository config file. The ConfigMap lists the workflow subject patterns with their activation sequences, WorkflowTemplate names, target namespace, dead-letter settings, and the stream creation time. Its name includes the [normalized repository identifier](commands.md) and the config name. It carries `app.kubernetes.io/component: dispatcher`. The ConfigMap must fit the Kubernetes 1 MiB limit. [`octoba apply`](commands.md#octoba-apply) errors when it would not.
 
 The dispatcher watches the dispatcher ConfigMaps and creates their consumers. It replaces a consumer when its ConfigMap changes. See [Consumers](consumers.md).
 
