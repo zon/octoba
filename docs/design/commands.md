@@ -15,7 +15,7 @@ Reads the [cluster config](cluster-config.md) from the cluster. It then loops th
 
 `<config>` is the config file name minus its extension. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
-`<normalized-path>` is the lowercased path of the Git repo origin, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation.
+`<normalized-path>` is the lowercased path of the repository, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
 
 `octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. If a generated resource already exists by name with a different or missing `part-of`, it errors and leaves the resource unchanged.
 
@@ -26,6 +26,7 @@ Shared resources use `app.kubernetes.io/component: common` and have no `part-of`
 Argo Events resources go to `octobaNamespace`. Workflow templates go to the namespace from the config. Each config gets one EventSource and one Sensor. Both namespaces are searched for existing resources.
 
 * `--context` - Target this Kubernetes context
+* `--repo` - Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 
 ## `octoba bootstrap`
 
