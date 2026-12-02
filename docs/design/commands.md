@@ -30,6 +30,22 @@ Argo Events resources go to `octobaNamespace`. Workflow templates go to the name
 * `--context` - Target this Kubernetes context
 * `--repo` - Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 
+## `octoba delete`
+
+Removes the resources that [`octoba apply`](#octoba-apply) created for a repository:
+
+* The EventSource and Sensor in `octobaNamespace`
+* The WorkflowTemplate, RoleBinding, and NATS Secret copy in each workflow namespace
+* The `Octoba` labels and `octoba.io/repo` annotations on those resources
+
+It does not delete the EventBus, sensor ServiceAccount, ClusterRole, webhook gateway, cluster ConfigMap, or the source Secrets. It does not delete Workflows already created by the Sensor.
+
+`octoba delete` reads `.octoba/*.yaml` to find `octobaNamespace` and the workflow namespaces. It errors if the config files set conflicting `octobaNamespace` values. It deletes resources with `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. With `--config`, it also filters on `app.kubernetes.io/instance: <config>`. Without `--config`, it deletes every config for the repository. It deletes EventSources and Sensors first, then the remaining resources.
+
+* `--context` - Target this Kubernetes context
+* `--repo` - Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
+* `--config` - Delete only this config. Defaults to every config
+
 ## `octoba bootstrap`
 
 Creates the [cluster config](cluster-config.md) ConfigMap and the shared resources:
