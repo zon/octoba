@@ -94,9 +94,9 @@ If the dead-letter publish fails, the dispatcher does not acknowledge the messag
 
 The WorkflowTemplate sets its retry limit from `attempts`. The limit is one less than `attempts`, because Argo counts retries. It passes the retry number and attempt limit to `octoba work`. The retry number starts at 0. A workflow without a dead letter runs the step once.
 
-On a failure after it fetches the message, `octoba work` publishes the dead letter only on the last attempt. It then exits with a failure, so the Workflow shows the failure. Earlier attempts exit without publishing, and Argo retries the step.
+On a failure after it fetches the message, `octoba work` publishes the dead letter only on the last attempt. It then exits with 1, so the Workflow shows the failure. Earlier attempts exit without publishing, and Argo retries the step.
 
-If `octoba work` cannot fetch the source message or the epoch differs, it publishes a header-only failure and exits with a failure. It does not wait for more attempts.
+If `octoba work` cannot fetch the source message or the epoch differs, it publishes a header-only failure and exits with 3. The WorkflowTemplate does not retry exit code 3.
 
 The command may run more than once before the dead letter. A dead letter does not undo outputs that the workflow already published. See [Work](work.md).
 

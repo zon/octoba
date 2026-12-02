@@ -21,13 +21,13 @@ The Workflow passes the stream name, stream epoch, message sequence, source subj
 
 ## Run
 
-`octoba work` runs the configured command as a child process. It forwards signals and waits for the command to exit. It does not publish output when the command fails or Argo cancels the step.
+`octoba work` runs the configured command as a child process. It forwards signals and waits for the command to exit. It maps a non-zero child exit to exit code 1. The dead-letter error text holds the child exit code. It does not publish output when the command fails or Argo cancels the step.
 
 ## Failure
 
-The step fails on a command failure, a missing or invalid output, or an output publish failure. `octoba work` publishes a [dead letter](dead-letter.md) on the last attempt and exits with a failure, so the Workflow shows it.
+The step fails on a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures. It publishes a [dead letter](dead-letter.md) on the last attempt, so the Workflow shows it.
 
-When `octoba work` cannot fetch the source message or the epoch differs, it publishes a header-only dead letter and does not wait for more attempts.
+When `octoba work` cannot fetch the source message or the epoch differs, it publishes a header-only dead letter and exits with 3. The WorkflowTemplate does not retry exit code 3.
 
 ## Output
 
