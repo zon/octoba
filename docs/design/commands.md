@@ -9,6 +9,7 @@ Reads the [cluster config](cluster-config.md) from the cluster. It then loops th
   * `app.kubernetes.io/part-of: <repo>`
   * `app.kubernetes.io/instance: <config>`
 * Generates updated Kubernetes resources from the config file
+* Errors if a generated resource already exists by name with a different or missing `part-of` label
 * Applies the updated resource set
 * Deletes any existing resources not in the updated set
 
@@ -16,7 +17,11 @@ Reads the [cluster config](cluster-config.md) from the cluster. It then loops th
 
 `<normalized-path>` is the lowercased path of the Git repo origin, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation.
 
-`octoba apply` only manages resources with the config's `part-of` and `instance` labels. Shared resources use `app.kubernetes.io/component: common` and have no `part-of` or `instance` label. They belong to `octoba bootstrap` or `octoba webhooks`.
+`octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. If a generated resource already exists by name with a different or missing `part-of`, it errors and leaves the resource unchanged.
+
+Shared resources use `app.kubernetes.io/component: common` and have no `part-of` or `instance` label. They belong to `octoba bootstrap` or `octoba webhooks`.
+
+`octoba apply` adds each workflow's mapped subject to its `subjects` list and removes repeats.
 
 Argo Events resources go to `octobaNamespace`. Workflow templates go to the namespace from the config. Each config gets one EventSource and one Sensor. Both namespaces are searched for existing resources.
 

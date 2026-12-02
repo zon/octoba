@@ -13,7 +13,7 @@ workflows:
 * `namespace` - Sets the namespace the workflows run in
 * `octobaNamespace` - Where to find the cluster wide Octoba namespace. Argo Events resources live here. Defaults to `octoba`
 * `<image>` - Defines the default container [image](#image) used by each workflow
-* `<workflows>` - Maps NATS subjects to [workflows](#workflows)
+* `<workflows>` - Maps a primary NATS subject to a [workflow](#workflows)
 
 ## Image
 
@@ -29,11 +29,19 @@ tag: string
 An object defining an Argo Workflow invoked following a message.
 
 ```yaml
+name: string             # defaults to <file-name>-<subject>
+subjects: [string]       # additional subjects
 image: <image>           # overrides the default image
 command: [string]        # workflow command, required
 args: [string]           # workflow args
 out: [string | <output>] # output subjects or objects
 ```
+
+`name` is the workflow name. It defaults to the normalized `<file-name>-<subject>`. `<file-name>` is the config file name minus its extension. Names are lowercased with non-alphanumeric characters replaced by `-`.
+
+`subjects` lists additional NATS subjects that trigger the workflow. `octoba apply` adds the mapped subject to this list and removes repeats.
+
+`octoba apply` errors if two workflows produce the same name.
 
 ### Input Mapping
 
@@ -52,6 +60,6 @@ file: string
 default: string
 ```
 
-`octoba apply` errors if two outputs produce the same Argo parameter name, environment variable, or file path. It rejects an output subject equal to the workflow's trigger subject.
+`octoba apply` errors if two outputs produce the same Argo parameter name, environment variable, or file path. It rejects an output subject equal to any subject that triggers the workflow.
 
 `out` strings and output object `subjects` can not be set with a mapped input value. `default` matches Argo Workflow parameter behavior. All workflow output is validated together. No messages are sent if a single output is invalid.
