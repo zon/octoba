@@ -1,6 +1,7 @@
 # Stack
 
 * [Go](https://go.dev/)
+* [Just](https://just.systems/man/en/) — command runner
 * [Kong](https://github.com/alecthomas/kong)
 * [NATS](https://nats.io/) 2.10 or later — JetStream streams and consumers
 * [nats.go](https://github.com/nats-io/nats.go) — the NATS Go client
