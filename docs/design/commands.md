@@ -15,7 +15,7 @@ Reads every `.octoba/*.yaml` config file. It errors if they set different `octob
 
 It adds stream subjects before it applies workflow resources. It applies every workflow resource before the dispatcher ConfigMap. It deletes removed resources after it updates the dispatcher ConfigMap.
 
-`<config>` is the config file name minus its extension. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
+`<config>` is the config file name minus its extension. It must be at most 63 characters, because it is a label value. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
 `<normalized-path>` is the lowercased path of the repository, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
 

@@ -10,13 +10,13 @@ The dispatcher watches the dispatcher ConfigMaps and creates their consumers. It
 
 For each workflow in the ConfigMap with a subject pattern that matches the message subject, it creates a Workflow from the workflow's WorkflowTemplate. It does not copy the message or resolve input mapping for the Workflow. It acknowledges the source message only after it resolves each matching workflow.
 
-It derives the Workflow name from the configured workflow name, the stream name, a short hash of the stream creation time, and the sequence. A message delivered again does not create a second Workflow. See [Work](work.md) for the step inputs and [Dead Letter](dead-letter.md#dispatch) for retry and give-up behavior.
+It derives the Workflow name from the configured workflow name, the stream name, the stream epoch, and the sequence. It truncates the configured name and appends a short hash of those values, so the Workflow name is at most 63 characters. A message delivered again does not create a second Workflow. See [Work](work.md) for the step inputs and [Dead Letter](dead-letter.md#dispatch) for retry and give-up behavior.
 
 `octoba bootstrap` creates the dispatcher ServiceAccount in the Octoba namespace and the ClusterRole. The ServiceAccount can list and watch dispatcher ConfigMaps in the Octoba namespace. It can create, read, update, and delete dispatcher state ConfigMaps. See [Consumers](consumers.md#permissions). A RoleBinding in each workflow namespace binds the ServiceAccount and lets the dispatcher create and read Workflows there. Its name uses the [normalized repository identifier](commands.md) and the config name.
 
 ## Workflows
 
-`octoba apply` creates one WorkflowTemplate per workflow in the namespace from the repository config. Its name is the workflow name, which defaults to the normalized `<file-name>-<subject-pattern>`. It also creates one work ConfigMap per workflow. Its name is `<workflow-name>-work`. It carries `app.kubernetes.io/component: work`. The template mounts the work ConfigMap and the copied NATS Secret. The template sets its retry limit from the dead-letter work `attempts` when the workflow has a dead letter.
+`octoba apply` creates one WorkflowTemplate per workflow in the namespace from the repository config. Its name is the workflow name. See [Config](config.md#workflows) for the default and length rules. It also creates one work ConfigMap per workflow. Its name is `<workflow-name>-work`. It carries `app.kubernetes.io/component: work`. The template mounts the work ConfigMap and the copied NATS Secret. The template sets its retry limit from the dead-letter work `attempts` when the workflow has a dead letter.
 
 ## Work
 

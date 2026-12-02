@@ -44,13 +44,15 @@ args: [string]           # workflow args
 out: [string | <output>] # output subjects or objects
 ```
 
-`name` is the workflow name. It defaults to the normalized `<file-name>-<subject-pattern>`. `<file-name>` is the config file name minus its extension. Octoba lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`.
+`name` is the workflow name. Octoba normalizes it to a DNS label. It lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`. An explicit name must be at most 63 characters after normalization.
+
+The default is the normalized `<file-name>-<subject-pattern>`. `<file-name>` is the config file name minus its extension. When the default exceeds 63 characters, Octoba truncates the normalized name to leave room for a short hash and appends a hash of the raw `<file-name>:<subject-pattern>`.
 
 `subjects` lists additional subject patterns that trigger the workflow. `octoba apply` adds the mapped subject pattern to this list and removes repeats.
 
 A subject pattern may use `*` to match one token or `>` to match the rest.
 
-`octoba apply` errors if two workflows produce the same name.
+`octoba apply` errors if two workflows produce the same name. That includes two short defaults that collide. Set an explicit `name` on one workflow.
 
 Octoba records an activation sequence for each subject pattern when it first applies the pattern. A workflow processes a message when a matching pattern has an activation sequence at or before the message sequence. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position).
 
