@@ -57,7 +57,7 @@ A subject pattern may use `*` to match one token or `>` to match the rest.
 
 `octoba apply` errors if two workflows produce the same name. That includes two short defaults that collide. Set an explicit `name` on one workflow.
 
-Octoba records an activation sequence for each subject pattern when it first applies the pattern. A workflow processes a message when a matching pattern has an activation sequence at or before the message sequence. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position).
+Octoba records an activation sequence for each subject pattern when it first applies the pattern. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position) for how a message matches a pattern.
 
 ### Input Mapping
 
@@ -87,4 +87,4 @@ default: string
 
 `octoba apply` errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the workflow.
 
-`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. `octoba work` uses `default` when the output file is missing. `octoba apply` validates all workflow output together. It errors if a single output is invalid.
+`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. `octoba work` uses `default` when the output file is missing. Without a default, a missing output fails the step. `octoba apply` validates all workflow output together. It errors if a single output is invalid.

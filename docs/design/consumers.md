@@ -1,4 +1,4 @@
-# Consumer Design
+# Consumers Design
 
 How the dispatcher consumes the application stream.
 
@@ -6,7 +6,7 @@ How the dispatcher consumes the application stream.
 
 `octoba apply` writes one [dispatcher ConfigMap](argo.md#dispatcher) per `.octoba/*.yaml` config file. The dispatcher creates one durable consumer for each ConfigMap and owns its lifecycle.
 
-The consumer name is `octoba-<hash>`. The hash uses the [normalized repository identifier](commands.md#octoba-apply) and the config name. The name uses only characters NATS allows in a durable name. The description holds both values.
+The consumer name is `octoba-<hash>`. The hash uses the [repository identifier](commands.md#octoba-apply) and the config name. The name uses only characters NATS allows in a durable name. The description holds both values.
 
 The dispatcher syncs ConfigMaps, `octoba-` consumers, and state ConfigMaps on startup, reconnect, and a periodic interval. It creates missing consumers, replaces changed consumers, and deletes consumers with no ConfigMap.
 
@@ -55,7 +55,7 @@ A consumer-relevant change is a change to one of these values:
 
 The dispatcher replaces the consumer on a consumer-relevant change. It deletes the old consumer and creates a new one that filters only on the new patterns. The old filters are not kept.
 
-Other ConfigMap changes are reloaded in place.
+The dispatcher reloads other ConfigMap changes in place.
 
 ## Replace
 
@@ -82,7 +82,7 @@ The start sequence is the lower of these values:
 * The old consumer's next unprocessed sequence, `AckFloor.Stream + 1`. When the consumer has no ack, use its `OptStartSeq`
 * The earliest activation sequence among the added or changed patterns
 
-When no pattern was added or changed, the start sequence is the old position. The start sequence is at least 1.
+When no pattern has a new or changed activation sequence, the start sequence is the old position. The start sequence is at least 1.
 
 The lower value keeps two cases correct:
 
@@ -128,7 +128,7 @@ The dispatcher processes one message at a time for each consumer. This keeps str
 
 The dispatcher processes only the workflows in the ConfigMap that owns the consumer. It creates one Workflow for each matching workflow. The [cluster dispatch attempts](cluster-config.md#limits) bound the number of deliveries. It acknowledges the message when no workflow matches. Otherwise, it acknowledges when every matching workflow has a Workflow or a dead letter, or when it has abandoned the workflow. See [Dead Letter](dead-letter.md#dispatch) for retry, deadline, and metrics.
 
-Dispatch is idempotent. The Workflow name includes the stream epoch and the message sequence. A message delivered again finds the existing Workflow and counts it as created. When the Workflow has been deleted by its TTL, the dispatcher creates a new one. See [Argo Workflows](argo.md#workflows).
+Dispatch is idempotent. The Workflow name includes the stream epoch and the message sequence. A message delivered again finds the existing Workflow and counts it as created. When the workflow TTL deletes the Workflow, the dispatcher creates a new one. See [Argo Workflows](argo.md#workflows).
 
 ## Active Dispatcher
 

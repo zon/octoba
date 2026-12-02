@@ -1,4 +1,4 @@
-# Command Design
+# Commands Design
 
 ## `octoba apply`
 
@@ -18,7 +18,7 @@ It adds stream subjects before it applies workflow resources. It applies every w
 
 When the dispatcher ConfigMap is too large, the error names the config file and tells the user to split it into multiple `.octoba/*.yaml` files.
 
-`<config>` is the config file name minus its extension. It must be at most 63 characters, because it is a label value. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
+`<config>` is the config file name minus its extension. It must be at most 63 characters, because it is a label value. `<repo>` is the repository identifier: `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
 `<normalized-path>` is the lowercased path of the repository, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
 
@@ -34,14 +34,14 @@ The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work C
 
 `octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream in the [cluster config](cluster-config.md). It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules. It holds the stream update lease while it updates the stream. See [Cluster Config](cluster-config.md#stream).
 
-It records the stream creation time and each subject pattern's activation sequence in the dispatcher ConfigMap. Existing patterns keep their sequence. New and changed patterns start at the next stream sequence. When the stream creation time differs from the recorded value, it resets every pattern's sequence. See [Consumers](consumers.md#start-position).
+It records the stream creation time and each subject pattern's activation sequence in the dispatcher ConfigMap. When the stream creation time differs from the recorded value, it resets every pattern's sequence. See [Config](config.md#workflows) for the sequence rules and [Consumers](consumers.md#start-position) for the start position.
 
 It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the workflow `ttl` or `limits.workflowTTL`.
 
 * `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
-* `--image-repository` — Octoba image repository for the work step
-* `--image-tag` — Octoba image tag
+* `--image-repository` — Octoba image repository for the work step init container
+* `--image-tag` — Octoba image tag for the work step init container
 
 ## `octoba delete`
 
@@ -50,7 +50,6 @@ Removes the resources that [`octoba apply`](#octoba-apply) created for a reposit
 * The dispatcher ConfigMap and the dispatcher state ConfigMap in `octobaNamespace`
 * The consumer in the [cluster config](cluster-config.md) stream
 * The WorkflowTemplates, work ConfigMaps, RoleBinding, and NATS Secret copy in each workflow namespace
-* The `Octoba` labels and `octoba.io/repo` annotations on those resources
 
 It does not delete:
 
@@ -106,17 +105,17 @@ Runs the cluster-wide dispatcher service. It uses `nats.stream` from the [cluste
 
 ## `octoba work`
 
-Runs one workflow step. [`octoba apply`](#octoba-apply) generates the WorkflowTemplate and work ConfigMap that run it. See [Work](work.md) and [Dead Letter](dead-letter.md).
+Runs one work step. [`octoba apply`](#octoba-apply) generates the WorkflowTemplate and work ConfigMap that run it. See [Work](work.md) and [Dead Letter](dead-letter.md).
 
 Users do not normally run it by hand.
 
 ## `octoba webhooks <config>`
 
-Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443 and the Service exposes port 443. It handles webhook requests and publishes each provider payload to `nats.stream`. It waits for the stream to store the message, then returns 202. It returns 401 for an invalid signature, 413 for a body that is too large, and 503 when the stream does not store it. It verifies each request with the repo's GitHub webhook secret before publishing. It writes the payload as the NATS body. It copies only `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-ID`, `X-GitHub-Hook-Installation-Target-Type`, `Content-Type`, and `User-Agent` as NATS headers. It drops all other headers. The gateway uses the shared NATS credential. See [Cluster Config](cluster-config.md#trust). It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message. The dispatcher consumes the messages directly. One gateway handles the whole cluster. The config lists every repo. The command replaces an existing gateway.
+Deploys the webhook gateway from a [webhooks config](webhooks-config.md) file. It stores the file in a ConfigMap and deploys the gateway Deployment and Service. One gateway handles the whole cluster. The command replaces an existing gateway. See [Webhooks](webhooks.md) for request handling.
 
-The gateway filters different webhook event types to different subjects. For example, a GitHub push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` NATS subject. The command adds any missing subjects to the stream in the [cluster config](cluster-config.md) before it deploys the gateway. It holds the stream update lease while it updates the stream. See [Cluster Config](cluster-config.md#stream).
+The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The repo Secrets must exist and contain the `secret` key.
 
-The `<config>` argument is a path to a [webhooks config](./webhooks-config.md) file. The command stores the file in a ConfigMap and deploys the gateway Deployment and Service. The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The repo Secrets must exist and contain the `secret` key.
+The command adds missing webhook subjects to the stream in the [cluster config](cluster-config.md) before it deploys the gateway. It holds the stream update lease while it updates the stream. See [Cluster Config](cluster-config.md#stream).
 
 * `--context` — Target this Kubernetes context
 * `--namespace | -n` — Target this Kubernetes namespace. Defaults to `octoba`

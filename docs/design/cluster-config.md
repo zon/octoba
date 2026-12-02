@@ -26,17 +26,17 @@ limits:
 
 `secret` names the Secret holding credentials and TLS files.
 
-`auth` selects the authentication method. Omit it when the server does not require authentication.
+`auth` records the authentication method. `octoba bootstrap` derives it from the Secret.
 
-`tls` enables TLS. The client verifies the server certificate with `ca.crt`.
+`tls` records the TLS setting. `octoba bootstrap` enables TLS when the Secret has `ca.crt`. The client verifies the server certificate with `ca.crt`.
 
-`octoba bootstrap` derives `auth` and `tls` from the Secret. See [Secret](#secret).
+See [Secret](#secret) for the required keys.
 
 ## Stream
 
-`stream` names the JetStream stream that carries application messages. The operator creates it. `octoba bootstrap` writes it from `--nats-stream`. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
+`stream` names the JetStream stream that carries application messages. The cluster administrator creates it. `octoba bootstrap` writes it from `--nats-stream`. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
 
-The NATS server must be 2.10 or later. See [Consumers](consumers.md#updates).
+The NATS server must be 2.10 or later. See [Consumers](consumers.md#filters).
 
 A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
 
@@ -44,7 +44,7 @@ A publisher waits only for the stream to store the message. It does not wait for
 
 `octoba apply` and `octoba webhooks` hold a Kubernetes Lease for the stream in the Octoba namespace while they update it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. They read the stream config under the lease, add their subjects, write the config, and release the lease. The lease serializes commands that update the same stream, so they cannot overwrite each other's subjects. A command waits for the lease and fails when it cannot acquire it in time. The lease expires when a command stops without releasing it. The command needs `create`, `get`, `update`, and `delete` on the lease.
 
-The dispatcher uses the shared credential and needs consumer management. Stream update is needed by `octoba apply` and `octoba webhooks`. See [Consumers](consumers.md#permissions) and [Trust](#trust).
+The dispatcher uses the shared credential and needs consumer management. `octoba apply` and `octoba webhooks` need stream update. See [Consumers](consumers.md#permissions) and [Trust](#trust).
 
 The stream must use `limits` retention. The dispatcher acknowledges a message before `octoba work` fetches it by sequence.
 
@@ -68,9 +68,9 @@ Set `duplicate_window` to cover the dispatch deadline, Workflow retries, and web
 
 ## Secret
 
-The operator creates the Secret and references it by name. Octoba never stores the Secret in a repository.
+The cluster administrator creates the Secret and references it by name. Octoba never stores the Secret in a repository.
 
-`octoba bootstrap` derives `auth` from the credential keys and enables `tls` when `ca.crt` is present. It rejects a Secret with keys for more than one auth method.
+`octoba bootstrap` rejects a Secret with keys for more than one auth method. See [Connection](#connection) for the derived settings.
 
 | Auth | Required keys |
 |---|---|
@@ -96,7 +96,7 @@ stringData:
     ...
 ```
 
-A Secret belongs to one namespace. `octoba apply` copies it into the namespace set by the repository config. The copy name uses the [normalized repository identifier](commands.md) and the config name.
+A Secret belongs to one namespace. `octoba apply` copies it into the namespace set by the repository config. The copy name uses the [repository identifier](commands.md#octoba-apply) and the config name.
 
 ## Trust
 

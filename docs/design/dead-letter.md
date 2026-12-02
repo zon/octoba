@@ -80,11 +80,11 @@ The dispatcher creates a Workflow for each matching workflow in the ConfigMap.
 
 It retries the message until the [dispatch attempts](cluster-config.md#limits) run out or the dispatch deadline passes. It measures the deadline from the source message timestamp. A dispatcher restart does not reset the delivery count or the deadline.
 
-A workflow is resolved when its Workflow exists, when the dispatcher publishes its dead letter, or when the dispatcher abandons it.
+A workflow becomes resolved when its Workflow exists, when the dispatcher publishes its dead letter, or when the dispatcher abandons it.
 
 Once the dispatch attempts run out or the deadline passes, the dispatcher stops creating Workflows. It publishes a dead letter for each unresolved workflow that has one. It records an abandoned workflow for each unresolved workflow without one. It increments `octoba_dispatch_abandoned_total` with the workflow name.
 
-It acknowledges the message when every matching workflow is resolved.
+It acknowledges the message once every matching workflow resolves.
 
 A Workflow that already exists counts as created. A message delivered again does not create a second Workflow. A consumer replacement resets the delivery count. See [Consumers](consumers.md#replace).
 

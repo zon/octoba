@@ -1,6 +1,6 @@
 # Work Design
 
-How [`octoba work`](commands.md#octoba-work) runs a workflow step.
+How [`octoba work`](commands.md#octoba-work) runs a work step.
 
 ## Step
 
@@ -11,7 +11,7 @@ The WorkflowTemplate runs a single step. It has an init container and one workfl
 
 The workflow container uses the image from the [repository config](config.md). It mounts the work ConfigMap at `/etc/octoba/work.yaml` and the copied NATS Secret. It mounts emptyDirs at `/inputs` and `/outputs`. The work ConfigMap holds the generated command, args, output mapping, and dead-letter settings from the [repository config](config.md).
 
-The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The copied Secret contains the shared NATS credentials. The credential can read every message in the stream and publish to every subject it can reach. See [Trust](cluster-config.md#trust).
+The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The copied Secret contains the shared NATS credentials. See [Trust](cluster-config.md#trust).
 
 ## Input
 
@@ -25,14 +25,12 @@ The Workflow passes the stream name, stream epoch, message sequence, source subj
 
 ## Failure
 
-The step fails on a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures. It publishes a [dead letter](dead-letter.md) on the last attempt, so the Workflow shows it.
-
-When `octoba work` cannot fetch the source message or the epoch differs, it publishes a header-only dead letter and exits with 3. The WorkflowTemplate does not retry exit code 3.
+The step fails on a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures and with 3 when it cannot fetch the source message or the epoch differs. See [Dead Letter](dead-letter.md#work) for retry and dead-letter behavior.
 
 ## Output
 
-After the command succeeds, `octoba work` reads each output file. It uses the output default when the file is missing. It ignores an empty output. It fails the step when a required output is missing. It validates each output as JSON and checks it fits `limits.natsPayload`. It publishes each output to its subject and waits for the stream to store it.
+After the command succeeds, `octoba work` reads each output file. It uses the output default when the file is missing. It ignores an empty output. Without a default, a missing output fails the step. It validates each output as JSON and checks it fits `limits.natsPayload`. It publishes each output to its subject and waits for the stream to store it.
 
-`octoba work` sets `Nats-Msg-Id` from the source stream, stream epoch, message sequence, target namespace, configured workflow name, and output subject. A retry within the stream duplicate window does not publish a second message for the same output. The stream keeps the first message for each source message, target namespace, workflow, and output subject.
+`octoba work` sets `Nats-Msg-Id` from the source message, target namespace, workflow name, and output subject. A retry within the stream duplicate window does not publish a second message for the same output. The stream keeps the first message for each source message, target namespace, workflow, and output subject.
 
 A publish failure fails the step. Argo may retry the step, which runs the command again. Treat workflow commands as at-least-once.
