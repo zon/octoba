@@ -16,7 +16,7 @@ Reads the [cluster config](cluster-config.md) from the cluster. It then loops th
 
 `<normalized-path>` is the lowercased path of the Git repo origin, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation.
 
-Common resources are generated before the loop using a similar process. They use `app.kubernetes.io/component: common` instead of `app.kubernetes.io/instance`.
+`octoba apply` only manages resources with the config's `part-of` and `instance` labels. Shared resources use `app.kubernetes.io/component: common` and have no `part-of` or `instance` label. They belong to `octoba bootstrap` or `octoba webhooks`.
 
 Argo Events resources go to `octobaNamespace`. Workflow templates go to the namespace from the config. Each config gets one EventSource and one Sensor. Both namespaces are searched for existing resources.
 
@@ -24,7 +24,12 @@ Argo Events resources go to `octobaNamespace`. Workflow templates go to the name
 
 ## `octoba bootstrap`
 
-Creates the [cluster config](cluster-config.md) ConfigMap from the NATS connection settings. The referenced Secret must already exist.
+Creates the [cluster config](cluster-config.md) ConfigMap and the shared resources:
+
+* The `default` NATS JetStream EventBus
+* The sensor ServiceAccount and ClusterRole
+
+The referenced NATS Secret must already exist.
 
 * `--context` - Target this Kubernetes context
 * `--namespace | -n` - Target this Kubernetes namespace. Defaults to `octoba`
@@ -37,8 +42,13 @@ Takes one or more `<subject>=<message>` pairs as arguments. `<subject>` is the N
 
 ## `octoba webhooks <config>`
 
-Start Octoba as a webhook gateway. This service handles webhook requests and relays them as [CloudEvents](https://github.com/cloudevents/spec) to NATS subjects. One gateway can handle webhooks for a whole cluster.
+Deploys the webhook gateway. It handles webhook requests and relays them as [CloudEvents](https://github.com/cloudevents/spec) to NATS subjects. One gateway can handle webhooks for a whole cluster.
 
 Different event sources and types are filtered to different subjects. A GitHub push event from the `zon/octoba` repo sends a message to the `github.zon/octoba.push` NATS subject for example.
 
-The `<config>` argument is a path to a [webhooks config](./webhooks-config.md) file.
+The `<config>` argument is a path to a [webhooks config](./webhooks-config.md) file. The command stores the file in a ConfigMap and deploys the gateway Deployment and Service.
+
+* `--context` - Target this Kubernetes context
+* `--namespace | -n` - Target this Kubernetes namespace. Defaults to `octoba`
+* `--image-repository` - Webhook gateway image repository
+* `--image-tag` - Webhook gateway image tag

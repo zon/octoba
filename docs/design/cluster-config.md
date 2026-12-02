@@ -4,7 +4,7 @@ Cluster config sets values shared by every Octoba component in a cluster.
 
 ## File
 
-`octoba bootstrap` creates the `cluster` ConfigMap in the Octoba namespace. The ConfigMap holds the cluster config under the `cluster.yaml` key.
+`octoba bootstrap` creates the `cluster` ConfigMap and the shared resources in the Octoba namespace. The ConfigMap holds the cluster config under the `cluster.yaml` key.
 
 ```yaml
 nats:
@@ -54,17 +54,16 @@ stringData:
     ...
 ```
 
-A Secret belongs to one namespace. `octoba apply` copies it into the namespace set by the repository config.
+A Secret belongs to one namespace. `octoba apply` copies it into the namespace set by the repository config. The copy name uses the [normalized repository identifier](commands.md) and the config name.
 
 ## Consumers
 
 `octoba apply` validates the required keys exist by name. It copies the Secret into the workflow namespace. It does not write secret values into generated resources.
 
-It renders the connection into:
+`octoba webhooks` renders the connection into the webhook gateway Deployment. `octoba apply` renders it into:
 
 * The [EventSource](argo.md) `url`, `auth`, and `tls` fields
 * The relay step environment
-* The webhook gateway Deployment
 
 None of these read the cluster config at runtime.
 

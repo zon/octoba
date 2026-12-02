@@ -9,9 +9,9 @@ Argo Events resources are shared within a config. `octoba apply` creates one Eve
 * The EventSource has one event for each subject in the config.
 * The Sensor has one dependency for each subject and one trigger for each workflow. Each trigger sets `conditions` to its subject dependency.
 
-The sensor ServiceAccount in the Octoba namespace and the ClusterRole are shared by every Sensor. A RoleBinding in each workflow namespace binds the ServiceAccount and lets the sensor create and read workflows there.
+`octoba bootstrap` creates the sensor ServiceAccount in the Octoba namespace and the ClusterRole. They are shared by every Sensor. A RoleBinding in each workflow namespace binds the ServiceAccount and lets the sensor create and read workflows there. Its name uses the [normalized repository identifier](commands.md) and the config name.
 
-A NATS JetStream EventBus is created in the Octoba namespace if none already exists. The EventSource uses the NATS connection from the [cluster config](cluster-config.md).
+`octoba bootstrap` creates and owns the `default` NATS JetStream EventBus in the Octoba namespace. EventSources use it through `eventBusName`. EventSources subscribe to the NATS server from the [cluster config](cluster-config.md).
 
 The WorkflowTemplate is created per workflow in the namespace from the repository config. Its name includes the [normalized repository identifier](commands.md), config, and workflow names. The Sensor sets that namespace on each Workflow it submits and references the WorkflowTemplate there. The Workflow gets a generated name with the same parts.
 
