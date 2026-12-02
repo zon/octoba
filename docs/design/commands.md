@@ -52,7 +52,7 @@ Workflows can call it before writing output to predict whether the output fits.
 
 ## `octoba webhooks <config>`
 
-Deploys the webhook gateway. It handles webhook requests and relays them as [CloudEvents](https://github.com/cloudevents/spec) to NATS subjects. One gateway can handle webhooks for a whole cluster.
+Deploys the webhook gateway. It handles webhook requests and publishes the provider payload to NATS subjects. It writes the payload as the NATS body and the webhook headers as NATS headers. The NATS EventSource adds the CloudEvent envelope, so webhook events are not wrapped twice. One gateway can handle webhooks for a whole cluster.
 
 Different event sources and types are filtered to different subjects. A GitHub push event from the `zon/octoba` repo sends a message to the `github.zon/octoba.push` NATS subject for example.
 

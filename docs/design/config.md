@@ -37,7 +37,7 @@ out: [string | <output>] # output subjects or objects
 
 ### Input Mapping
 
-Strings within workflow objects may contain input mapping. `{{subject}}`, `{{header}}`, or `{{body.order.total}}` for example. These values come from the NATS message.
+Strings within workflow objects may contain input mapping. `{{subject}}`, `{{header}}`, or `{{body.order.total}}` for example. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
 
 ### Output
 
