@@ -17,15 +17,13 @@ Reads every `.octoba/*.yaml` config file. It errors if they set different `octob
 
 `<normalized-path>` is the lowercased path of the repository, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
 
-`octobaNamespace` defaults to `octoba`. All config files must resolve to the same value. `octoba apply` errors if the effective values differ.
-
-`octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. If a generated resource already exists by name with a different or missing `part-of`, it errors and leaves the resource unchanged.
+`octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. On a name conflict it errors and leaves the existing resource unchanged.
 
 Shared resources use `app.kubernetes.io/component: common` and have no `part-of` or `instance` label. They belong to `octoba bootstrap` or `octoba webhooks`.
 
 `octoba apply` adds each workflow's mapped subject to its `subjects` list and removes repeats.
 
-The dispatcher ConfigMap goes to `octobaNamespace`. Workflow templates go to the namespace from the config. Each config gets one dispatcher ConfigMap. Both namespaces are searched for existing resources.
+The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates go to the namespace from the config. `octoba apply` searches both namespaces for existing resources.
 
 * `--context` - Target this Kubernetes context
 * `--repo` - Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
@@ -69,27 +67,27 @@ The referenced NATS Secret must already exist.
 
 ## `octoba relay <subject>=<message>...`
 
-Takes one or more `<subject>=<message>` pairs as arguments. `<subject>` is the NATS subject that will publish `<message>`. `<message>` should be a UTF-8 JSON value or empty. `<subject>=` is a valid argument. Valid non-empty JSON values are published. Empty JSON values are ignored.
+Takes one or more `<subject>=<message>` pairs as arguments. `<subject>` names the NATS subject that publishes `<message>`. `<message>` should be a UTF-8 JSON value or empty. `<subject>=` is a valid argument. `octoba relay` publishes valid non-empty JSON values and ignores empty ones.
 
-`octoba relay` validates every message before publishing. It checks JSON syntax, that the subject can be published to, and that the message fits `limits.natsPayload` from the [cluster config](cluster-config.md). It does not validate a schema. It publishes to `nats.stream` and waits for the stream acknowledgement. A missing acknowledgement is an error.
+`octoba relay` validates every message before publishing. It checks JSON syntax, whether it can publish to the subject, and whether the message fits `limits.natsPayload` from the [cluster config](cluster-config.md). It does not validate a schema. It publishes to `nats.stream` and waits for the stream acknowledgement. A missing acknowledgement is an error.
 
 ## `octoba validate <subject>=<message>...`
 
-Takes the same arguments as `octoba relay` and does not publish. It checks only that each message can be sent, using the same JSON and subject checks. It also checks that the message fits the smaller of `limits.argoOutput` and `limits.natsPayload` from the [cluster config](cluster-config.md). It does not validate a schema. It uses the same NATS connection settings as `octoba relay`.
+Takes the same arguments as `octoba relay` and does not publish. It runs the same JSON and subject checks, using the same NATS connection settings. It also checks that the message fits the smaller of `limits.argoOutput` and `limits.natsPayload` from the [cluster config](cluster-config.md).
 
 Workflows can call it before writing output to predict whether the output fits.
 
 ## `octoba dispatcher`
 
-Runs the cluster-wide dispatcher service. It watches dispatcher ConfigMaps in the Octoba namespace. It consumes each subject from the application NATS stream with a durable consumer. For each matching workflow, it resolves the input mapping and creates a Workflow from the WorkflowTemplate. It acknowledges the source message only after the Workflow create succeeds. It uses a deterministic Workflow name from the source message ID, so a redelivery does not create a second Workflow.
+Runs the cluster-wide dispatcher service. It watches dispatcher ConfigMaps in the Octoba namespace and consumes messages from the application NATS stream. See [Argo Workflows](argo.md#dispatcher) for the dispatch behavior.
 
-It uses `nats.stream` from the [cluster config](cluster-config.md). The ConfigMaps are generated by [`octoba apply`](#octoba-apply).
+It uses `nats.stream` from the [cluster config](cluster-config.md). [`octoba apply`](#octoba-apply) generates the ConfigMaps.
 
 ## `octoba webhooks <config>`
 
-Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443, and the Service exposes port 443. It handles webhook requests and publishes the provider payload to `nats.stream`, waiting for the acknowledgement. If the stream does not acknowledge, it returns a 500 so GitHub retries. It verifies each request with the repo's GitHub webhook secret before relaying. It writes the payload as the NATS body and the webhook headers as NATS headers. The dispatcher consumes them directly. One gateway can handle webhooks for a whole cluster.
+Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443 and the Service exposes port 443. It handles webhook requests and publishes each provider payload to `nats.stream`. It waits for the acknowledgement and returns a 500 if none arrives, so GitHub retries. It verifies each request with the repo's GitHub webhook secret before relaying. It writes the payload as the NATS body and the webhook headers as NATS headers. The dispatcher consumes them directly. One gateway can handle webhooks for a whole cluster.
 
-Different webhook event types are filtered to different subjects. A GitHub push event from the `zon/octoba` repo sends a message to the `github.zon/octoba.push` NATS subject for example.
+The gateway filters different webhook event types to different subjects. For example, a GitHub push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` NATS subject.
 
 The `<config>` argument is a path to a [webhooks config](./webhooks-config.md) file. The command stores the file in a ConfigMap and deploys the gateway Deployment and Service. The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The repo Secrets must exist and contain the `secret` key.
 

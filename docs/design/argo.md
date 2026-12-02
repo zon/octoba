@@ -12,17 +12,17 @@ The dispatcher watches the dispatcher ConfigMaps. It consumes each unique subjec
 
 ## Workflows
 
-The WorkflowTemplate is created per workflow in the namespace from the repository config. Its name is the workflow name, which defaults to the normalized `<file-name>-<subject>`. The dispatcher creates a Workflow in that namespace that references the WorkflowTemplate.
+`octoba apply` creates one WorkflowTemplate per workflow in the namespace from the repository config. Its name is the workflow name, which defaults to the normalized `<file-name>-<subject>`. The dispatcher creates a Workflow in that namespace that references the WorkflowTemplate.
 
-The dispatcher applies input mapping directly. It resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` when building the Workflow arguments. It does not generate event names or duplicate the message into another bus.
+The dispatcher applies input mapping directly. It resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` when building the Workflow arguments. It does not generate event names or copy the message to another bus.
 
 ## Output
 
-`octoba apply` creates workflow templates with two steps:
+`octoba apply` creates WorkflowTemplates with two steps:
 
 * A work step that runs the configured command
-* A [relay](./commands.md#octoba-relay) step that publishes its input to the application NATS stream
+* A [relay](./commands.md#octoba-relay-subjectmessage) step that publishes its input to the application NATS stream
 
 The work step writes each output to its file path under `/outputs`. `/outputs` is an emptyDir in the work step pod. The template declares an Argo output parameter for each output, reading the file with `valueFrom.path`. A `default` becomes the parameter's `valueFrom.default`. The relay step receives those values as input parameters. The Argo controller carries the content between the step pods, so the steps do not share a volume.
 
-The work step can call [`octoba validate`](./commands.md) before writing output to check it fits. The relay step publishes the content it receives. The Argo integration enforces required parameters and defaults. `octoba relay` only publishes what it is given.
+The work step can call [`octoba validate`](./commands.md#octoba-validate-subjectmessage) before writing output to check it fits. The relay step publishes the content it receives. The Argo integration enforces required parameters and defaults. `octoba relay` publishes only the content it receives.

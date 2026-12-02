@@ -32,13 +32,13 @@ limits:
 
 `limits.natsPayload` is the maximum NATS message payload. Defaults to the server's `max_payload`. Octoba uses the smaller of this value and the server's `max_payload`.
 
-`limits.argoOutput` is the per-message limit Octoba enforces for Argo output parameters. Defaults to `256Ki`. Argo fixes its script `result` limit at `256Ki`. The workflow size limit is configurable with `MAX_WORKFLOW_SIZE` and defaults to `1Mi`. Set `argoOutput` below that limit.
+`limits.argoOutput` caps Argo output parameters per message. Defaults to `256Ki`. Argo fixes its script `result` limit at `256Ki`. `MAX_WORKFLOW_SIZE` sets the workflow size limit and defaults to `1Mi`. Set `argoOutput` below that limit.
 
-`octoba bootstrap` writes `auth` and `tls` from the keys in the Secret and `stream` from `--nats-stream`.
+`octoba bootstrap` writes `stream` from `--nats-stream`. It derives `auth` and `tls` from the Secret. See [Secret](#secret).
 
 ## Secret
 
-The Secret is created by the operator and referenced by name. It is never stored in a repository.
+The operator creates the Secret and references it by name. Octoba never stores the Secret in a repository.
 
 `octoba bootstrap` derives `auth` from the credential keys and enables `tls` when `ca.crt` is present. It rejects a Secret with keys for more than one auth method.
 
@@ -70,8 +70,6 @@ A Secret belongs to one namespace. `octoba apply` copies it into the namespace s
 
 ## Consumers
 
-`octoba apply` validates the required keys exist by name. It copies the Secret into the workflow namespace. It does not write secret values into generated resources.
+`octoba apply` validates that the required keys exist by name and does not write secret values into generated resources.
 
-`octoba bootstrap` renders the connection into the dispatcher Deployment. `octoba webhooks` renders it into the webhook gateway Deployment. `octoba apply` renders it into the relay step environment.
-
-None of these read the cluster config at runtime.
+`octoba bootstrap`, `octoba webhooks`, and `octoba apply` render the connection into the dispatcher Deployment, the webhook gateway Deployment, and the relay step environment at deploy time. The components do not read the cluster config at runtime.
