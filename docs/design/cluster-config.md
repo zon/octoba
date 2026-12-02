@@ -12,6 +12,7 @@ nats:
   secret: nats                     # default: nats
   auth: basic                      # basic | token | credential | nkey
   tls: true
+  stream: octoba                   # required
 limits:
   natsPayload: 1M
   argoOutput: 256Ki
@@ -25,15 +26,15 @@ limits:
 
 `tls` enables TLS. The client verifies the server certificate with `ca.crt`.
 
+`stream` names the JetStream stream that carries application messages. The operator creates it with subjects that cover the repository configs. `octoba relay` and the webhook gateway publish to it and wait for acknowledgement. The dispatcher consumes it.
+
 `limits` values use Kubernetes quantity units.
 
 `limits.natsPayload` is the maximum NATS message payload. Defaults to the server's `max_payload`. Octoba uses the smaller of this value and the server's `max_payload`.
 
 `limits.argoOutput` is the per-message limit Octoba enforces for Argo output parameters. Defaults to `256Ki`. Argo fixes its script `result` limit at `256Ki`. The workflow size limit is configurable with `MAX_WORKFLOW_SIZE` and defaults to `1Mi`. Set `argoOutput` below that limit.
 
-The Argo EventBus has its own `maxPayload` setting for EventSource to Sensor messages. It does not affect the application NATS.
-
-`octoba bootstrap` writes `auth` and `tls` from the keys in the Secret.
+`octoba bootstrap` writes `auth` and `tls` from the keys in the Secret and `stream` from `--nats-stream`.
 
 ## Secret
 
@@ -71,11 +72,6 @@ A Secret belongs to one namespace. `octoba apply` copies it into the namespace s
 
 `octoba apply` validates the required keys exist by name. It copies the Secret into the workflow namespace. It does not write secret values into generated resources.
 
-`octoba webhooks` renders the connection into the webhook gateway Deployment. `octoba apply` renders it into:
-
-* The [EventSource](argo.md) `url`, `auth`, and `tls` fields
-* The relay step environment
+`octoba bootstrap` renders the connection into the dispatcher Deployment. `octoba webhooks` renders it into the webhook gateway Deployment. `octoba apply` renders it into the relay step environment.
 
 None of these read the cluster config at runtime.
-
-This config does not set the Argo EventBus. The EventSource gets that from `eventBusName`. See [Argo](argo.md).

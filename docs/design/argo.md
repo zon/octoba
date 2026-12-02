@@ -1,28 +1,27 @@
-# Argo Design
+# Argo Workflows Design
 
-How Octoba integrates with Argo Workflows and Events.
+How Octoba dispatches messages and runs Argo Workflows.
 
-## Input
+## Dispatcher
 
-Argo Events resources are shared within a config. `octoba apply` creates one EventSource and one Sensor per `.octoba/*.yaml` config in the Octoba namespace. Their names include the [normalized repository identifier](commands.md) and the config name.
+`octoba bootstrap` creates one cluster-wide dispatcher Deployment in the Octoba namespace. `octoba apply` creates one dispatcher ConfigMap per `.octoba/*.yaml` config. The ConfigMap lists the stream subjects, WorkflowTemplate names, target namespaces, and input mapping. Its name includes the [normalized repository identifier](commands.md) and the config name, and it carries `app.kubernetes.io/component: dispatcher`.
 
-* The EventSource has one event for each unique subject in the config.
-* The Sensor has one dependency for each unique subject and one trigger for each workflow. A trigger's `conditions` is the OR of its workflow's normalized subject names.
+The dispatcher watches the dispatcher ConfigMaps. It consumes each unique subject from the application NATS stream with a durable consumer. For each matching workflow, it resolves the input mapping against the message and creates a Workflow from the WorkflowTemplate. It acknowledges the source message only after the Workflow create succeeds. It uses a deterministic Workflow name from the source message ID, so a redelivery does not create a second Workflow.
 
-EventSource event names and Sensor dependency names are normalized from the subject. A name is `e-<normalized>-<hash>`. `<normalized>` is the lowercased subject with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full subject. The normalized part is truncated so the full name fits 63 characters. The prefix keeps the name a valid Sensor condition identifier. The hash keeps names unique when subjects normalize to the same value. `octoba apply` errors if two different subjects produce the same name. `{{subject}}` still returns the raw subject.
+`octoba bootstrap` creates the dispatcher ServiceAccount in the Octoba namespace and the ClusterRole. The ServiceAccount can list and watch dispatcher ConfigMaps in the Octoba namespace. A RoleBinding in each workflow namespace binds the ServiceAccount and lets the dispatcher create and read Workflows there. Its name uses the [normalized repository identifier](commands.md) and the config name.
 
-`octoba bootstrap` creates the sensor ServiceAccount in the Octoba namespace and the ClusterRole. They are shared by every Sensor. A RoleBinding in each workflow namespace binds the ServiceAccount and lets the sensor create and read workflows there. Its name uses the [normalized repository identifier](commands.md) and the config name.
+## Workflows
 
-`octoba bootstrap` creates and owns the `default` NATS JetStream EventBus in the Octoba namespace. EventSources use it through `eventBusName`. EventSources subscribe to the NATS server from the [cluster config](cluster-config.md). Webhook events arrive with the provider payload as the body and the webhook headers as NATS headers.
+The WorkflowTemplate is created per workflow in the namespace from the repository config. Its name is the workflow name, which defaults to the normalized `<file-name>-<subject>`. The dispatcher creates a Workflow in that namespace that references the WorkflowTemplate.
 
-The WorkflowTemplate is created per workflow in the namespace from the repository config. Its name is the workflow name, which defaults to the normalized `<file-name>-<subject>`. The Sensor sets that namespace on each Workflow it submits and references the WorkflowTemplate there. The Workflow gets a generated name from the same workflow name.
+The dispatcher applies input mapping directly. It resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` when building the Workflow arguments. It does not generate event names or duplicate the message into another bus.
 
 ## Output
 
 `octoba apply` creates workflow templates with two steps:
 
 * A work step that runs the configured command
-* A [relay](./commands.md#octoba-relay) step that publishes its input to NATS
+* A [relay](./commands.md#octoba-relay) step that publishes its input to the application NATS stream
 
 The work step writes each output to its file path under `/outputs`. `/outputs` is an emptyDir in the work step pod. The template declares an Argo output parameter for each output, reading the file with `valueFrom.path`. A `default` becomes the parameter's `valueFrom.default`. The relay step receives those values as input parameters. The Argo controller carries the content between the step pods, so the steps do not share a volume.
 

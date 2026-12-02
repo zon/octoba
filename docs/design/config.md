@@ -11,7 +11,7 @@ workflows:
 ```
 
 * `namespace` - Sets the namespace the workflows run in
-* `octobaNamespace` - Where to find the cluster wide Octoba namespace. Argo Events resources live here. Defaults to `octoba`. All config files must use the same value.
+* `octobaNamespace` - Where to find the cluster wide Octoba namespace. The dispatcher lives here. Defaults to `octoba`. All config files must use the same value.
 * `<image>` - Defines the default container [image](#image) used by each workflow
 * `<workflows>` - Maps a primary NATS subject to a [workflow](#workflows)
 
