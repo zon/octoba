@@ -16,7 +16,9 @@ It derives the Workflow name from the configured workflow name, the stream name,
 
 ## Workflows
 
-`octoba apply` creates one WorkflowTemplate per workflow in the namespace from the repository config. Its name is the workflow name. See [Config](config.md#workflows) for the default and length rules. It also creates one work ConfigMap per workflow. Its name is `<workflow-name>-work`. It carries `app.kubernetes.io/component: work`. The template mounts the work ConfigMap and the copied NATS Secret. The template sets its retry limit from the dead-letter work `attempts` when the workflow has a dead letter.
+`octoba apply` creates one WorkflowTemplate per workflow in the namespace from the repository config. Its name is the workflow name. See [Config](config.md#workflows) for the default and length rules. It also creates one work ConfigMap per workflow. Its name is `<workflow-name>-work`. It carries `app.kubernetes.io/component: work`. The template mounts the work ConfigMap and the copied NATS Secret. The template sets its retry limit from the dead-letter work `attempts` when the workflow has a dead letter. It sets `ttlStrategy.secondsAfterCompletion` from the workflow `ttl` or `limits.workflowTTL`. Deleting the Workflow removes its pods.
+
+A Workflow may be deleted before its source message leaves the stream. A replay then creates a new Workflow and reruns the step. See [Work](work.md#output) for output dedupe.
 
 ## Work
 

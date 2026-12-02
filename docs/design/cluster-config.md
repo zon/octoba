@@ -17,6 +17,7 @@ limits:
   natsPayload: 1M
   dispatchAttempts: 5
   dispatchTimeout: 1h
+  workflowTTL: 168h
 ```
 
 ## Connection
@@ -53,13 +54,15 @@ Set `duplicate_window` to cover the dispatch deadline, Workflow retries, and web
 
 ## Limits
 
-`limits` values use Kubernetes quantity units, except `dispatchTimeout`, which uses a duration, and `dispatchAttempts`, which is a count.
+`limits` values use Kubernetes quantity units, except `dispatchTimeout` and `workflowTTL`, which use a duration, and `dispatchAttempts`, which is a count.
 
 `limits.natsPayload` is the maximum NATS message payload for input and output messages. It defaults to the server's `max_payload`. Octoba uses the smaller value.
 
 `limits.dispatchAttempts` is the number of message deliveries the dispatcher tries before it gives up on creating a Workflow. It defaults to 5. `octoba bootstrap` writes it from `--dispatch-attempts`. See [Dead Letter](dead-letter.md#dispatch).
 
 `limits.dispatchTimeout` is the terminal deadline for dispatch. It defaults to 1 hour. `octoba bootstrap` writes it from `--dispatch-timeout`. It must be less than the stream `max_age`. The dispatcher stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
+
+`limits.workflowTTL` is how long Octoba keeps a finished Workflow. It defaults to 168 hours. `octoba bootstrap` writes it from `--workflow-ttl`. A workflow `ttl` overrides it. See [Argo Workflows](argo.md#workflows).
 
 ## Secret
 
@@ -97,4 +100,4 @@ A Secret belongs to one namespace. `octoba apply` copies it into the namespace s
 
 `octoba apply` validates that the required keys exist by name. It does not write secret values into resources other than the Secret copy.
 
-`octoba bootstrap` renders the connection and limits into the dispatcher Deployment. `octoba webhooks` renders the connection into the webhook gateway Deployment. `octoba apply` renders the connection and limits into the work step environment. The components do not read the cluster config at runtime. Rerun `octoba bootstrap`, `octoba apply`, or `octoba webhooks` after changing it.
+`octoba bootstrap` renders the connection and limits into the dispatcher Deployment. `octoba webhooks` renders the connection into the webhook gateway Deployment. `octoba apply` renders the connection and limits into the work step environment and the WorkflowTemplate. The components do not read the cluster config at runtime. Rerun `octoba bootstrap`, `octoba apply`, or `octoba webhooks` after changing it.

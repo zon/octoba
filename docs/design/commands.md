@@ -33,6 +33,8 @@ The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work C
 
 It records the stream creation time and each subject pattern's activation sequence in the dispatcher ConfigMap. Existing patterns keep their sequence. New and changed patterns start at the next stream sequence. When the stream creation time differs from the recorded value, it resets every pattern's sequence. See [Consumers](consumers.md#start-position).
 
+It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the workflow `ttl` or `limits.workflowTTL`.
+
 * `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 * `--image-repository` — Octoba image repository for the work step
@@ -84,6 +86,7 @@ The referenced NATS Secret and `--nats-stream` stream must exist. The stream mus
 * `--nats-max-payload` — NATS maximum message payload. Defaults to the server value
 * `--dispatch-attempts` — Dispatch attempt limit. Defaults to `5`
 * `--dispatch-timeout` — Terminal deadline for dispatch. Defaults to `1h`
+* `--workflow-ttl` — Workflow retention after completion. Defaults to `168h`
 * `--image-repository` — Dispatcher image repository
 * `--image-tag` — Dispatcher image tag
 

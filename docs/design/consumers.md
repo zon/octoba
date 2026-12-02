@@ -126,7 +126,7 @@ The dispatcher processes one message at a time for each consumer. This keeps str
 
 The dispatcher processes only the workflows in the ConfigMap that owns the consumer. It creates one Workflow for each matching workflow. The [cluster dispatch attempts](cluster-config.md#limits) bound the number of deliveries. It acknowledges the message when no workflow matches. Otherwise, it acknowledges when every matching workflow has a Workflow or a dead letter, or when it has abandoned the workflow. See [Dead Letter](dead-letter.md#dispatch) for retry, deadline, and metrics.
 
-Dispatch is idempotent. The Workflow name includes the stream epoch and the message sequence. A message delivered again finds the existing Workflow and counts it as created. See [Argo Workflows](argo.md#dispatcher).
+Dispatch is idempotent. The Workflow name includes the stream epoch and the message sequence. A message delivered again finds the existing Workflow and counts it as created. When the Workflow has been deleted by its TTL, the dispatcher creates a new one. See [Argo Workflows](argo.md#workflows).
 
 ## Active Dispatcher
 
