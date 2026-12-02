@@ -1,6 +1,6 @@
 # Webhooks Config
 
-Config controls what events the webhooks gateway will relay. Filtered events still result in a 202 response.
+Config controls what events the webhooks gateway will relay. Filtered events and unmatched repositories still result in a 202 response.
 
 ```yaml
 tls:
@@ -30,6 +30,8 @@ stringData:
 The TLS Secret is created by the operator and is never stored in a repository.
 
 `uri` is the host and path of the repo. `github.com/zon/octoba` for example.
+
+The gateway matches `uri` against the `repository.html_url` field in the payload. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. A request with no repository or no matching entry is not relayed and returns a 202 response. The match only selects the repo entry and its HMAC secret. The gateway verifies the signature before relaying.
 
 `secret` is the name of an existing Secret in the Octoba namespace. The Secret holds the GitHub webhook secret under the `secret` key. The Secret is created by the operator and is never stored in a repository.
 
