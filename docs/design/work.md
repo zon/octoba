@@ -25,7 +25,7 @@ The Workflow passes the stream name, message sequence, and Workflow name as step
 
 ## Output
 
-After the command succeeds, `octoba work` reads each output file. It uses the output default when the file is missing. It ignores an empty output. It fails the step when a required output is missing. It validates each output as JSON and checks it fits `limits.natsPayload`. It publishes each output to its subject and waits for the stream acknowledgement.
+After the command succeeds, `octoba work` reads each output file. It uses the output default when the file is missing. It ignores an empty output. It fails the step when a required output is missing. It validates each output as JSON and checks it fits `limits.natsPayload`. It publishes each output to its subject and waits for the stream to store it. It does not wait for a consumer or a Workflow.
 
 `octoba work` sets `Nats-Msg-Id` from the Workflow name, output subject, and content hash. A retry within the stream duplicate window does not publish a second message.
 

@@ -82,7 +82,7 @@ Users do not normally run it by hand.
 
 ## `octoba webhooks <config>`
 
-Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443 and the Service exposes port 443. It handles webhook requests and publishes each provider payload to `nats.stream`. It waits for the acknowledgement. If none arrives, it returns a 500. It verifies each request with the repo's GitHub webhook secret before relaying. It writes the payload as the NATS body and the webhook headers as NATS headers. The dispatcher consumes them directly. One gateway can handle webhooks for a whole cluster.
+Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443 and the Service exposes port 443. It handles webhook requests and publishes each provider payload to `nats.stream`. It waits for the stream to store the message, then returns 202. It returns 503 when the stream does not store it. It does not wait for a consumer or a Workflow. It verifies each request with the repo's GitHub webhook secret before publishing. It writes the payload as the NATS body and the webhook headers as NATS headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a GitHub retry within the stream duplicate window does not queue a second message. The dispatcher consumes the messages directly. One gateway can handle webhooks for a whole cluster.
 
 The gateway filters different webhook event types to different subjects. For example, a GitHub push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` NATS subject.
 

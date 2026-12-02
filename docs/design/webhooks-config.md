@@ -1,6 +1,6 @@
 # Webhooks Config
 
-Config controls which events the webhook gateway relays. Filtered events and unmatched repositories still return a 202 response.
+Config controls which events the webhook gateway publishes. Filtered events and unmatched repositories still return a 202 response.
 
 ```yaml
 tls:
@@ -29,7 +29,7 @@ stringData:
 
 `uri` is the host and path of the repo, for example `github.com/zon/octoba`.
 
-The gateway matches `uri` against the `repository.html_url` field in the payload. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. It does not relay a request with no repository or no matching entry and returns a 202 response. The match selects only the repo entry and its HMAC secret. The gateway verifies the signature before relaying.
+The gateway matches `uri` against the `repository.html_url` field in the payload. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. It does not publish a request with no repository or no matching entry and returns a 202 response. The match selects only the repo entry and its HMAC secret. The gateway verifies the signature before publishing.
 
 `secret` names an existing Secret in the Octoba namespace. The Secret holds the GitHub webhook secret under the `secret` key. The operator creates this Secret and the TLS Secret. Octoba never stores either in a repository.
 
@@ -44,4 +44,4 @@ stringData:
   secret: <webhook-secret>
 ```
 
-The gateway verifies the `X-Hub-Signature-256` header with HMAC-SHA256 over the raw request body. It compares signatures in constant time. It rejects requests with a missing or invalid signature with a 401 response and does not relay them.
+The gateway verifies the `X-Hub-Signature-256` header with HMAC-SHA256 over the raw request body. It compares signatures in constant time. It rejects requests with a missing or invalid signature with a 401 response and does not publish them.

@@ -25,11 +25,11 @@ limits:
 
 `tls` enables TLS. The client verifies the server certificate with `ca.crt`.
 
-`stream` names the JetStream stream that carries application messages. The operator creates it with subjects that cover every workflow trigger, output subject, and webhook subject. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
+`stream` names the JetStream stream that carries application messages. The operator creates it with subjects that cover every workflow trigger, output subject, and webhook subject. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it. A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
 
 The stream must use `limits` retention. The dispatcher acknowledges a message after it creates the Workflow. `octoba work` then fetches the message by sequence. `max_age` must exceed the longest time a Workflow may wait to start. `octoba bootstrap` checks the retention setting.
 
-Set `duplicate_window` to cover Workflow retries. `octoba work` sets `Nats-Msg-Id` on each output.
+Set `duplicate_window` to cover Workflow retries and webhook retries. `octoba work` and the webhook gateway set `Nats-Msg-Id`.
 
 `limits` values use Kubernetes quantity units.
 
