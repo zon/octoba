@@ -23,13 +23,15 @@ It adds stream subjects before it applies workflow resources. It applies every w
 
 Shared resources use `app.kubernetes.io/component: common` and have no `part-of` or `instance` label. They belong to `octoba bootstrap` or `octoba webhooks`.
 
+The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. [`octoba apply`](#octoba-apply) does not manage it. See [Consumers](consumers.md#state).
+
 `octoba apply` adds each workflow's mapped subject pattern to its `subjects` list and removes repeats.
 
 The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the repository config. `octoba apply` searches both namespaces for existing resources.
 
 `octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream in the [cluster config](cluster-config.md). It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules.
 
-It records the stream creation time and each workflow's activation sequence in the dispatcher ConfigMap. Existing workflows keep their sequence. New workflows start at the next stream sequence. See [Consumers](consumers.md#start-position).
+It records the stream creation time and each subject pattern's activation sequence in the dispatcher ConfigMap. Existing patterns keep their sequence. New and changed patterns start at the next stream sequence. When the stream creation time differs from the recorded value, it resets every pattern's sequence. See [Consumers](consumers.md#start-position).
 
 * `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
@@ -40,7 +42,8 @@ It records the stream creation time and each workflow's activation sequence in t
 
 Removes the resources that [`octoba apply`](#octoba-apply) created for a repository:
 
-* The dispatcher ConfigMap in `octobaNamespace`
+* The dispatcher ConfigMap and the dispatcher state ConfigMap in `octobaNamespace`
+* The consumer in the [cluster config](cluster-config.md) stream
 * The WorkflowTemplates, work ConfigMaps, RoleBinding, and NATS Secret copy in each workflow namespace
 * The `Octoba` labels and `octoba.io/repo` annotations on those resources
 
@@ -56,9 +59,9 @@ It does not remove stream subjects.
 
 `octoba delete` reads `.octoba/*.yaml` to find `octobaNamespace` and the workflow namespaces. It errors if the config files set conflicting `octobaNamespace` values. It deletes resources with `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. With `--config`, it also filters on `app.kubernetes.io/instance: <config>`. Without `--config`, it deletes every config file for the repository.
 
-It deletes the dispatcher ConfigMap first, then the remaining resources.
+It deletes the dispatcher ConfigMap first, then the state ConfigMap, the consumer, and the remaining resources. It reads the [cluster config](cluster-config.md) to delete the consumer.
 
-The dispatcher deletes the consumer when it sees the ConfigMap deletion. If the dispatcher is not running, it deletes the consumer at its next start.
+The dispatcher also deletes the consumer and the state ConfigMap when it sees the ConfigMap deletion.
 
 * `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
@@ -79,6 +82,7 @@ The referenced NATS Secret and `--nats-stream` stream must exist. The stream mus
 * `--nats-secret` — Existing Secret holding NATS credentials and TLS files. Defaults to `nats`
 * `--nats-stream` — Name of the JetStream stream carrying application messages. Defaults to `octoba`
 * `--nats-max-payload` — NATS maximum message payload. Defaults to the server value
+* `--dispatch-attempts` — Dispatch attempt limit. Defaults to `5`
 * `--dispatch-timeout` — Terminal deadline for dispatch. Defaults to `1h`
 * `--image-repository` — Dispatcher image repository
 * `--image-tag` — Dispatcher image tag

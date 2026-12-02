@@ -15,7 +15,7 @@ The step environment holds the NATS connection and limits from the [cluster conf
 
 ## Input
 
-The Workflow passes the stream name, message sequence, source subject, Workflow name, and retry number as step arguments. The work ConfigMap holds the attempt limit. The retry number starts at 0. `octoba work` fetches the message with JetStream `GetMsg`. It writes the body to `/inputs/body.json` and the headers to `/inputs/headers.json`. It fails the step when the stream no longer holds the message.
+The Workflow passes the stream name, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number as step arguments. The work ConfigMap holds the work attempt limit. The retry number starts at 0. `octoba work` fetches the message with JetStream `GetMsg`. It writes the body to `/inputs/body.json` and the headers to `/inputs/headers.json`. It fails the step when the stream no longer holds the message or the stream creation time differs from the epoch.
 
 `octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds the Octoba binary to `PATH` for [`octoba validate`](commands.md#octoba-validate-subject-file).
 
@@ -27,12 +27,12 @@ The Workflow passes the stream name, message sequence, source subject, Workflow 
 
 The step fails on a command failure, a missing or invalid output, or an output publish failure. `octoba work` publishes a [dead letter](dead-letter.md) on the last attempt and exits with a failure, so the Workflow shows it.
 
-When `octoba work` cannot fetch the source message, it publishes a header-only dead letter and does not wait for more attempts.
+When `octoba work` cannot fetch the source message or the epoch differs, it publishes a header-only dead letter and does not wait for more attempts.
 
 ## Output
 
 After the command succeeds, `octoba work` reads each output file. It uses the output default when the file is missing. It ignores an empty output. It fails the step when a required output is missing. It validates each output as JSON and checks it fits `limits.natsPayload`. It publishes each output to its subject and waits for the stream to store it.
 
-`octoba work` sets `Nats-Msg-Id` from the Workflow name, output subject, and content hash. A retry within the stream duplicate window does not publish a second message.
+`octoba work` sets `Nats-Msg-Id` from the source stream, stream epoch, message sequence, target namespace, configured workflow name, and output subject. A retry within the stream duplicate window does not publish a second message for the same output. The stream keeps the first message for each source message, target namespace, workflow, and output subject.
 
 A publish failure fails the step. Argo may retry the step, which runs the command again. Treat workflow commands as at-least-once.

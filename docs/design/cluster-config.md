@@ -15,6 +15,7 @@ nats:
   stream: octoba                   # required
 limits:
   natsPayload: 1M
+  dispatchAttempts: 5
   dispatchTimeout: 1h
 ```
 
@@ -44,15 +45,19 @@ The dispatcher credential needs consumer management. It does not need stream upd
 
 The stream must use `limits` retention. The dispatcher acknowledges a message before `octoba work` fetches it by sequence.
 
-`max_age` must cover `limits.dispatchTimeout`, the longest Workflow start delay, and the Workflow retries. `max_bytes` can remove messages before `max_age`. Size it for the dispatch deadline and the Workflow queue. `octoba bootstrap` checks the retention setting.
+Octoba uses the stream creation time as the stream epoch. The dispatcher names Workflows with a hash of the epoch and `octoba work` checks the epoch. A recreated stream has a new epoch.
 
-Set `duplicate_window` to cover Workflow retries and webhook retries. `octoba work` and the webhook gateway set `Nats-Msg-Id`.
+`max_age` must cover `limits.dispatchTimeout`, the longest Workflow start delay, the Workflow retries, and the longest consumer replay. `max_bytes` can remove messages before `max_age`. Size it for the dispatch deadline and the Workflow queue. `octoba bootstrap` checks the retention setting.
+
+Set `duplicate_window` to cover the dispatch deadline, Workflow retries, and webhook retries. `octoba bootstrap` checks that it covers `dispatchTimeout` and does not exceed `max_age`. `octoba work` and the webhook gateway set `Nats-Msg-Id`.
 
 ## Limits
 
-`limits` values use Kubernetes quantity units, except `dispatchTimeout`, which uses a duration.
+`limits` values use Kubernetes quantity units, except `dispatchTimeout`, which uses a duration, and `dispatchAttempts`, which is a count.
 
 `limits.natsPayload` is the maximum NATS message payload for input and output messages. It defaults to the server's `max_payload`. Octoba uses the smaller value.
+
+`limits.dispatchAttempts` is the number of message deliveries the dispatcher tries before it gives up on creating a Workflow. It defaults to 5. `octoba bootstrap` writes it from `--dispatch-attempts`. See [Dead Letter](dead-letter.md#dispatch).
 
 `limits.dispatchTimeout` is the terminal deadline for dispatch. It defaults to 1 hour. `octoba bootstrap` writes it from `--dispatch-timeout`. It must be less than the stream `max_age`. The dispatcher stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
 

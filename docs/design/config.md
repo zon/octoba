@@ -28,7 +28,7 @@ tag: string
 
 ## Dead Letter
 
-`deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `null` to disable it. See [Dead Letter](dead-letter.md).
+`deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `null` to disable it. The `attempts` value sets work step attempts. Dispatch attempts come from the [cluster config](cluster-config.md#limits). See [Dead Letter](dead-letter.md).
 
 ## Workflows
 
@@ -52,7 +52,7 @@ A subject pattern may use `*` to match one token or `>` to match the rest.
 
 `octoba apply` errors if two workflows produce the same name.
 
-Octoba records an activation sequence when it first applies a workflow. The workflow processes only messages published at or after that sequence. See [Consumers](consumers.md#start-position).
+Octoba records an activation sequence for each subject pattern when it first applies the pattern. A workflow processes a message when a matching pattern has an activation sequence at or before the message sequence. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position).
 
 ### Input Mapping
 
