@@ -1,6 +1,6 @@
 # Config Design
 
-`.octoba/*.yaml` config schema. Most properties are optional.
+`.octoba/*.yaml` repository config schema. Most properties are optional.
 
 ```yaml
 namespace: string       # required
@@ -11,11 +11,11 @@ workflows:
   <subject-pattern>: <workflow>
 ```
 
-* `namespace` - Sets the namespace the workflows run in
-* `octobaNamespace` - Where to find the cluster-wide Octoba namespace. The dispatcher lives here. Defaults to `octoba`. All config files must use the same value.
-* `<image>` - Defines the default container [image](#image) used by each workflow
-* `deadLetter` - Sets where to publish messages that a workflow cannot process. See [Dead Letter](dead-letter.md)
-* `<workflows>` - Maps a NATS subject pattern to a [workflow](#workflows)
+* `namespace` — Sets the namespace the workflows run in
+* `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. Defaults to `octoba`. All config files must use the same value.
+* `<image>` — Defines the default container [image](#image) used by each workflow
+* `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](dead-letter.md)
+* `<workflows>` — Maps a NATS subject pattern to a [workflow](#workflows)
 
 ## Image
 
@@ -28,14 +28,7 @@ tag: string
 
 ## Dead Letter
 
-`deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `null` to disable it. A string is shorthand for `{subject: <string>}`.
-
-```yaml
-subject: string   # required
-attempts: integer # default: 5 for dispatch, 1 for work
-```
-
-`subject` must be a literal subject. It cannot use input mapping. `attempts` must be 1 or more. See [Dead Letter](dead-letter.md).
+`deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `null` to disable it. See [Dead Letter](dead-letter.md).
 
 ## Workflows
 
@@ -53,7 +46,7 @@ out: [string | <output>] # output subjects or objects
 
 `name` is the workflow name. It defaults to the normalized `<file-name>-<subject-pattern>`. `<file-name>` is the config file name minus its extension. Octoba lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`.
 
-`subjects` lists additional subject patterns that trigger the workflow. `octoba apply` adds the mapped pattern to this list and removes repeats.
+`subjects` lists additional subject patterns that trigger the workflow. `octoba apply` adds the mapped subject pattern to this list and removes repeats.
 
 A subject pattern may use `*` to match one token or `>` to match the rest.
 
@@ -67,7 +60,7 @@ The workflow `command`, `args`, and output `default` may contain input mapping, 
 
 ### Output
 
-When workflows complete, they send UTF-8 JSON messages to the NATS subjects mapped to a file path. Each output gets two names from its subject:
+When workflows complete, they publish UTF-8 JSON messages to the NATS subjects mapped to a file path. Each output gets two names from its subject:
 
 * Environment variable: prefix `OUTPUT_`, replace non-alphanumeric characters with `_`, and uppercase the result
 * File path: replace non-alphanumeric characters with `-`, lowercase the result, then prefix `/outputs/` and append `.json`
@@ -76,7 +69,7 @@ For example, `review.created` produces `OUTPUT_REVIEW_CREATED` and `/outputs/rev
 
 The environment variable holds the file path. `octoba work` sets it for the workflow command. The command writes the output to that path.
 
-Output can be an object instead of a string. The object can override the env var or file path and provide a default value:
+Output can be an object instead of a string. The object can override the environment variable or file path and provide a default value:
 
 ```yaml
 subject: string # required

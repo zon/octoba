@@ -1,4 +1,4 @@
-# Webhooks Config
+# Webhooks Config Design
 
 Config controls which events the webhook gateway publishes. Filtered events and unmatched repositories still return a 202 response.
 

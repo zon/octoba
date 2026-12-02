@@ -17,6 +17,8 @@ limits:
   natsPayload: 1M
 ```
 
+## Connection
+
 `url` holds one or more comma-separated NATS URLs.
 
 `secret` names the Secret holding credentials and TLS files.
@@ -25,21 +27,25 @@ limits:
 
 `tls` enables TLS. The client verifies the server certificate with `ca.crt`.
 
-`stream` names the JetStream stream that carries application messages. The operator creates it. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
+`octoba bootstrap` derives `auth` and `tls` from the Secret. See [Secret](#secret).
+
+## Stream
+
+`stream` names the JetStream stream that carries application messages. The operator creates it. `octoba bootstrap` writes it from `--nats-stream`. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
 
 A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
 
-`octoba apply` adds missing workflow trigger patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects, because another config may use the same subject or pattern and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The cluster credential must allow stream updates.
+`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects, because another repository config may use the same subject or pattern and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The cluster credential must allow stream updates.
 
-The stream must use `limits` retention. The dispatcher acknowledges a message after every matching workflow is created or dead-lettered. `octoba work` then fetches the message by sequence. `max_age` must exceed the longest time a Workflow may wait to start. `octoba bootstrap` checks the retention setting.
+The stream must use `limits` retention. The dispatcher acknowledges a message after it creates each matching workflow, or publishes a dead letter for the workflows it cannot create. `octoba work` then fetches the message by sequence. `max_age` must exceed the longest time a Workflow may wait to start. `octoba bootstrap` checks the retention setting.
 
 Set `duplicate_window` to cover Workflow retries and webhook retries. `octoba work` and the webhook gateway set `Nats-Msg-Id`.
+
+## Limits
 
 `limits` values use Kubernetes quantity units.
 
 `limits.natsPayload` is the maximum NATS message payload for input and output messages. Defaults to the server's `max_payload`. Octoba uses the smaller of this value and the server's `max_payload`.
-
-`octoba bootstrap` writes `stream` from `--nats-stream`. It derives `auth` and `tls` from the Secret. See [Secret](#secret).
 
 ## Secret
 

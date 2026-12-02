@@ -6,8 +6,8 @@ How Octoba handles messages that a workflow cannot process.
 
 A message can fail in two places:
 
-* Dispatch — the dispatcher cannot create the Workflow. The message stays unacknowledged.
-* Work — the workflow command, input fetch, or output publish fails. The message is already acknowledged.
+* Dispatch — the dispatcher cannot create the Workflow. Octoba has not acknowledged the message.
+* Work — the workflow command, input fetch, or output publish fails. Octoba has already acknowledged the message.
 
 Both publish a dead letter when the attempts run out.
 
@@ -22,13 +22,13 @@ attempts: integer # default: 5 for dispatch, 1 for work
 
 `subject` names the NATS subject that receives the failure. It must be a literal subject. It cannot use input mapping. `attempts` is the number of total tries before Octoba publishes the dead letter. It must be 1 or more.
 
-The [config](config.md) sets a top-level `deadLetter` as the default for every workflow. A workflow can override it, or set `deadLetter: null` to disable it. A string is shorthand for `{subject: <string>}`.
+The [repository config](config.md) sets a top-level `deadLetter` as the default for every workflow. A workflow can override it, or set `deadLetter: null` to disable it. A string is short form for `{subject: <string>}`.
 
 ## Subject
 
 `octoba apply` adds each dead-letter subject to the stream. It does not remove dead-letter subjects from the stream. The dispatcher and work step credentials must allow publish access to the dead-letter subjects.
 
-Several workflows may share a dead-letter subject. A dead-letter subject may also trigger another workflow. This is how a retry or alert workflow attaches to failures. `octoba apply` rejects a workflow whose dead-letter subject matches one of its own trigger patterns.
+Several workflows may share a dead-letter subject. A dead-letter subject may also trigger another workflow. This is how a retry or alert workflow attaches to failures. `octoba apply` rejects a workflow whose dead-letter subject matches one of its own subject patterns.
 
 ## Envelope
 
@@ -73,11 +73,11 @@ Octoba sets `Nats-Msg-Id` from the source stream, sequence, workflow name, and p
 
 The dispatcher creates a Workflow for each matching workflow. When a create fails, it retries the message until the largest `attempts` among the matching workflows that have a dead letter. It then publishes a dead letter for every workflow that still has no Workflow. It acknowledges the message when every matching workflow has a Workflow or a dead letter.
 
-A Workflow that already exists counts as created. A redelivery then does not create a second Workflow.
+A Workflow that already exists counts as created. A message delivered again does not create a second Workflow.
 
-If the dead-letter publish fails, the dispatcher does not acknowledge the message. The stream redelivers it.
+If the dead-letter publish fails, the dispatcher does not acknowledge the message. The stream delivers it again.
 
-When a matching workflow has no dead letter, the dispatcher does not give up on its create. The message stays unacknowledged until the create succeeds.
+When a matching workflow has no dead letter, the dispatcher does not give up on its create. Octoba does not acknowledge the message until the create succeeds.
 
 ## Work
 
