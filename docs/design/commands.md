@@ -2,7 +2,7 @@
 
 ## `octoba apply`
 
-Loops through every `.octoba/*.yaml` config file and:
+Reads the [cluster config](cluster-config.md) from the cluster. It then loops through every `.octoba/*.yaml` config file and:
 
 * Looks for existing resources labels matching:
   * `app.kubernetes.io/managed-by: Octoba`
@@ -15,6 +15,17 @@ Loops through every `.octoba/*.yaml` config file and:
 `<config>` is the config file name minus it's extension. `<repo>` is the base name of the Git repo origin.
 
 Common resources are generated before the loop using a similar process. They use use `app.kubernetes.io/component: common` instead of `app.kubernetes.io/instance`.
+
+* `--context` - Target this Kubernetes context
+
+## `octoba bootstrap`
+
+Creates the [cluster config](cluster-config.md) ConfigMap from the NATS connection settings. The referenced Secret must already exist.
+
+* `--context` - Target this Kubernetes context
+* `--namespace | -n` - Target this Kubernetes namespace. Defaults to `octoba`
+* `--nats-url` - NATS URL
+* `--nats-secret` - Existing Secret holding NATS credentials and TLS files. Defaults to `nats`
 
 ## `octoba relay <subject>=<message>...`
 

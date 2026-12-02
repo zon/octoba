@@ -3,13 +3,17 @@
 `.octoba/*.yaml` config schema. Most properties are optional.
 
 ```yaml
+namespace: string       # required
+octobaNamespace: string
 image: <image>
-events:
+workflows:
   <subject>: <workflow>
 ```
 
-* `<image>` defines the default container [image](#image) used by each workflow
-* `<events>` maps NATS subjects to [workflows](#workflows)
+* `namespace` - Sets the namespace the workflows run in
+* `octobaNamespace` - Where to find the cluster wide Octoba namespace. Defaults to `octoba`
+* `<image>` - Defines the default container [image](#image) used by each workflow
+* `<workflows>` - Maps NATS subjects to [workflows](#workflows)
 
 ## Image
 
@@ -33,7 +37,7 @@ out: [string | <output>] # output subjects or objects
 
 ### Input Mapping
 
-Strings within workflow objects may contain input mapping. `{{subject}}`, `{{headers}}`, or `{{body.order.total}}` for example. These values come from the NATS message and assume the message is a JSON object.
+Strings within workflow objects may contain input mapping. `{{subject}}`, `{{header}}`, or `{{body.order.total}}` for example. These values come from the NATS message.
 
 ### Output
 

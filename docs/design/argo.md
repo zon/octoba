@@ -12,7 +12,7 @@ How Octoba integrates with Argo Workflows and Events.
 * A ServiceAccount for the sensor
 * ClusterRole and RoleBinding allowing the sensor to create list and get workflows
 
-A NATS JetStream EventBus is created in the Octoba namespace if none already exists.
+A NATS JetStream EventBus is created in the Octoba namespace if none already exists. The EventSource uses the NATS connection from the [cluster config](cluster-config.md).
 
 ## Output
 
