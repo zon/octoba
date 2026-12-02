@@ -2,7 +2,7 @@
 
 ## `octoba apply`
 
-Reads the [cluster config](cluster-config.md) from the cluster. It then loops through every `.octoba/*.yaml` config file and:
+Reads every `.octoba/*.yaml` config file. It errors if they set different `octobaNamespace` values. It then reads the [cluster config](cluster-config.md) from that namespace and loops through the config files:
 
 * Looks for existing resources with labels matching:
   * `app.kubernetes.io/managed-by: Octoba`
@@ -16,6 +16,8 @@ Reads the [cluster config](cluster-config.md) from the cluster. It then loops th
 `<config>` is the config file name minus its extension. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
 `<normalized-path>` is the lowercased path of the repository, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
+
+`octobaNamespace` defaults to `octoba`. All config files must resolve to the same value. `octoba apply` errors if the effective values differ.
 
 `octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. If a generated resource already exists by name with a different or missing `part-of`, it errors and leaves the resource unchanged.
 
