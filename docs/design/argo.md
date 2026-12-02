@@ -7,7 +7,9 @@ How Octoba integrates with Argo Workflows and Events.
 Argo Events resources are shared within a config. `octoba apply` creates one EventSource and one Sensor per `.octoba/*.yaml` config in the Octoba namespace. Their names include the [normalized repository identifier](commands.md) and the config name.
 
 * The EventSource has one event for each unique subject in the config.
-* The Sensor has one dependency for each unique subject and one trigger for each workflow. A trigger's `conditions` is the OR of its workflow's subjects.
+* The Sensor has one dependency for each unique subject and one trigger for each workflow. A trigger's `conditions` is the OR of its workflow's normalized subject names.
+
+EventSource event names and Sensor dependency names are normalized from the subject. A name is `e-<normalized>-<hash>`. `<normalized>` is the lowercased subject with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full subject. The normalized part is truncated so the full name fits 63 characters. The prefix keeps the name a valid Sensor condition identifier. The hash keeps names unique when subjects normalize to the same value. `octoba apply` errors if two different subjects produce the same name. `{{subject}}` still returns the raw subject.
 
 `octoba bootstrap` creates the sensor ServiceAccount in the Octoba namespace and the ClusterRole. They are shared by every Sensor. A RoleBinding in each workflow namespace binds the ServiceAccount and lets the sensor create and read workflows there. Its name uses the [normalized repository identifier](commands.md) and the config name.
 
