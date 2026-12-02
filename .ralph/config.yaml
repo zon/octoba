@@ -1,0 +1,8 @@
+mode: remote
+model: deepseek/deepseek-flash
+variant: high
+workflow:
+  context: lab
+  namespace: ralph-octoba
+  image:
+    repository: ghcr.io/zon/ralph-go
