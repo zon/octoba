@@ -29,7 +29,7 @@ The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-stat
 
 The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the repository config. `octoba apply` searches both namespaces for existing resources.
 
-`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream in the [cluster config](cluster-config.md). It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules.
+`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream in the [cluster config](cluster-config.md). It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules. It holds the stream update lease while it updates the stream. See [Cluster Config](cluster-config.md#stream).
 
 It records the stream creation time and each subject pattern's activation sequence in the dispatcher ConfigMap. Existing patterns keep their sequence. New and changed patterns start at the next stream sequence. When the stream creation time differs from the recorded value, it resets every pattern's sequence. See [Consumers](consumers.md#start-position).
 
@@ -54,6 +54,7 @@ It does not delete:
 * The dispatcher Deployment, dispatcher ServiceAccount, ClusterRole, or Octoba RoleBinding
 * The webhook gateway
 * The cluster ConfigMap
+* The stream update lease
 * The source Secrets
 * Workflows already created
 
@@ -110,7 +111,7 @@ Users do not normally run it by hand.
 
 Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443 and the Service exposes port 443. It handles webhook requests and publishes each provider payload to `nats.stream`. It waits for the stream to store the message, then returns 202. It returns 503 when the stream does not store it. It verifies each request with the repo's GitHub webhook secret before publishing. It writes the payload as the NATS body and the webhook headers as NATS headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message. The dispatcher consumes the messages directly. One gateway can handle webhooks for a whole cluster.
 
-The gateway filters different webhook event types to different subjects. For example, a GitHub push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` NATS subject. The command adds any missing subjects to the stream in the [cluster config](cluster-config.md) before it deploys the gateway.
+The gateway filters different webhook event types to different subjects. For example, a GitHub push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` NATS subject. The command adds any missing subjects to the stream in the [cluster config](cluster-config.md) before it deploys the gateway. It holds the stream update lease while it updates the stream. See [Cluster Config](cluster-config.md#stream).
 
 The `<config>` argument is a path to a [webhooks config](./webhooks-config.md) file. The command stores the file in a ConfigMap and deploys the gateway Deployment and Service. The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The repo Secrets must exist and contain the `secret` key.
 
