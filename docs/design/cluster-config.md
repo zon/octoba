@@ -15,7 +15,6 @@ nats:
   stream: octoba                   # required
 limits:
   natsPayload: 1M
-  argoOutput: 256Ki
 ```
 
 `url` holds one or more comma-separated NATS URLs.
@@ -26,13 +25,15 @@ limits:
 
 `tls` enables TLS. The client verifies the server certificate with `ca.crt`.
 
-`stream` names the JetStream stream that carries application messages. The operator creates it with subjects that cover the repository configs. `octoba relay` and the webhook gateway publish to it and wait for acknowledgement. The dispatcher consumes it.
+`stream` names the JetStream stream that carries application messages. The operator creates it with subjects that cover every workflow trigger, output subject, and webhook subject. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
+
+The stream must use `limits` retention. The dispatcher acknowledges a message after it creates the Workflow. `octoba work` then fetches the message by sequence. `max_age` must exceed the longest time a Workflow may wait to start. `octoba bootstrap` checks the retention setting.
+
+Set `duplicate_window` to cover Workflow retries. `octoba work` sets `Nats-Msg-Id` on each output.
 
 `limits` values use Kubernetes quantity units.
 
-`limits.natsPayload` is the maximum NATS message payload. Defaults to the server's `max_payload`. Octoba uses the smaller of this value and the server's `max_payload`.
-
-`limits.argoOutput` caps Argo output parameters per message. Defaults to `256Ki`. Argo fixes its script `result` limit at `256Ki`. `MAX_WORKFLOW_SIZE` sets the workflow size limit and defaults to `1Mi`. Set `argoOutput` below that limit.
+`limits.natsPayload` is the maximum NATS message payload for input and output messages. Defaults to the server's `max_payload`. Octoba uses the smaller of this value and the server's `max_payload`.
 
 `octoba bootstrap` writes `stream` from `--nats-stream`. It derives `auth` and `tls` from the Secret. See [Secret](#secret).
 
@@ -70,6 +71,6 @@ A Secret belongs to one namespace. `octoba apply` copies it into the namespace s
 
 ## Consumers
 
-`octoba apply` validates that the required keys exist by name and does not write secret values into generated resources.
+`octoba apply` validates that the required keys exist by name. It does not write secret values into resources other than the Secret copy.
 
-`octoba bootstrap`, `octoba webhooks`, and `octoba apply` render the connection into the dispatcher Deployment, the webhook gateway Deployment, and the relay step environment at deploy time. The components do not read the cluster config at runtime.
+`octoba bootstrap` renders the connection into the dispatcher Deployment. `octoba webhooks` renders it into the webhook gateway Deployment. `octoba apply` renders it into the work step environment. The components do not read the cluster config at runtime.

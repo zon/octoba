@@ -45,17 +45,20 @@ out: [string | <output>] # output subjects or objects
 
 ### Input Mapping
 
-Strings within workflow objects may contain input mapping, for example `{{subject}}`, `{{header}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
+The workflow `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
+
+`octoba work` resolves the mapping at runtime. The `name`, `subjects`, and `image` fields cannot use input mapping.
 
 ### Output
 
-When workflows complete, they send UTF-8 JSON messages to the NATS subjects mapped to a file path. Each output gets three names from its subject:
+When workflows complete, they send UTF-8 JSON messages to the NATS subjects mapped to a file path. Each output gets two names from its subject:
 
 * Environment variable: prefix `OUTPUT_`, replace non-alphanumeric characters with `_`, and uppercase the result
 * File path: replace non-alphanumeric characters with `-`, lowercase the result, then prefix `/outputs/` and append `.json`
-* Argo parameter: use the file stem
 
-For example, `review.created` produces `OUTPUT_REVIEW_CREATED`, `/outputs/review-created.json`, and the parameter name `review-created`.
+For example, `review.created` produces `OUTPUT_REVIEW_CREATED` and `/outputs/review-created.json`.
+
+The environment variable holds the file path. `octoba work` sets it for the workflow command. The command writes the output to that path.
 
 Output can be an object instead of a string. The object can override the env var or file path and provide a default value:
 
@@ -66,6 +69,6 @@ file: string
 default: string
 ```
 
-`octoba apply` errors if two outputs produce the same Argo parameter name, environment variable, or file path. It rejects an output subject equal to any subject that triggers the workflow.
+`octoba apply` errors if two outputs produce the same environment variable or file path. It rejects an output subject equal to any subject that triggers the workflow.
 
-`out` strings and the output object `subject` cannot use a mapped input value. `default` matches Argo Workflow parameter behavior. `octoba apply` validates all workflow output together. It errors if a single output is invalid.
+`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. `octoba work` uses `default` when the output file is missing. `octoba apply` validates all workflow output together. It errors if a single output is invalid.
