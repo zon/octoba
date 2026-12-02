@@ -1,5 +1,7 @@
 Read the [README](README.md) before starting any work.
 
+We use Ralph to run coding projects. Run `ralph --help` to learn more.
+
 ## Zpecs
 
 * [Milestones](docs/milestones.md) - High level objectives
