@@ -21,11 +21,11 @@ Reads every `.octoba/*.yaml` config file. It errors if they set different `octob
 
 Shared resources use `app.kubernetes.io/component: common` and have no `part-of` or `instance` label. They belong to `octoba bootstrap` or `octoba webhooks`.
 
-`octoba apply` adds each workflow's mapped subject to its `subjects` list and removes repeats.
+`octoba apply` adds each workflow's mapped subject pattern to its `subjects` list and removes repeats.
 
 The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the config. `octoba apply` searches both namespaces for existing resources.
 
-After it applies the resources, `octoba apply` adds missing workflow trigger and output subjects to the stream in the [cluster config](cluster-config.md).
+After it applies the resources, `octoba apply` adds missing workflow trigger patterns and output subjects to the stream in the [cluster config](cluster-config.md).
 
 * `--context` - Target this Kubernetes context
 * `--repo` - Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin

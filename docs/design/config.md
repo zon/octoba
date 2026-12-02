@@ -7,13 +7,13 @@ namespace: string       # required
 octobaNamespace: string
 image: <image>
 workflows:
-  <subject>: <workflow>
+  <subject-pattern>: <workflow>
 ```
 
 * `namespace` - Sets the namespace the workflows run in
 * `octobaNamespace` - Where to find the cluster-wide Octoba namespace. The dispatcher lives here. Defaults to `octoba`. All config files must use the same value.
 * `<image>` - Defines the default container [image](#image) used by each workflow
-* `<workflows>` - Maps a primary NATS subject to a [workflow](#workflows)
+* `<workflows>` - Maps a NATS subject pattern to a [workflow](#workflows)
 
 ## Image
 
@@ -29,17 +29,19 @@ tag: string
 An object defining an Argo Workflow that a message triggers.
 
 ```yaml
-name: string             # defaults to <file-name>-<subject>
-subjects: [string]       # additional subjects
+name: string             # defaults to <file-name>-<subject-pattern>
+subjects: [string]       # additional subject patterns
 image: <image>           # overrides the default image
 command: [string]        # workflow command, required
 args: [string]           # workflow args
 out: [string | <output>] # output subjects or objects
 ```
 
-`name` is the workflow name. It defaults to the normalized `<file-name>-<subject>`. `<file-name>` is the config file name minus its extension. Octoba lowercases the name and replaces non-alphanumeric characters with `-`.
+`name` is the workflow name. It defaults to the normalized `<file-name>-<subject-pattern>`. `<file-name>` is the config file name minus its extension. Octoba lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`.
 
-`subjects` lists additional NATS subjects that trigger the workflow. `octoba apply` adds the mapped subject to this list and removes repeats.
+`subjects` lists additional subject patterns that trigger the workflow. `octoba apply` adds the mapped pattern to this list and removes repeats.
+
+A subject pattern may use `*` to match one token or `>` to match the rest.
 
 `octoba apply` errors if two workflows produce the same name.
 
@@ -69,6 +71,6 @@ file: string
 default: string
 ```
 
-`octoba apply` errors if two outputs produce the same environment variable or file path. It rejects an output subject equal to any subject that triggers the workflow.
+`octoba apply` errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the workflow.
 
 `out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. `octoba work` uses `default` when the output file is missing. `octoba apply` validates all workflow output together. It errors if a single output is invalid.
