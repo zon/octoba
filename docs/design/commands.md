@@ -9,8 +9,8 @@ Reads the [cluster config](cluster-config.md) from the cluster. It then loops th
   * `app.kubernetes.io/part-of: <repo>`
   * `app.kubernetes.io/instance: <config>`
 * Generates updated Kubernetes resources from the config file
-* Deletes any existing resources not in the updated set
 * Applies the updated resource set
+* Deletes any existing resources not in the updated set
 
 `<config>` is the config file name minus its extension. `<repo>` is `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
