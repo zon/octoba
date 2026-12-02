@@ -11,7 +11,7 @@ The WorkflowTemplate runs a single step. It has an init container and one workfl
 
 The workflow container uses the image from the [repository config](config.md). It mounts the work ConfigMap at `/etc/octoba/work.yaml` and the copied NATS Secret. It mounts emptyDirs at `/inputs` and `/outputs`. The work ConfigMap holds the generated command, args, output mapping, and dead-letter settings from the [repository config](config.md).
 
-The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The copied Secret contains the NATS credentials. The credential needs JetStream read access to the stream and publish access to the output and dead-letter subjects.
+The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The copied Secret contains the shared NATS credentials. The credential can read every message in the stream and publish to every subject it can reach. See [Trust](cluster-config.md#trust).
 
 ## Input
 

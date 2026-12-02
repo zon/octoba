@@ -134,6 +134,6 @@ The dispatcher Deployment runs one replica with the `Recreate` strategy. Two act
 
 ## Permissions
 
-The dispatcher credential can read the stream and stream info, manage consumers, and publish dead letters. It does not need stream update.
+The dispatcher uses the shared NATS credential. It needs stream read and stream info, consumer management, and publish access to dead letters. The credential also allows stream updates for other commands. See [Cluster Config](cluster-config.md#trust).
 
 The dispatcher ServiceAccount can create, read, update, and delete state ConfigMaps in the Octoba namespace.

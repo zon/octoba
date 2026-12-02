@@ -40,11 +40,11 @@ The NATS server must be 2.10 or later. See [Consumers](consumers.md#updates).
 
 A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
 
-`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The cluster credential must allow stream updates.
+`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The shared credential must allow stream updates.
 
 `octoba apply` and `octoba webhooks` hold a Kubernetes Lease for the stream in the Octoba namespace while they update it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. They read the stream config under the lease, add their subjects, write the config, and release the lease. The lease serializes commands that update the same stream, so they cannot overwrite each other's subjects. A command waits for the lease and fails when it cannot acquire it in time. The lease expires when a command stops without releasing it. The command needs `create`, `get`, `update`, and `delete` on the lease.
 
-The dispatcher credential needs consumer management. It does not need stream update. See [Consumers](consumers.md#permissions).
+The dispatcher uses the shared credential and needs consumer management. Stream update is needed by `octoba apply` and `octoba webhooks`. See [Consumers](consumers.md#permissions) and [Trust](#trust).
 
 The stream must use `limits` retention. The dispatcher acknowledges a message before `octoba work` fetches it by sequence.
 
@@ -97,6 +97,12 @@ stringData:
 ```
 
 A Secret belongs to one namespace. `octoba apply` copies it into the namespace set by the repository config. The copy name uses the [normalized repository identifier](commands.md) and the config name.
+
+## Trust
+
+Octoba uses one credential for the dispatcher, the webhook gateway, and every work step. It needs the union of their permissions: stream update, stream read and stream info, consumer management, and publish to the input, output, and dead-letter subjects.
+
+The credential can read every message in the stream with `GetMsg`. It can publish to every subject it can reach. Every workflow receives a copy of the credential. Treat every workflow as trusted.
 
 ## Components
 

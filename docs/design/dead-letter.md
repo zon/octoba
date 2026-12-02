@@ -28,7 +28,7 @@ The [repository config](config.md) sets a top-level `deadLetter` as the default 
 
 ## Subject
 
-`octoba apply` adds each dead-letter subject to the stream. It does not remove dead-letter subjects from the stream. The dispatcher and work step credentials must allow publish access to the dead-letter subjects.
+`octoba apply` adds each dead-letter subject to the stream. It does not remove dead-letter subjects from the stream. The shared credential must allow publish access to the dead-letter subjects. See [Trust](cluster-config.md#trust).
 
 Several workflows may share a dead-letter subject. A dead-letter subject may also trigger another workflow. This is how a retry or alert workflow attaches to failures. `octoba apply` rejects a workflow whose dead-letter subject matches one of its own subject patterns.
 
