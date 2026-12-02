@@ -19,7 +19,9 @@ The WorkflowTemplate is created per workflow in the namespace from the repositor
 
 `octoba apply` creates workflow templates with two steps:
 
-* A step that performs work from config
-* A [relay](./commands.md#octoba-relay) step that publishes it's input to NATS
+* A work step that runs the configured command
+* A [relay](./commands.md#octoba-relay) step that publishes its input to NATS
 
-The work step includes output parameters that match the Octoba workflow config. The work step can call [`octoba validate`](./commands.md) before writing output to check it fits. An empty dir is mounted at `/outputs`. The relay step takes the work output as input. The Argo integration enforces required parameters and defaults. `octoba relay` only publishes what it is given.
+The work step writes each output to its file path under `/outputs`. `/outputs` is an emptyDir in the work step pod. The template declares an Argo output parameter for each output, reading the file with `valueFrom.path`. A `default` becomes the parameter's `valueFrom.default`. The relay step receives those values as input parameters. The Argo controller carries the content between the step pods, so the steps do not share a volume.
+
+The work step can call [`octoba validate`](./commands.md) before writing output to check it fits. The relay step publishes the content it receives. The Argo integration enforces required parameters and defaults. `octoba relay` only publishes what it is given.
