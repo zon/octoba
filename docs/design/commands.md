@@ -57,11 +57,11 @@ Workflows can call it before writing output to predict whether the output fits.
 
 ## `octoba webhooks <config>`
 
-Deploys the webhook gateway. It handles webhook requests and publishes the provider payload to NATS subjects. It writes the payload as the NATS body and the webhook headers as NATS headers. The NATS EventSource adds the CloudEvent envelope, so webhook events are not wrapped twice. One gateway can handle webhooks for a whole cluster.
+Deploys the webhook gateway as an HTTPS service. It terminates TLS on port 8443, and the Service exposes port 443. It handles webhook requests and publishes the provider payload to NATS subjects. It verifies each request with the repo's GitHub webhook secret before relaying. It writes the payload as the NATS body and the webhook headers as NATS headers. The NATS EventSource adds the CloudEvent envelope, so webhook events are not wrapped twice. One gateway can handle webhooks for a whole cluster.
 
 Different event sources and types are filtered to different subjects. A GitHub push event from the `zon/octoba` repo sends a message to the `github.zon/octoba.push` NATS subject for example.
 
-The `<config>` argument is a path to a [webhooks config](./webhooks-config.md) file. The command stores the file in a ConfigMap and deploys the gateway Deployment and Service.
+The `<config>` argument is a path to a [webhooks config](./webhooks-config.md) file. The command stores the file in a ConfigMap and deploys the gateway Deployment and Service. The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The repo Secrets must exist and contain the `secret` key.
 
 * `--context` - Target this Kubernetes context
 * `--namespace | -n` - Target this Kubernetes namespace. Defaults to `octoba`
