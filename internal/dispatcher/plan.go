@@ -36,6 +36,7 @@ type Operation struct {
 	Consumer       ConsumerSpec
 	StateConfigMap *corev1.ConfigMap
 	CreateState    bool
+	Replace        bool
 }
 
 // Failure is one ConfigMap the dispatcher could not reconcile.
@@ -163,7 +164,7 @@ func buildStartupOperations(input StartupInput) ([]Operation, error) {
 		if consumerFiltersMatch(input.Consumer, state) {
 			return nil, nil
 		}
-		start := StartSequence(ConsumerPosition(input.Consumer), state, config)
+		start := atLeastOne(state.Resume)
 		return replaceOperations(input, config, spec, start)
 	}
 
@@ -227,7 +228,7 @@ func replaceOperations(
 			Consumer:  ConsumerSpec{Name: spec.Name},
 		})
 	}
-	operations = append(operations, Operation{Action: ActionEnsureConsumer, ConfigMap: key, Consumer: spec})
+	operations = append(operations, Operation{Action: ActionEnsureConsumer, ConfigMap: key, Consumer: spec, Replace: true})
 	return operations, nil
 }
 

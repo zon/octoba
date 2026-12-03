@@ -131,6 +131,29 @@ func coveredByOther(pattern string, patterns map[string]struct{}) bool {
 	return false
 }
 
+// validateFilters reports whether every filter is a valid pattern covered by at
+// least one stream subject.
+func validateFilters(filters, streamSubjects []string) error {
+	for _, filter := range filters {
+		if err := subjects.ValidatePattern(filter); err != nil {
+			return err
+		}
+		if !coveredByStream(filter, streamSubjects) {
+			return fmt.Errorf("filter %q is not covered by stream subjects %v", filter, streamSubjects)
+		}
+	}
+	return nil
+}
+
+func coveredByStream(filter string, streamSubjects []string) bool {
+	for _, streamSubject := range streamSubjects {
+		if covers(streamSubject, filter) {
+			return true
+		}
+	}
+	return false
+}
+
 func covers(broader, narrower string) bool {
 	if subjects.ValidatePattern(broader) != nil || subjects.ValidatePattern(narrower) != nil {
 		return false

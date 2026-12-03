@@ -81,6 +81,83 @@ func TestReduceFilters(t *testing.T) {
 	}
 }
 
+func TestValidateFilters(t *testing.T) {
+	tests := []struct {
+		name           string
+		filters        []string
+		streamSubjects []string
+		want           string
+	}{
+		{
+			name:           "literal covered by a literal subject",
+			filters:        []string{"orders.created"},
+			streamSubjects: []string{"orders.created"},
+		},
+		{
+			name:           "literal covered by a stream wildcard",
+			filters:        []string{"orders.created"},
+			streamSubjects: []string{"orders.*"},
+		},
+		{
+			name:           "wildcard covered by a broader stream subject",
+			filters:        []string{"orders.created.us"},
+			streamSubjects: []string{"orders.>"},
+		},
+		{
+			name:           "one of several stream subjects covers the filter",
+			filters:        []string{"orders.created"},
+			streamSubjects: []string{"billing.*", "orders.>"},
+		},
+		{
+			name:           "bare greater than covers every filter",
+			filters:        []string{"orders.created", "billing.*"},
+			streamSubjects: []string{">"},
+		},
+		{
+			name:           "no filters",
+			streamSubjects: []string{">"},
+		},
+		{
+			name:           "filter broader than the stream subject",
+			filters:        []string{"orders.*"},
+			streamSubjects: []string{"orders.created"},
+			want:           "filter",
+		},
+		{
+			name:           "different subject domain",
+			filters:        []string{"billing.created"},
+			streamSubjects: []string{"orders.>"},
+			want:           "filter",
+		},
+		{
+			name:    "no stream subjects",
+			filters: []string{"orders.created"},
+			want:    "filter",
+		},
+		{
+			name:           "invalid filter pattern",
+			filters:        []string{"orders..created"},
+			streamSubjects: []string{">"},
+			want:           "empty token",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateFilters(tt.filters, tt.streamSubjects)
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("validateFilters() error = %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("validateFilters() error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestConsumerName(t *testing.T) {
 	first := testConfigMap("orders", "config-a", "")
 	second := testConfigMap("orders", "config-b", "")

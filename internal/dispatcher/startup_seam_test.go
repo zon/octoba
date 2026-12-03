@@ -4,6 +4,9 @@ package dispatcher
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -332,8 +335,8 @@ workflows:
 	if consumer == nil {
 		t.Fatalf("consumer %q was not recreated", name)
 	}
-	if consumer.OptStartSeq != 100 {
-		t.Errorf("start sequence = %d, want the old position 100", consumer.OptStartSeq)
+	if consumer.OptStartSeq != 42 {
+		t.Errorf("start sequence = %d, want the saved resume 42", consumer.OptStartSeq)
 	}
 	if len(consumer.FilterSubjects) != 1 || consumer.FilterSubjects[0] != "orders.*" {
 		t.Errorf("filters = %v, want [orders.*]", consumer.FilterSubjects)
@@ -342,8 +345,371 @@ workflows:
 	if err != nil {
 		t.Fatalf("ReadStateConfigMap() error = %v", err)
 	}
-	if recorded.Resume != 100 {
-		t.Errorf("state resume = %d, want 100", recorded.Resume)
+	if recorded.Resume != 42 {
+		t.Errorf("state resume = %d, want 42", recorded.Resume)
+	}
+}
+
+func TestReconcileReplacementWritesStateBeforeDeletingConsumer(t *testing.T) {
+	configMap := startupConfigMap(`
+epoch: "2026-12-03T12:00:00Z"
+workflows:
+  orders-created:
+    namespace: orders
+    patterns:
+      orders.created: 60
+`)
+	name := ConsumerNameMust(t, configMap)
+	stateName, err := StateConfigMapName(configMap)
+	if err != nil {
+		t.Fatalf("StateConfigMapName() error = %v", err)
+	}
+
+	stream := newFakeJetStream("octoba")
+	stream.consumers[name] = &nats.ConsumerInfo{
+		Name:     name,
+		AckFloor: nats.SequenceInfo{Stream: 99},
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			OptStartSeq:    40,
+			FilterSubjects: []string{"orders.created"},
+		},
+	}
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.setState(startupStateConfigMap(t, configMap, State{
+		Epoch:     "2026-12-02T12:00:00Z",
+		Resume:    40,
+		Workflows: map[string]map[string]uint64{"orders-created": {"orders.created": 40}},
+	}))
+	events := &eventLog{}
+	stream.events = events
+	kubernetes.events = events
+
+	reconciler := startupReconciler(kubernetes, stream)
+	if err := reconciler.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	want := []string{"state-update:" + stateName, "delete:" + name, "add:" + name}
+	if got := events.list(); !slices.Equal(got, want) {
+		t.Errorf("replacement order = %v, want %v", got, want)
+	}
+	consumer := stream.config(name)
+	if consumer == nil {
+		t.Fatalf("consumer %q was not recreated", name)
+	}
+	if len(consumer.FilterSubjects) != 1 || consumer.FilterSubjects[0] != "orders.created" {
+		t.Errorf("filters = %v, want only the new filter", consumer.FilterSubjects)
+	}
+	if consumer.OptStartSeq != 60 {
+		t.Errorf("start sequence = %d, want 60", consumer.OptStartSeq)
+	}
+}
+
+func TestReconcileReplacementKeepsOldConsumerWhenFilterIsInvalid(t *testing.T) {
+	configMap := startupConfigMap(`
+epoch: "2026-12-02T12:00:00Z"
+workflows:
+  billing-created:
+    patterns:
+      billing.created: 60
+`)
+	name := ConsumerNameMust(t, configMap)
+	stateName, err := StateConfigMapName(configMap)
+	if err != nil {
+		t.Fatalf("StateConfigMapName() error = %v", err)
+	}
+
+	stream := newFakeJetStream("octoba")
+	stream.subjects = []string{"orders.>"}
+	stream.consumers[name] = &nats.ConsumerInfo{
+		Name:     name,
+		AckFloor: nats.SequenceInfo{Stream: 99},
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			OptStartSeq:    40,
+			FilterSubjects: []string{"orders.created"},
+		},
+	}
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.setState(startupStateConfigMap(t, configMap, State{
+		Epoch:     "2026-12-02T12:00:00Z",
+		Resume:    40,
+		Workflows: map[string]map[string]uint64{"orders-created": {"orders.created": 40}},
+	}))
+	recorder := &fakeRecorder{}
+
+	reconciler := startupReconciler(kubernetes, stream)
+	reconciler.Recorder = recorder
+	if err := reconciler.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	if stream.has(name) {
+		consumer := stream.consumers[name]
+		if len(consumer.Config.FilterSubjects) != 1 || consumer.Config.FilterSubjects[0] != "orders.created" {
+			t.Errorf("kept consumer filters = %v, want the old filters", consumer.Config.FilterSubjects)
+		}
+	} else {
+		t.Error("old consumer was deleted")
+	}
+	if stream.deleted(name) != 0 {
+		t.Errorf("consumer was deleted %d times, want 0", stream.deleted(name))
+	}
+	if stream.added(name) != 0 {
+		t.Errorf("consumer was added %d times, want 0", stream.added(name))
+	}
+	recorded, err := ReadStateConfigMap(kubernetes.state(stateName))
+	if err != nil {
+		t.Fatalf("ReadStateConfigMap() error = %v", err)
+	}
+	if recorded.Resume != 40 {
+		t.Errorf("state resume = %d, want the old resume 40", recorded.Resume)
+	}
+	if _, ok := recorded.Workflows["orders-created"]; !ok {
+		t.Errorf("state workflows = %+v, want the old workflows", recorded.Workflows)
+	}
+	if len(recorder.failures) != 1 {
+		t.Fatalf("recorded %d failures, want 1: %v", len(recorder.failures), recorder.failures)
+	}
+	if !strings.Contains(recorder.failures[0].err.Error(), "filter") {
+		t.Errorf("failure = %v, want a filter error", recorder.failures[0].err)
+	}
+}
+
+func TestReconcileRecoversFromCrashBeforeStateWrite(t *testing.T) {
+	configMap := startupConfigMap(`
+epoch: "2026-12-02T12:00:00Z"
+workflows:
+  orders-created:
+    patterns:
+      orders.created: 60
+`)
+	name := ConsumerNameMust(t, configMap)
+	stateName, err := StateConfigMapName(configMap)
+	if err != nil {
+		t.Fatalf("StateConfigMapName() error = %v", err)
+	}
+
+	stream := newFakeJetStream("octoba")
+	stream.consumers[name] = &nats.ConsumerInfo{
+		Name:     name,
+		AckFloor: nats.SequenceInfo{Stream: 99},
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			OptStartSeq:    40,
+			FilterSubjects: []string{"orders.created"},
+		},
+	}
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.setState(startupStateConfigMap(t, configMap, State{
+		Epoch:     "2026-12-02T12:00:00Z",
+		Resume:    40,
+		Workflows: map[string]map[string]uint64{"orders-created": {"orders.created": 40}},
+	}))
+	kubernetes.updateErr = errors.New("crash before the state write")
+
+	reconciler := startupReconciler(kubernetes, stream)
+	if err := reconciler.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	if !stream.has(name) {
+		t.Fatal("old consumer was removed before the state write")
+	}
+	if stream.deleted(name) != 0 || stream.added(name) != 0 {
+		t.Errorf("consumer changed before the state write: deleted %d, added %d", stream.deleted(name), stream.added(name))
+	}
+	recorded, err := ReadStateConfigMap(kubernetes.state(stateName))
+	if err != nil {
+		t.Fatalf("ReadStateConfigMap() error = %v", err)
+	}
+	if recorded.Workflows["orders-created"]["orders.created"] != 40 {
+		t.Errorf("state changed before the write: %+v", recorded.Workflows)
+	}
+
+	kubernetes.updateErr = nil
+	if err := reconciler.Reconcile(context.Background()); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
+	}
+
+	consumer := stream.config(name)
+	if consumer == nil {
+		t.Fatalf("consumer %q was not recreated", name)
+	}
+	if consumer.OptStartSeq != 60 {
+		t.Errorf("start sequence = %d, want the changed activation 60", consumer.OptStartSeq)
+	}
+	recorded, err = ReadStateConfigMap(kubernetes.state(stateName))
+	if err != nil {
+		t.Fatalf("ReadStateConfigMap() error = %v", err)
+	}
+	if recorded.Resume != 60 {
+		t.Errorf("state resume = %d, want 60", recorded.Resume)
+	}
+}
+
+func TestReconcileRecoversFromCrashAfterStateWrite(t *testing.T) {
+	configMap := startupConfigMap(`
+epoch: "2026-12-02T12:00:00Z"
+workflows:
+  orders-created:
+    patterns:
+      orders.created: 40
+      orders.shipped: 60
+`)
+	name := ConsumerNameMust(t, configMap)
+	stream := newFakeJetStream("octoba")
+	stream.consumers[name] = &nats.ConsumerInfo{
+		Name:     name,
+		AckFloor: nats.SequenceInfo{Stream: 99},
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			OptStartSeq:    40,
+			FilterSubjects: []string{"orders.created"},
+		},
+	}
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.setState(startupStateConfigMap(t, configMap, State{
+		Epoch:  "2026-12-02T12:00:00Z",
+		Resume: 60,
+		Workflows: map[string]map[string]uint64{
+			"orders-created": {"orders.created": 40, "orders.shipped": 60},
+		},
+	}))
+
+	reconciler := startupReconciler(kubernetes, stream)
+	if err := reconciler.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	consumer := stream.config(name)
+	if consumer == nil {
+		t.Fatalf("consumer %q was not recreated", name)
+	}
+	if consumer.OptStartSeq != 60 {
+		t.Errorf("start sequence = %d, want the state resume 60", consumer.OptStartSeq)
+	}
+	if stream.deleted(name) != 1 || stream.added(name) != 1 {
+		t.Errorf("consumer was deleted %d times and added %d times, want one each", stream.deleted(name), stream.added(name))
+	}
+}
+
+func TestReconcileReplacementResetsDeliveryCount(t *testing.T) {
+	configMap := startupConfigMap(`
+epoch: "2026-12-02T12:00:00Z"
+workflows:
+  orders-created:
+    patterns:
+      orders.created: 60
+`)
+	name := ConsumerNameMust(t, configMap)
+	stream := newFakeJetStream("octoba")
+	stream.consumers[name] = &nats.ConsumerInfo{
+		Name:           name,
+		AckFloor:       nats.SequenceInfo{Stream: 99},
+		NumRedelivered: 3,
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			OptStartSeq:    40,
+			FilterSubjects: []string{"orders.created"},
+		},
+	}
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.setState(startupStateConfigMap(t, configMap, State{
+		Epoch:     "2026-12-02T12:00:00Z",
+		Resume:    40,
+		Workflows: map[string]map[string]uint64{"orders-created": {"orders.created": 40}},
+	}))
+
+	reconciler := startupReconciler(kubernetes, stream)
+	if err := reconciler.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	consumer := stream.consumers[name]
+	if consumer == nil {
+		t.Fatalf("consumer %q was not recreated", name)
+	}
+	if consumer.NumRedelivered != 0 {
+		t.Errorf("redelivery count = %d, want it reset to 0", consumer.NumRedelivered)
+	}
+	if consumer.AckFloor.Stream != 0 {
+		t.Errorf("ack floor = %d, want it reset", consumer.AckFloor.Stream)
+	}
+}
+
+func TestReconcileReloadsInPlaceChangeWithoutReplacingConsumer(t *testing.T) {
+	previous := startupConfigMap(`
+epoch: "2026-12-02T12:00:00Z"
+workflows:
+  orders-created:
+    namespace: orders
+    deadLetter: orders.failed
+    patterns:
+      orders.created: 40
+`)
+	config, err := readConfig(previous)
+	if err != nil {
+		t.Fatalf("readConfig() error = %v", err)
+	}
+	state := StateFromConfig(config)
+	state.Resume = 42
+	stateConfigMap := startupStateConfigMap(t, previous, state)
+
+	configMap := startupConfigMap(`
+epoch: "2026-12-02T12:00:00Z"
+workflows:
+  orders-created:
+    namespace: orders-v2
+    deadLetter: orders.failed.v2
+    patterns:
+      orders.created: 40
+`)
+	name := ConsumerNameMust(t, previous)
+	stream := newFakeJetStream("octoba")
+	stream.consumers[name] = &nats.ConsumerInfo{
+		Name:     name,
+		AckFloor: nats.SequenceInfo{Stream: 99},
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			OptStartSeq:    40,
+			FilterSubjects: []string{"orders.created"},
+		},
+	}
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.setState(stateConfigMap)
+	events := &eventLog{}
+	stream.events = events
+	kubernetes.events = events
+
+	reconciler := startupReconciler(kubernetes, stream)
+	if err := reconciler.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	if got := events.list(); len(got) != 0 {
+		t.Errorf("in-place change performed %v, want no operations", got)
+	}
+	if stream.deleted(name) != 0 || stream.added(name) != 0 {
+		t.Errorf("consumer was deleted %d times and added %d times, want none", stream.deleted(name), stream.added(name))
+	}
+	recorded, err := ReadStateConfigMap(kubernetes.state(stateConfigMap.Name))
+	if err != nil {
+		t.Fatalf("ReadStateConfigMap() error = %v", err)
+	}
+	if recorded.Resume != 42 {
+		t.Errorf("state resume = %d, want the saved 42", recorded.Resume)
+	}
+	current, err := readConfig(configMap)
+	if err != nil {
+		t.Fatalf("readConfig() error = %v", err)
+	}
+	if current.Workflows["orders-created"].Namespace != "orders-v2" {
+		t.Errorf("namespace = %q, want the reloaded orders-v2", current.Workflows["orders-created"].Namespace)
+	}
+	if current.Workflows["orders-created"].DeadLetter != "orders.failed.v2" {
+		t.Errorf("dead letter = %q, want the reloaded orders.failed.v2", current.Workflows["orders-created"].DeadLetter)
 	}
 }
 

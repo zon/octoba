@@ -23,7 +23,7 @@ type PlanExecutor struct {
 }
 
 // Execute runs every operation. A failure is returned for its ConfigMap and
-// does not stop the remaining operations.
+// stops the remaining operations for that ConfigMap without stopping the others.
 func (e *PlanExecutor) Execute(ctx context.Context, plan *Plan) []Failure {
 	if plan == nil {
 		return nil
@@ -31,16 +31,71 @@ func (e *PlanExecutor) Execute(ctx context.Context, plan *Plan) []Failure {
 
 	failures := make([]Failure, 0, len(plan.Failures))
 	failures = append(failures, plan.Failures...)
+	blocked := e.validateReplacements(plan.Operations)
+	failed := make(map[string]bool, len(blocked))
+
 	for _, operation := range plan.Operations {
+		if failed[operation.ConfigMap] {
+			continue
+		}
+		if err, ok := blocked[operation.ConfigMap]; ok {
+			failures = append(failures, Failure{ConfigMap: operation.ConfigMap, Err: err})
+			failed[operation.ConfigMap] = true
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, Failure{ConfigMap: operation.ConfigMap, Err: err})
+			failed[operation.ConfigMap] = true
 			continue
 		}
 		if err := e.execute(ctx, operation); err != nil {
 			failures = append(failures, Failure{ConfigMap: operation.ConfigMap, Err: err})
+			failed[operation.ConfigMap] = true
 		}
 	}
 	return failures
+}
+
+func (e *PlanExecutor) validateReplacements(operations []Operation) map[string]error {
+	blocked := make(map[string]error)
+	var streamSubjects []string
+	loaded := false
+
+	for _, operation := range operations {
+		if operation.Action != ActionEnsureConsumer || !operation.Replace {
+			continue
+		}
+		if _, ok := blocked[operation.ConfigMap]; ok {
+			continue
+		}
+		if !loaded {
+			var err error
+			streamSubjects, err = e.streamSubjects()
+			if err != nil {
+				blocked[operation.ConfigMap] = err
+				continue
+			}
+			loaded = true
+		}
+		if err := validateFilters(operation.Consumer.Filters, streamSubjects); err != nil {
+			blocked[operation.ConfigMap] = fmt.Errorf("consumer %q: %w", operation.Consumer.Name, err)
+		}
+	}
+	return blocked
+}
+
+func (e *PlanExecutor) streamSubjects() ([]string, error) {
+	if e.JetStream == nil {
+		return nil, fmt.Errorf("read stream %q: JetStream client is nil", e.Stream)
+	}
+	info, err := e.JetStream.StreamInfo(e.Stream)
+	if err != nil {
+		return nil, fmt.Errorf("read stream %q: %w", e.Stream, err)
+	}
+	if info == nil {
+		return nil, fmt.Errorf("read stream %q: no stream info", e.Stream)
+	}
+	return info.Config.Subjects, nil
 }
 
 func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {

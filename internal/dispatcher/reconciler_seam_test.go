@@ -298,6 +298,29 @@ workflows:
 	}
 }
 
+type eventLog struct {
+	mu      sync.Mutex
+	entries []string
+}
+
+func (l *eventLog) record(entry string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries = append(l.entries, entry)
+}
+
+func (l *eventLog) list() []string {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.entries...)
+}
+
 type fakeRecorder struct {
 	failures []recordedFailure
 }
@@ -316,10 +339,12 @@ type fakeJetStream struct {
 	stream         string
 	consumers      map[string]*nats.ConsumerInfo
 	configs        map[string]*nats.ConsumerConfig
+	subjects       []string
 	addErrors      map[string]error
 	consumerErrors map[string]error
 	addCounts      map[string]int
 	deleteCounts   map[string]int
+	events         *eventLog
 }
 
 func newFakeJetStream(stream string) *fakeJetStream {
@@ -335,7 +360,11 @@ func newFakeJetStream(stream string) *fakeJetStream {
 }
 
 func (f *fakeJetStream) StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error) {
-	return &nats.StreamInfo{Config: nats.StreamConfig{Name: name}}, nil
+	subjects := f.subjects
+	if len(subjects) == 0 {
+		subjects = []string{">"}
+	}
+	return &nats.StreamInfo{Config: nats.StreamConfig{Name: name, Subjects: subjects}}, nil
 }
 
 func (f *fakeJetStream) ConsumerInfo(stream, consumer string, options ...nats.JSOpt) (*nats.ConsumerInfo, error) {
@@ -362,6 +391,7 @@ func (f *fakeJetStream) AddConsumer(stream string, config *nats.ConsumerConfig, 
 	f.configs[config.Name] = &stored
 	info := &nats.ConsumerInfo{Name: config.Name, Config: stored}
 	f.consumers[config.Name] = info
+	f.events.record("add:" + config.Name)
 	return info, nil
 }
 
@@ -371,6 +401,7 @@ func (f *fakeJetStream) DeleteConsumer(stream, consumer string, options ...nats.
 	f.deleteCounts[consumer]++
 	delete(f.consumers, consumer)
 	delete(f.configs, consumer)
+	f.events.record("delete:" + consumer)
 	return nil
 }
 
@@ -405,8 +436,10 @@ type fakeKubernetes struct {
 	states     map[string]*corev1.ConfigMap
 	listErr    error
 	watchErr   error
+	updateErr  error
 	watchFunc  func() watch.Interface
 	lists      int
+	events     *eventLog
 }
 
 func newFakeKubernetes(configMaps []*corev1.ConfigMap) *fakeKubernetes {
@@ -457,14 +490,19 @@ func (f *fakeKubernetes) CreateConfigMap(ctx context.Context, configMap *corev1.
 	defer f.mu.Unlock()
 	stored := configMap.DeepCopy()
 	f.states[stored.Name] = stored
+	f.events.record("state-create:" + stored.Name)
 	return stored.DeepCopy(), nil
 }
 
 func (f *fakeKubernetes) UpdateConfigMap(ctx context.Context, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.updateErr != nil {
+		return nil, f.updateErr
+	}
 	stored := configMap.DeepCopy()
 	f.states[stored.Name] = stored
+	f.events.record("state-update:" + stored.Name)
 	return stored.DeepCopy(), nil
 }
 
