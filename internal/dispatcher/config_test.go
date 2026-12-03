@@ -20,6 +20,11 @@ func TestReduceFilters(t *testing.T) {
 			want:     nil,
 		},
 		{
+			name:     "empty set",
+			patterns: []string{},
+			want:     nil,
+		},
+		{
 			name:     "single pattern",
 			patterns: []string{"orders.created"},
 			want:     []string{"orders.created"},
@@ -38,6 +43,11 @@ func TestReduceFilters(t *testing.T) {
 			name:     "greater than covers a subject",
 			patterns: []string{"orders.created", "orders.>"},
 			want:     []string{"orders.>"},
+		},
+		{
+			name:     "bare greater than covers everything",
+			patterns: []string{"orders.created", ">"},
+			want:     []string{">"},
 		},
 		{
 			name:     "greater than covers a wildcard",
@@ -74,12 +84,18 @@ func TestReduceFilters(t *testing.T) {
 func TestConsumerName(t *testing.T) {
 	first := testConfigMap("orders", "config-a", "")
 	second := testConfigMap("orders", "config-b", "")
+	third := first.DeepCopy()
+	third.Labels[partOfLabel] = "another-repository"
 
 	firstID, err := ConsumerName(first)
 	if err != nil {
 		t.Fatalf("ConsumerName() error = %v", err)
 	}
 	secondID, err := ConsumerName(second)
+	if err != nil {
+		t.Fatalf("ConsumerName() error = %v", err)
+	}
+	thirdID, err := ConsumerName(third)
 	if err != nil {
 		t.Fatalf("ConsumerName() error = %v", err)
 	}
@@ -92,6 +108,9 @@ func TestConsumerName(t *testing.T) {
 	}
 	if firstID == secondID {
 		t.Errorf("two config names produced the same consumer name %q", firstID)
+	}
+	if firstID == thirdID {
+		t.Errorf("two repositories produced the same consumer name %q", firstID)
 	}
 	for _, char := range firstID {
 		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", char) {
