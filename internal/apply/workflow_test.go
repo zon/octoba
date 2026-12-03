@@ -1,6 +1,7 @@
 package apply
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,8 +40,6 @@ workflows:
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
-		"ghcr.io/zon/octoba",
-		"2.0.0",
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
@@ -84,11 +83,8 @@ workflows:
 		t.Errorf("retry expression = %q", step.RetryStrategy.Expression)
 	}
 
-	if len(step.InitContainers) != 1 {
-		t.Fatalf("got %d init containers, want 1", len(step.InitContainers))
-	}
-	if got := step.InitContainers[0].Image; got != "ghcr.io/zon/octoba:2.0.0" {
-		t.Errorf("init container image = %q, want ghcr.io/zon/octoba:2.0.0", got)
+	if hasInitContainer(t, template) {
+		t.Error("WorkflowTemplate has an init container, want none")
 	}
 	if step.Container == nil {
 		t.Fatal("work container is missing")
@@ -96,8 +92,11 @@ workflows:
 	if got := step.Container.Image; got != "ghcr.io/zon/work:1.0.0" {
 		t.Errorf("work container image = %q, want ghcr.io/zon/work:1.0.0", got)
 	}
-	if got := strings.Join(step.Container.Command, " "); got != "/octoba/bin/octoba work" {
-		t.Errorf("work container command = %q, want /octoba/bin/octoba work", got)
+	if got := strings.Join(step.Container.Command, " "); got != "octoba work" {
+		t.Errorf("work container command = %q, want octoba work", got)
+	}
+	if hasMount(step.Container, "octoba", "/octoba") {
+		t.Errorf("work container mounts = %v, want no init container volume", step.Container.VolumeMounts)
 	}
 	if !hasVolume(step.Volumes, "work", cfg.Namespace, workflow.Name+"-work") {
 		t.Errorf("work ConfigMap volume = %v, want %q", step.Volumes, workflow.Name+"-work")
@@ -132,8 +131,6 @@ workflows:
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
-		"ghcr.io/zon/octoba",
-		"2.0.0",
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
@@ -302,8 +299,6 @@ workflows:
 		renderTestIdentity(),
 		renderTestClusterConfig(),
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"}},
-		"ghcr.io/zon/octoba",
-		"2.0.0",
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowResources() error = %v", err)
@@ -389,7 +384,7 @@ func TestRenderWorkflowResourcesRejectsMissingInputs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := RenderWorkflowResources(tt.config, renderTestIdentity(), tt.cluster, tt.secret, "image", "tag")
+			_, err := RenderWorkflowResources(tt.config, renderTestIdentity(), tt.cluster, tt.secret)
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
 			}
@@ -459,6 +454,33 @@ func assertApplyIdentity(t *testing.T, labels, annotations map[string]string, co
 	if got := annotations[RepositoryAnnotation]; got != want.Annotation {
 		t.Errorf("repository annotation = %q, want %q", got, want.Annotation)
 	}
+}
+
+func hasInitContainer(t *testing.T, template *WorkflowTemplate) bool {
+	t.Helper()
+
+	data, err := json.Marshal(template)
+	if err != nil {
+		t.Fatalf("marshal WorkflowTemplate: %v", err)
+	}
+	var rendered map[string]interface{}
+	if err := json.Unmarshal(data, &rendered); err != nil {
+		t.Fatalf("unmarshal WorkflowTemplate: %v", err)
+	}
+	spec, ok := rendered["spec"].(map[string]interface{})
+	if !ok {
+		return false
+	}
+	templates, ok := spec["templates"].([]interface{})
+	if !ok {
+		return false
+	}
+	for _, value := range templates {
+		if _, ok := value.(map[string]interface{})["initContainers"]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func hasVolume(volumes []corev1.Volume, name, namespace, configMap string) bool {

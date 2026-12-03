@@ -15,8 +15,6 @@ const (
 	CredentialDir = "/etc/octoba/nats"
 	// InputDir is where the work step writes its input files.
 	InputDir = "/inputs"
-	// BinaryDir holds the Octoba binary copied by the init container.
-	BinaryDir = "/octoba/bin"
 
 	bodyFileName    = "body.json"
 	headersFileName = "headers.json"

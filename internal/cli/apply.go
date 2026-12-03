@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
@@ -16,17 +15,12 @@ import (
 
 // ApplyCmd creates or updates a repository's resources.
 type ApplyCmd struct {
-	Context         string `help:"Target this Kubernetes context."`
-	Repo            string `help:"Repository host and path. Defaults to the Git origin."`
-	ImageRepository string `name:"image-repository" required:"" help:"Octoba image repository for the work step init container."`
-	ImageTag        string `name:"image-tag" required:"" help:"Octoba image tag for the work step init container."`
+	Context string `help:"Target this Kubernetes context."`
+	Repo    string `help:"Repository host and path. Defaults to the Git origin."`
 }
 
 func (c *ApplyCmd) Run() error {
-	options, err := c.options()
-	if err != nil {
-		return err
-	}
+	options := c.options()
 
 	root := "."
 	set, err := config.Load(root)
@@ -46,38 +40,15 @@ func (c *ApplyCmd) Run() error {
 }
 
 type applyOptions struct {
-	Context         string
-	Repo            string
-	ImageRepository string
-	ImageTag        string
+	Context string
+	Repo    string
 }
 
-func (c *ApplyCmd) options() (applyOptions, error) {
-	options := applyOptions{
-		Context:         c.Context,
-		Repo:            c.Repo,
-		ImageRepository: c.ImageRepository,
-		ImageTag:        c.ImageTag,
+func (c *ApplyCmd) options() applyOptions {
+	return applyOptions{
+		Context: c.Context,
+		Repo:    c.Repo,
 	}
-	if err := options.validate(); err != nil {
-		return applyOptions{}, err
-	}
-	return options, nil
-}
-
-func (o applyOptions) validate() error {
-	for _, required := range []struct {
-		flag  string
-		value string
-	}{
-		{flag: "--image-repository", value: o.ImageRepository},
-		{flag: "--image-tag", value: o.ImageTag},
-	} {
-		if strings.TrimSpace(required.value) == "" {
-			return fmt.Errorf("%s: required", required.flag)
-		}
-	}
-	return nil
 }
 
 func applyRepository(ctx context.Context, client kubernetes.Interface, options applyOptions) error {
@@ -96,9 +67,6 @@ func applyRepositoryAtWith(
 	root string,
 	options applyOptions,
 ) error {
-	if err := options.validate(); err != nil {
-		return err
-	}
 	set, err := config.Load(root)
 	if err != nil {
 		return err
@@ -119,10 +87,6 @@ func applyConfigSetWith(
 	set *config.Set,
 	options applyOptions,
 ) error {
-	if err := options.validate(); err != nil {
-		return err
-	}
-
 	cluster, err := apply.LoadClusterConfig(ctx, client.CoreV1().ConfigMaps(set.OctobaNamespace), set.OctobaNamespace)
 	if err != nil {
 		return err
@@ -161,12 +125,10 @@ func applyConfigSetWith(
 	return apply.ApplyConfigSet(
 		ctx,
 		apply.ApplyInputs{
-			Set:             set,
-			Identity:        identity,
-			Cluster:         cluster,
-			Secret:          secret,
-			ImageRepository: options.ImageRepository,
-			ImageTag:        options.ImageTag,
+			Set:      set,
+			Identity: identity,
+			Cluster:  cluster,
+			Secret:   secret,
 		},
 		apply.ApplyRuntime{
 			Resources:    apply.NewKubernetesResourceStore(client, dynamicClient),

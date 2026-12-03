@@ -127,7 +127,7 @@ attempts: 1
 		Clock:      fakeClock{now: created},
 		Runner:     runner,
 		Publisher:  publisher,
-		Executable: "/octoba/bin/octoba",
+		Executable: "/usr/local/bin/octoba",
 		Stdout:     stdout,
 		Stderr:     stderr,
 		Secret:     &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
@@ -150,7 +150,7 @@ attempts: 1
 		t.Errorf("OUTPUT_REVIEW_CREATED = %q, want %q", got, "/outputs/review-created.json")
 	}
 	path := environmentValue(command.Env, "PATH")
-	if !strings.Contains(string(os.PathListSeparator)+path+string(os.PathListSeparator), string(os.PathListSeparator)+"/octoba/bin"+string(os.PathListSeparator)) {
+	if !strings.Contains(string(os.PathListSeparator)+path+string(os.PathListSeparator), string(os.PathListSeparator)+"/usr/local/bin"+string(os.PathListSeparator)) {
 		t.Errorf("PATH = %q, want the Octoba binary directory", path)
 	}
 	if stdout.String() != "command output\n" {
@@ -190,7 +190,7 @@ func TestRunCommandFailureExitsOne(t *testing.T) {
 		},
 		Clock:      fakeClock{now: created},
 		Runner:     runner,
-		Executable: "/octoba/bin/octoba",
+		Executable: "/usr/local/bin/octoba",
 		Secret:     &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
 	})
 	if err == nil {
@@ -240,7 +240,7 @@ func TestRunForwardsSignalsToCommand(t *testing.T) {
 		},
 		Clock:      fakeClock{now: created},
 		Runner:     runner,
-		Executable: "/octoba/bin/octoba",
+		Executable: "/usr/local/bin/octoba",
 		Signals:    signals,
 		Secret:     &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
 	})

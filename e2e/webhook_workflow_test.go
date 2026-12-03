@@ -77,8 +77,6 @@ func TestWebhookWorkflowOnKind(t *testing.T) {
 	runOctoba(t, root, repositoryApplyTimeout, withContext(
 		"apply",
 		"--repo", webhooksE2ERepo,
-		"--image-repository", "ghcr.io/zon/octoba",
-		"--image-tag", "1.0.0",
 	)...)
 
 	dir := t.TempDir()

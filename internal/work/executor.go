@@ -131,7 +131,11 @@ func commandEnvironment(environ func() []string, executable string, outputs []co
 
 func executableDirectory(executable string) string {
 	if executable == "" {
-		return BinaryDir
+		path, err := os.Executable()
+		if err != nil {
+			return ""
+		}
+		executable = path
 	}
 	return filepath.Dir(executable)
 }

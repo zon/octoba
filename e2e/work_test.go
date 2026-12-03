@@ -65,8 +65,6 @@ func TestWorkOnKind(t *testing.T) {
 	runOctoba(t, root, repositoryApplyTimeout, withContext(
 		"apply",
 		"--repo", workE2ERepo,
-		"--image-repository", "ghcr.io/zon/octoba",
-		"--image-tag", "1.0.0",
 	)...)
 
 	configMap, err := e2eCluster.client.CoreV1().ConfigMaps(workflowNamespace).Get(ctx, "orders-created-work", metav1.GetOptions{})

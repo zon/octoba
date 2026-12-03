@@ -80,8 +80,6 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 	runOctoba(t, root, repositoryApplyTimeout, withContext(
 		"apply",
 		"--repo", repositoryApplyRepo,
-		"--image-repository", "ghcr.io/zon/octoba",
-		"--image-tag", "1.0.0",
 	)...)
 
 	dispatcherName := apply.RenderDispatcherConfigMapName(identity.Identifier, repositoryApplyConfig)
@@ -230,6 +228,22 @@ func assertRepositoryApplyWorkflowTemplate(t *testing.T, template *unstructured.
 	templates, found, err := unstructured.NestedSlice(template.Object, "spec", "templates")
 	if err != nil || !found || len(templates) == 0 {
 		t.Errorf("WorkflowTemplate %q has no templates", template.GetName())
+		return
+	}
+	step, ok := templates[0].(map[string]interface{})
+	if !ok {
+		t.Fatalf("WorkflowTemplate %q template is not an object", template.GetName())
+	}
+	if _, found := step["initContainers"]; found {
+		t.Errorf("WorkflowTemplate %q has an init container, want none", template.GetName())
+	}
+	container, ok := step["container"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("WorkflowTemplate %q has no container", template.GetName())
+	}
+	command, ok := container["command"].([]interface{})
+	if !ok || len(command) != 2 || command[0] != "octoba" || command[1] != "work" {
+		t.Errorf("WorkflowTemplate %q command = %v, want [octoba work]", template.GetName(), container["command"])
 	}
 }
 
