@@ -1,6 +1,9 @@
 package webhooks
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,7 +21,8 @@ type MessagePublisher interface {
 
 // Snapshot is the gateway configuration used to handle one request.
 type Snapshot struct {
-	Config *Config
+	Config  *Config
+	Secrets map[string]string
 }
 
 // Handler serves GitHub webhook requests.
@@ -43,6 +47,16 @@ func (h *Handler) SetSnapshot(snapshot *Snapshot) {
 	h.snapshot.Store(snapshot)
 }
 
+// Reload reads the config and repo secrets and replaces the snapshot.
+func (h *Handler) Reload(configPath, secretDir string) error {
+	snapshot, err := LoadSnapshot(configPath, secretDir)
+	if err != nil {
+		return err
+	}
+	h.SetSnapshot(snapshot)
+	return nil
+}
+
 func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request) {
 	if request.Method != http.MethodPost {
 		response.Header().Set("Allow", http.MethodPost)
@@ -55,9 +69,15 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	repo := h.matchRepo(body)
+	repo, snapshot := h.matchRepo(body)
 	if repo == nil {
 		response.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	secret, ok := snapshot.Secrets[repo.Secret]
+	if !ok || !verifySignature(secret, body, request.Header.Get("X-Hub-Signature-256")) {
+		response.WriteHeader(http.StatusUnauthorized)
 		return
 	}
 
@@ -102,10 +122,10 @@ func (h *Handler) readBody(response http.ResponseWriter, request *http.Request) 
 	return body, true
 }
 
-func (h *Handler) matchRepo(body []byte) *Repo {
+func (h *Handler) matchRepo(body []byte) (*Repo, *Snapshot) {
 	snapshot := h.snapshot.Load()
 	if snapshot == nil || snapshot.Config == nil {
-		return nil
+		return nil, snapshot
 	}
 
 	var payload struct {
@@ -114,20 +134,36 @@ func (h *Handler) matchRepo(body []byte) *Repo {
 		} `json:"repository"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil
+		return nil, snapshot
 	}
 
 	uri, err := normalizeURI(payload.Repository.HTMLURL)
 	if err != nil {
-		return nil
+		return nil, snapshot
 	}
 
 	for index := range snapshot.Config.Repos {
 		if snapshot.Config.Repos[index].URI == uri {
-			return &snapshot.Config.Repos[index]
+			return &snapshot.Config.Repos[index], snapshot
 		}
 	}
-	return nil
+	return nil, snapshot
+}
+
+func verifySignature(secret string, body []byte, header string) bool {
+	const prefix = "sha256="
+	if !strings.HasPrefix(header, prefix) {
+		return false
+	}
+
+	signature, err := hex.DecodeString(strings.TrimPrefix(header, prefix))
+	if err != nil {
+		return false
+	}
+
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return hmac.Equal(signature, mac.Sum(nil))
 }
 
 func (h *Handler) publish(repo *Repo, event string, body []byte) error {
