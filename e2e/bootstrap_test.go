@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,6 +44,7 @@ type cluster struct {
 	kubeconfig string
 	context    string
 	kindName   string
+	natsHost   string
 	tempDir    string
 }
 
@@ -108,6 +110,8 @@ func TestMain(m *testing.M) {
 
 	e2eCluster, err = ensureCluster()
 	if err != nil {
+		e2eSetupError = err.Error()
+	} else if e2eCluster.natsHost, err = clusterNATSHost(e2eCluster); err != nil {
 		e2eSetupError = err.Error()
 	} else if err := ensureImages(e2eCluster, root); err != nil {
 		fmt.Fprintf(os.Stderr, "prepare end-to-end images: %v\n", err)
@@ -354,6 +358,83 @@ func cleanupCluster(c cluster) {
 	}
 }
 
+func clusterNATSHost(c cluster) (string, error) {
+	if host := strings.TrimSpace(os.Getenv("OCTOBA_E2E_NATS_HOST")); host != "" {
+		return host, nil
+	}
+	if c.kindName == "" || c.client == nil {
+		return "127.0.0.1", nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	nodes, err := c.client.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: 1})
+	if err != nil {
+		return "", fmt.Errorf("list kind nodes: %w", err)
+	}
+	networks, err := hostNetworks()
+	if err != nil {
+		return "", err
+	}
+	for _, node := range nodes.Items {
+		for _, address := range node.Status.Addresses {
+			if address.Type != corev1.NodeInternalIP {
+				continue
+			}
+			if host := hostAddressForNode(net.ParseIP(address.Address), networks); host != "" {
+				return host, nil
+			}
+		}
+	}
+	return "", fmt.Errorf("find a host address on the kind node network")
+}
+
+func hostNetworks() ([]*net.IPNet, error) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return nil, fmt.Errorf("list host interfaces: %w", err)
+	}
+
+	var networks []*net.IPNet
+	for _, networkInterface := range interfaces {
+		if networkInterface.Flags&net.FlagUp == 0 || networkInterface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addresses, err := networkInterface.Addrs()
+		if err != nil {
+			return nil, fmt.Errorf("read host interface %q: %w", networkInterface.Name, err)
+		}
+		for _, address := range addresses {
+			network, ok := address.(*net.IPNet)
+			if !ok || network.IP.To4() == nil || network.IP.IsLoopback() {
+				continue
+			}
+			networks = append(networks, network)
+		}
+	}
+	return networks, nil
+}
+
+func hostAddressForNode(nodeIP net.IP, networks []*net.IPNet) string {
+	node := nodeIP.To4()
+	if node == nil {
+		return ""
+	}
+	for _, network := range networks {
+		if network == nil {
+			continue
+		}
+		address := network.IP.To4()
+		if address == nil || address.IsLoopback() {
+			continue
+		}
+		if network.Contains(node) {
+			return address.String()
+		}
+	}
+	return ""
+}
+
 func runIn(dir, name string, args ...string) ([]byte, error) {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
@@ -370,7 +451,7 @@ func startNATS(t *testing.T, auth natsAuth) *natsServer {
 	t.Helper()
 
 	options := &natsserver.Options{
-		Host:      "127.0.0.1",
+		Host:      "0.0.0.0",
 		Port:      -1,
 		JetStream: true,
 		StoreDir:  t.TempDir(),
@@ -395,7 +476,19 @@ func startNATS(t *testing.T, auth natsAuth) *natsServer {
 	}
 	t.Cleanup(server.Shutdown)
 
-	return &natsServer{url: server.ClientURL(), auth: auth}
+	address, ok := server.Addr().(*net.TCPAddr)
+	if !ok {
+		t.Fatal("NATS server has no TCP address")
+	}
+	host := e2eCluster.natsHost
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	return &natsServer{url: natsURL(host, address.Port), auth: auth}
+}
+
+func natsURL(host string, port int) string {
+	return "nats://" + net.JoinHostPort(host, fmt.Sprintf("%d", port))
 }
 
 func (s *natsServer) connect(t *testing.T) *nats.Conn {
