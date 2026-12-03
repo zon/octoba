@@ -27,10 +27,6 @@ type DeleteCmd struct{}
 
 func (*DeleteCmd) Run() error { return notImplemented("delete") }
 
-type BootstrapCmd struct{}
-
-func (*BootstrapCmd) Run() error { return notImplemented("bootstrap") }
-
 type ValidateCmd struct{}
 
 func (*ValidateCmd) Run() error { return notImplemented("validate") }
