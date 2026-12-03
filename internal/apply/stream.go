@@ -22,6 +22,7 @@ const (
 	defaultStreamLeaseDuration = 15 * time.Second
 	defaultStreamLeaseWait     = 30 * time.Second
 	defaultStreamLeasePoll     = 100 * time.Millisecond
+	defaultStreamLeaseHolder   = "octoba"
 )
 
 // StreamClient is the subset of a NATS connection that stream updates need.
@@ -100,16 +101,56 @@ func AddStreamSubjects(
 		return nil, fmt.Errorf("stream %q: Lease client is nil", stream)
 	}
 
-	leaseName := StreamLeaseName(stream)
-	lease, err := AcquireStreamLease(ctx, leases, namespace, leaseName, options)
+	return withStreamLease(ctx, leases, namespace, stream, options, func() (*nats.StreamInfo, error) {
+		return updateStreamSubjects(client, stream, required)
+	})
+}
+
+// ReadStream returns the stream info while holding the stream update Lease.
+func ReadStream(
+	ctx context.Context,
+	client StreamClient,
+	leases typedcoordv1.LeaseInterface,
+	namespace string,
+	stream string,
+	options StreamLeaseOptions,
+) (*nats.StreamInfo, error) {
+	if client == nil {
+		return nil, fmt.Errorf("stream %q: NATS client is nil", stream)
+	}
+	if leases == nil {
+		return nil, fmt.Errorf("stream %q: Lease client is nil", stream)
+	}
+
+	return withStreamLease(ctx, leases, namespace, stream, options, func() (*nats.StreamInfo, error) {
+		info, err := client.StreamInfo(stream)
+		if err != nil {
+			return nil, fmt.Errorf("stream %q: %w", stream, err)
+		}
+		if info == nil {
+			return nil, fmt.Errorf("stream %q: not found", stream)
+		}
+		return info, nil
+	})
+}
+
+func withStreamLease(
+	ctx context.Context,
+	leases typedcoordv1.LeaseInterface,
+	namespace string,
+	stream string,
+	options StreamLeaseOptions,
+	action func() (*nats.StreamInfo, error),
+) (*nats.StreamInfo, error) {
+	lease, err := AcquireStreamLease(ctx, leases, namespace, StreamLeaseName(stream), options)
 	if err != nil {
 		return nil, err
 	}
 
-	info, updateErr := updateStreamSubjects(client, stream, required)
+	info, actionErr := action()
 	releaseErr := ReleaseStreamLease(ctx, leases, lease)
-	if updateErr != nil {
-		return nil, updateErr
+	if actionErr != nil {
+		return nil, actionErr
 	}
 	if releaseErr != nil {
 		return nil, releaseErr
@@ -182,6 +223,9 @@ func ReleaseStreamLease(ctx context.Context, leases typedcoordv1.LeaseInterface,
 }
 
 func (o StreamLeaseOptions) withDefaults() StreamLeaseOptions {
+	if o.Holder == "" {
+		o.Holder = defaultStreamLeaseHolder
+	}
 	if o.Duration <= 0 {
 		o.Duration = defaultStreamLeaseDuration
 	}

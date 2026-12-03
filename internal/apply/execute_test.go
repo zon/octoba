@@ -1,0 +1,411 @@
+package apply
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/config"
+	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func TestPlanExecutorRunsOperationsInOrder(t *testing.T) {
+	store := newMemoryResourceStore()
+	plan := &Plan{Operations: []Operation{
+		{Action: ActionCreate, Resource: testConfigMap("orders", "first")},
+		{Action: ActionUpdate, Resource: testConfigMap("orders", "second")},
+		{Action: ActionDelete, Resource: testConfigMap("orders", "third")},
+	}}
+
+	err := (&PlanExecutor{Resources: store}).Execute(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+
+	want := []string{"create/ConfigMap/first", "update/ConfigMap/second", "delete/ConfigMap/third"}
+	if !reflect.DeepEqual(store.calls, want) {
+		t.Errorf("calls = %v, want %v", store.calls, want)
+	}
+}
+
+func TestPlanExecutorStopsBeforeResourcesWhenStreamFails(t *testing.T) {
+	store := newMemoryResourceStore()
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases("octoba")
+	stream := &fakeStreamClient{
+		config:    nats.StreamConfig{Name: "octoba", Subjects: []string{"orders.existing"}},
+		updateErr: errors.New("subjects overlap with an existing stream"),
+	}
+	plan := &Plan{Operations: []Operation{
+		{Action: ActionAddStreamSubjects, Resource: Resource{Kind: StreamKind}, Subjects: []string{"orders.failed"}},
+		{Action: ActionCreate, Resource: testConfigMap("orders", "first")},
+	}}
+	executor := &PlanExecutor{
+		Resources:       store,
+		Stream:          stream,
+		Leases:          leases,
+		StreamNamespace: "octoba",
+		StreamName:      "octoba",
+		LeaseOptions:    StreamLeaseOptions{Holder: "test", Wait: 1},
+	}
+
+	err := executor.Execute(context.Background(), plan)
+
+	if err == nil || !strings.Contains(err.Error(), "orders.failed") {
+		t.Fatalf("Execute() error = %v, want the stream rejection", err)
+	}
+	if len(store.calls) != 0 {
+		t.Errorf("resource calls = %v, want none after a stream failure", store.calls)
+	}
+}
+
+func TestApplyConfigSetLeavesResourcesUnchangedWhenStreamFails(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStore()
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{
+		config:    nats.StreamConfig{Name: "octoba", Subjects: []string{"orders.existing"}},
+		updateErr: errors.New("subjects overlap with an existing stream"),
+	}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:             set,
+			Identity:        renderTestIdentity(),
+			Cluster:         renderTestClusterConfig(),
+			Secret:          &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: cfg.OctobaNamespace}},
+			ImageRepository: "ghcr.io/zon/octoba",
+			ImageTag:        "1.0.0",
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+
+	if err == nil || !strings.Contains(err.Error(), "orders.created") {
+		t.Fatalf("ApplyConfigSet() error = %v, want the stream rejection", err)
+	}
+	if len(store.calls) != 0 {
+		t.Errorf("resource calls = %v, want none after a stream failure", store.calls)
+	}
+}
+
+func TestApplyConfigSetReapplyConverges(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStore()
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{
+		config: nats.StreamConfig{Name: "octoba"},
+	}
+	inputs := ApplyInputs{
+		Set:             set,
+		Identity:        renderTestIdentity(),
+		Cluster:         renderTestClusterConfig(),
+		Secret:          &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: cfg.OctobaNamespace}},
+		ImageRepository: "ghcr.io/zon/octoba",
+		ImageTag:        "1.0.0",
+	}
+	runtime := ApplyRuntime{
+		Resources:    store,
+		Stream:       stream,
+		Leases:       leases,
+		LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+	}
+
+	if err := ApplyConfigSet(context.Background(), inputs, runtime); err != nil {
+		t.Fatalf("first ApplyConfigSet() error = %v", err)
+	}
+	created := len(store.objects)
+	if created == 0 {
+		t.Fatal("first apply created no resources")
+	}
+	if len(store.calls) == 0 {
+		t.Fatal("first apply made no resource calls")
+	}
+
+	store.calls = nil
+	if err := ApplyConfigSet(context.Background(), inputs, runtime); err != nil {
+		t.Fatalf("second ApplyConfigSet() error = %v", err)
+	}
+
+	if len(store.objects) != created {
+		t.Errorf("resources after reapply = %d, want %d", len(store.objects), created)
+	}
+	for _, call := range store.calls {
+		if strings.HasPrefix(call, "create/") {
+			t.Errorf("reapply made a create call: %s", call)
+		}
+		if strings.HasPrefix(call, "delete/") {
+			t.Errorf("reapply made a delete call: %s", call)
+		}
+	}
+	if len(store.calls) == 0 {
+		t.Error("reapply made no update calls")
+	}
+}
+
+func TestApplyConfigSetPrunesRemovedResources(t *testing.T) {
+	oldConfig := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    name: orders-created
+    command: [run]
+  orders.removed:
+    name: orders-removed
+    command: [run]
+`)
+	newConfig := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    name: orders-created
+    command: [run]
+`)
+	store := newMemoryResourceStore()
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(oldConfig.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+	runtime := ApplyRuntime{
+		Resources:    store,
+		Stream:       stream,
+		Leases:       leases,
+		LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+	}
+	inputs := ApplyInputs{
+		Identity:        renderTestIdentity(),
+		Cluster:         renderTestClusterConfig(),
+		Secret:          &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: oldConfig.OctobaNamespace}},
+		ImageRepository: "ghcr.io/zon/octoba",
+		ImageTag:        "1.0.0",
+	}
+
+	inputs.Set = &config.Set{Configs: []*config.Config{oldConfig}, OctobaNamespace: oldConfig.OctobaNamespace}
+	if err := ApplyConfigSet(context.Background(), inputs, runtime); err != nil {
+		t.Fatalf("first ApplyConfigSet() error = %v", err)
+	}
+
+	store.calls = nil
+	inputs.Set = &config.Set{Configs: []*config.Config{newConfig}, OctobaNamespace: newConfig.OctobaNamespace}
+	if err := ApplyConfigSet(context.Background(), inputs, runtime); err != nil {
+		t.Fatalf("second ApplyConfigSet() error = %v", err)
+	}
+
+	want := []string{
+		"delete/ConfigMap/orders-removed-work",
+		"delete/WorkflowTemplate/orders-removed",
+	}
+	for _, call := range want {
+		if !containsString(store.calls, call) {
+			t.Errorf("calls = %v, want %q", store.calls, call)
+		}
+	}
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestKubernetesResourceStoreCreatesUpdatesAndDeletes(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	store := NewKubernetesResourceStore(client, nil)
+	ctx := context.Background()
+	configMap := testConfigMap("orders", "orders-work")
+
+	if err := store.Create(ctx, configMap); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	created, err := client.CoreV1().ConfigMaps("orders").Get(ctx, "orders-work", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get created ConfigMap: %v", err)
+	}
+	if created.Name != "orders-work" {
+		t.Errorf("created ConfigMap name = %q, want orders-work", created.Name)
+	}
+
+	configMap.Object.(*corev1.ConfigMap).Data = map[string]string{"work.yaml": "updated"}
+	if err := store.Update(ctx, configMap); err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	updated, err := client.CoreV1().ConfigMaps("orders").Get(ctx, "orders-work", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get updated ConfigMap: %v", err)
+	}
+	if updated.Data["work.yaml"] != "updated" {
+		t.Errorf("updated data = %v, want updated", updated.Data)
+	}
+
+	if err := store.Delete(ctx, configMap); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if _, err := client.CoreV1().ConfigMaps("orders").Get(ctx, "orders-work", metav1.GetOptions{}); err == nil {
+		t.Error("ConfigMap still exists after Delete()")
+	}
+}
+
+func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			workflowTemplateResource: "WorkflowTemplateList",
+		},
+	)
+	store := NewKubernetesResourceStore(client, dynamicClient)
+	ctx := context.Background()
+	template := &WorkflowTemplate{ObjectMeta: metav1.ObjectMeta{
+		Name:      "orders-created",
+		Namespace: "orders",
+		Labels:    map[string]string{ManagedByLabel: managedByValue},
+	}}
+	resource := Resource{
+		APIVersion: WorkflowTemplateAPIVersion,
+		Kind:       WorkflowTemplateKind,
+		Namespace:  template.Namespace,
+		Name:       template.Name,
+		Labels:     template.Labels,
+		Object:     template,
+	}
+
+	if err := store.Create(ctx, resource); err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	existing, err := store.ListExisting(ctx, []string{"orders"})
+	if err != nil {
+		t.Fatalf("ListExisting() error = %v", err)
+	}
+	if len(existing.WorkflowTemplates) != 1 || existing.WorkflowTemplates[0].Name != "orders-created" {
+		t.Errorf("WorkflowTemplates = %+v, want orders-created", existing.WorkflowTemplates)
+	}
+
+	template.Labels[InstanceLabel] = "orders"
+	if err := store.Update(ctx, resource); err != nil {
+		t.Fatalf("Update() error = %v", err)
+	}
+	updated, err := dynamicClient.Resource(workflowTemplateResource).Namespace("orders").Get(ctx, "orders-created", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get updated WorkflowTemplate: %v", err)
+	}
+	labels := updated.GetLabels()
+	if labels[InstanceLabel] != "orders" {
+		t.Errorf("instance label = %q, want orders", labels[InstanceLabel])
+	}
+
+	if err := store.Delete(ctx, resource); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	existing, err = store.ListExisting(ctx, []string{"orders"})
+	if err != nil {
+		t.Fatalf("ListExisting() after delete error = %v", err)
+	}
+	if len(existing.WorkflowTemplates) != 0 {
+		t.Errorf("WorkflowTemplates after delete = %+v, want none", existing.WorkflowTemplates)
+	}
+}
+
+func testConfigMap(namespace, name string) Resource {
+	configMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
+	}
+	return configMapResource(configMap)
+}
+
+type memoryResourceStore struct {
+	objects map[resourceKey]Resource
+	calls   []string
+}
+
+func newMemoryResourceStore() *memoryResourceStore {
+	return &memoryResourceStore{objects: make(map[resourceKey]Resource)}
+}
+
+func (s *memoryResourceStore) ListExisting(context.Context, []string) (ExistingResources, error) {
+	var existing ExistingResources
+	for _, resource := range s.objects {
+		switch object := resource.Object.(type) {
+		case *WorkflowTemplate:
+			existing.WorkflowTemplates = append(existing.WorkflowTemplates, copyWorkflowTemplate(object))
+		case *corev1.ConfigMap:
+			existing.ConfigMaps = append(existing.ConfigMaps, object.DeepCopy())
+		case *rbacv1.RoleBinding:
+			existing.RoleBindings = append(existing.RoleBindings, object.DeepCopy())
+		case *corev1.Secret:
+			existing.Secrets = append(existing.Secrets, object.DeepCopy())
+		}
+	}
+	return existing, nil
+}
+
+func (s *memoryResourceStore) Create(_ context.Context, resource Resource) error {
+	s.calls = append(s.calls, "create/"+resource.Kind+"/"+resource.Name)
+	s.objects[resource.key()] = copyResource(resource)
+	return nil
+}
+
+func (s *memoryResourceStore) Update(_ context.Context, resource Resource) error {
+	s.calls = append(s.calls, "update/"+resource.Kind+"/"+resource.Name)
+	s.objects[resource.key()] = copyResource(resource)
+	return nil
+}
+
+func (s *memoryResourceStore) Delete(_ context.Context, resource Resource) error {
+	s.calls = append(s.calls, "delete/"+resource.Kind+"/"+resource.Name)
+	delete(s.objects, resource.key())
+	return nil
+}
+
+func copyResource(resource Resource) Resource {
+	copied := resource
+	switch object := resource.Object.(type) {
+	case *WorkflowTemplate:
+		copied.Object = copyWorkflowTemplate(object)
+	case *corev1.ConfigMap:
+		copied.Object = object.DeepCopy()
+	case *rbacv1.RoleBinding:
+		copied.Object = object.DeepCopy()
+	case *corev1.Secret:
+		copied.Object = object.DeepCopy()
+	}
+	return copied
+}
+
+func copyWorkflowTemplate(template *WorkflowTemplate) *WorkflowTemplate {
+	copied := *template
+	return &copied
+}
