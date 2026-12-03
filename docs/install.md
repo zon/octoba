@@ -1,6 +1,6 @@
 # Install
 
-How to install an Octoba release. See [Release](design/release.md) for the image, version, and pipeline.
+How to install an Octoba release. See [Release](design/release.md) for the image, version, and pipeline. To upgrade an existing install, see [Upgrade](upgrade.md).
 
 ## Prerequisites
 
