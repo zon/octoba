@@ -19,14 +19,6 @@ type App struct {
 	Webhooks   WebhooksCmd   `cmd:"" help:"Deploy the webhook gateway."`
 }
 
-type WebhooksCmd struct{}
-
-func (*WebhooksCmd) Run() error { return notImplemented("webhooks") }
-
-func notImplemented(command string) error {
-	return fmt.Errorf("%s is not implemented", command)
-}
-
 // Run executes the command line and returns its exit code.
 func Run(args []string, stdout, stderr io.Writer) int {
 	var app App
