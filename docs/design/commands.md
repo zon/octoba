@@ -1,5 +1,9 @@
 # Commands Design
 
+## `octoba --version`
+
+Prints the version of the running build.
+
 ## `octoba apply`
 
 Reads every `.octoba/*.yaml` config file. It errors if they set different `octobaNamespace` values. It then reads the [cluster config](cluster-config.md) from that namespace and loops through the config files:
@@ -40,8 +44,6 @@ It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the wo
 
 * `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
-* `--image-repository` — Octoba image repository for the work step init container
-* `--image-tag` — Octoba image tag for the work step init container
 
 ## `octoba delete`
 

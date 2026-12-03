@@ -26,6 +26,8 @@ repository: string # required
 tag: string
 ```
 
+By convention, the image includes the `octoba` binary. Copy it from the Octoba release image in a build stage. See [Release](release.md#image).
+
 ## Dead Letter
 
 `deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `null` to disable it. The `attempts` value sets work step attempts. Dispatch attempts come from the [cluster config](cluster-config.md#limits). See [Dead Letter](dead-letter.md).

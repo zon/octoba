@@ -4,12 +4,7 @@ How [`octoba work`](commands.md#octoba-work) runs a work step.
 
 ## Step
 
-The WorkflowTemplate runs a single step. It has an init container and one workflow container:
-
-* The init container uses the Octoba image and copies the `octoba` binary into an emptyDir mounted at `/octoba`
-* The workflow container runs `/octoba/bin/octoba work`
-
-The workflow container uses the image from the [repository config](config.md). It mounts the work ConfigMap at `/etc/octoba/work.yaml` and the copied NATS Secret. It mounts emptyDirs at `/inputs` and `/outputs`. The work ConfigMap holds the generated command, args, output mapping, and dead-letter settings from the [repository config](config.md).
+The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md). By convention, the image includes the `octoba` binary. The container runs `octoba work`, mounts the work ConfigMap at `/etc/octoba/work.yaml`, the copied NATS Secret, and emptyDirs at `/inputs` and `/outputs`. The work ConfigMap holds the generated command, args, output mapping, and dead-letter settings from the [repository config](config.md). See [Release](release.md#image) for the binary.
 
 The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The copied Secret contains the shared NATS credentials. See [Trust](cluster-config.md#trust).
 
@@ -17,7 +12,7 @@ The step environment holds the NATS connection and limits from the [cluster conf
 
 The Workflow passes the stream name, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number as step arguments. The work ConfigMap holds the work attempt limit. The retry number starts at 0. `octoba work` fetches the message with JetStream `GetMsg`. It writes the body to `/inputs/body.json` and the headers to `/inputs/headers.json`. It fails the step when the stream no longer holds the message or the stream creation time differs from the epoch.
 
-`octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds the Octoba binary to `PATH` for [`octoba validate`](commands.md#octoba-validate-subject-file).
+`octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds its own directory to `PATH` for [`octoba validate`](commands.md#octoba-validate-subject-file).
 
 ## Run
 
