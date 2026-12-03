@@ -19,10 +19,6 @@ type App struct {
 	Webhooks   WebhooksCmd   `cmd:"" help:"Deploy the webhook gateway."`
 }
 
-type ApplyCmd struct{}
-
-func (*ApplyCmd) Run() error { return notImplemented("apply") }
-
 type DeleteCmd struct{}
 
 func (*DeleteCmd) Run() error { return notImplemented("delete") }

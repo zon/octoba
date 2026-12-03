@@ -7,6 +7,9 @@
 - path: internal/bootstrap
   description: Derives and applies the cluster-wide Octoba resources.
 
+- path: internal/apply
+  description: Plans and applies a repository's Kubernetes and NATS resources.
+
 - path: internal/config
   description: Loads and validates repository config files.
 
