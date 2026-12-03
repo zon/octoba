@@ -55,7 +55,7 @@ func TestWorkOnKind(t *testing.T) {
 
 	outputFile := filepath.Join(t.TempDir(), "orders-processed.json")
 	root := t.TempDir()
-	writeWorkE2EFixture(t, root, workflowNamespace, octobaNamespace, outputFile)
+	writeWorkE2EFixture(t, root, workflowNamespace, octobaNamespace, stream, outputFile)
 	identity, err := repository.Resolve(root, workE2ERepo)
 	if err != nil {
 		t.Fatalf("resolve repository: %v", err)
@@ -86,8 +86,9 @@ func TestWorkOnKind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create JetStream client: %v", err)
 	}
+	sourceSubject := stream + ".created"
 	published, err := jetstream.PublishMsg(&nats.Msg{
-		Subject: "orders.created",
+		Subject: sourceSubject,
 		Header:  nats.Header{"Content-Type": {"application/json"}},
 		Data:    []byte(`{"order":123}`),
 	})
@@ -111,7 +112,7 @@ func TestWorkOnKind(t *testing.T) {
 		Stream:    stream,
 		Epoch:     info.Created.Format(time.RFC3339),
 		Sequence:  published.Sequence,
-		Subject:   "orders.created",
+		Subject:   sourceSubject,
 		Namespace: workflowNamespace,
 		Name:      "orders-created",
 	}, work.Runtime{
@@ -129,19 +130,20 @@ func TestWorkOnKind(t *testing.T) {
 		t.Fatalf("run work: %v\n%s", err, output.String())
 	}
 
-	stored, err := jetstream.GetLastMsg(stream, "orders.processed")
+	outputSubject := stream + ".processed"
+	stored, err := jetstream.GetLastMsg(stream, outputSubject)
 	if err != nil {
 		t.Fatalf("read output message: %v", err)
 	}
-	if stored.Subject != "orders.processed" {
-		t.Errorf("output subject = %q, want orders.processed", stored.Subject)
+	if stored.Subject != outputSubject {
+		t.Errorf("output subject = %q, want %q", stored.Subject, outputSubject)
 	}
 	if got := string(stored.Data); got != `{"order":123}` {
 		t.Errorf("output data = %q, want %q", got, `{"order":123}`)
 	}
 }
 
-func writeWorkE2EFixture(t *testing.T, root, workflowNamespace, octobaNamespace, outputFile string) {
+func writeWorkE2EFixture(t *testing.T, root, workflowNamespace, octobaNamespace, stream, outputFile string) {
 	t.Helper()
 
 	contents := fmt.Sprintf(`namespace: %s
@@ -150,16 +152,18 @@ image:
   repository: %s
   tag: %q
 workflows:
-  orders.created:
+  %s:
     name: orders-created
     command:
       - sh
       - -c
-      - "printf '{\"order\":123}' > \"$OUTPUT_ORDERS_PROCESSED\""
+      - "printf '{\"order\":123}' > \"$RESULT\""
     out:
-      - subject: orders.processed
+      - subject: %s
+        env: RESULT
         file: %q
-`, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag, outputFile)
+`, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag,
+		stream+".created", stream+".processed", outputFile)
 
 	dir := filepath.Join(root, ".octoba")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
