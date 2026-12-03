@@ -25,6 +25,9 @@
 - path: internal/validate
   description: Checks an output subject and payload before publishing.
 
+- path: internal/version
+  description: Reports the version of the running build.
+
 - path: internal/webhooks
   description: Receives GitHub webhook events and publishes them to the NATS streams in its config.
 
