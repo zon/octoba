@@ -1,0 +1,349 @@
+package webhooks
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestLoadAcceptsValidConfig(t *testing.T) {
+	tests := []struct {
+		name      string
+		contents  string
+		wantTLS   string
+		wantRepos []Repo
+	}{
+		{
+			name: "normalizes URI and events",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: HTTPS://GitHub.com/Zon/Octoba.git/
+    secret: octoba-webhooks
+    events:
+      - Push
+      - push
+      - Issues
+`,
+			wantTLS: "octoba-webhooks-tls",
+			wantRepos: []Repo{
+				{
+					URI:    "github.com/zon/octoba",
+					Secret: "octoba-webhooks",
+					Events: []string{"push", "issues"},
+				},
+			},
+		},
+		{
+			name: "defaults events to empty",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+`,
+			wantTLS: "octoba-webhooks-tls",
+			wantRepos: []Repo{
+				{
+					URI:    "github.com/zon/octoba",
+					Secret: "octoba-webhooks",
+					Events: []string{},
+				},
+			},
+		},
+		{
+			name: "keeps a nested repo path",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: https://gitlab.com/group/subgroup/project.git
+    secret: gitlab
+    events: [push]
+`,
+			wantTLS: "octoba-webhooks-tls",
+			wantRepos: []Repo{
+				{
+					URI:    "gitlab.com/group/subgroup/project",
+					Secret: "gitlab",
+					Events: []string{"push"},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, tt.contents)
+
+			config, err := Load(path)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if config.File != path {
+				t.Errorf("File = %q, want %q", config.File, path)
+			}
+			if config.TLS.Secret != tt.wantTLS {
+				t.Errorf("TLS.Secret = %q, want %q", config.TLS.Secret, tt.wantTLS)
+			}
+			if !reflect.DeepEqual(config.Repos, tt.wantRepos) {
+				t.Errorf("Repos = %#v, want %#v", config.Repos, tt.wantRepos)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidConfig(t *testing.T) {
+	tests := []struct {
+		name      string
+		contents  string
+		wantField string
+		contains  []string
+	}{
+		{
+			name: "missing TLS secret",
+			contents: `repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+`,
+			wantField: "tls.secret",
+			contains:  []string{"required"},
+		},
+		{
+			name: "missing repos",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+`,
+			wantField: "repos",
+			contains:  []string{"required"},
+		},
+		{
+			name: "empty repos",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos: []
+`,
+			wantField: "repos",
+			contains:  []string{"required"},
+		},
+		{
+			name: "missing repo URI",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - secret: octoba-webhooks
+`,
+			wantField: "repos[0].uri",
+			contains:  []string{"required"},
+		},
+		{
+			name: "missing repo secret",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+`,
+			wantField: "repos[0].secret",
+			contains:  []string{"required"},
+		},
+		{
+			name: "URI without host",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: https:///zon/octoba
+    secret: octoba-webhooks
+`,
+			wantField: "repos[0].uri",
+			contains:  []string{"missing host"},
+		},
+		{
+			name: "URI without path",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com
+    secret: octoba-webhooks
+`,
+			wantField: "repos[0].uri",
+			contains:  []string{"missing path"},
+		},
+		{
+			name: "duplicate normalized URI",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: first
+  - uri: https://github.com/zon/octoba.git
+    secret: second
+`,
+			wantField: "repos[1].uri",
+			contains:  []string{"duplicate", "github.com/zon/octoba"},
+		},
+		{
+			name: "empty event",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+    events: [""]
+`,
+			wantField: "repos[0].events[0]",
+			contains:  []string{"empty"},
+		},
+		{
+			name: "event with dot",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+    events: [pull_request.opened]
+`,
+			wantField: "repos[0].events[0]",
+			contains:  []string{"pull_request.opened"},
+		},
+		{
+			name: "event with star",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+    events: ["*"]
+`,
+			wantField: "repos[0].events[0]",
+			contains:  []string{"dot, wildcard, or greater-than"},
+		},
+		{
+			name: "event with greater-than sign",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+    events: [">"]
+`,
+			wantField: "repos[0].events[0]",
+			contains:  []string{"dot, wildcard, or greater-than"},
+		},
+		{
+			name: "event with whitespace",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+    events: ["pull request"]
+`,
+			wantField: "repos[0].events[0]",
+			contains:  []string{"whitespace"},
+		},
+		{
+			name: "invalid YAML",
+			contents: `tls: [unclosed
+`,
+			wantField: "",
+			contains:  []string{"parse config"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := writeConfig(t, tt.contents)
+
+			_, err := Load(path)
+			if err == nil {
+				t.Fatal("Load() error = nil, want an error")
+			}
+
+			var configErr *Error
+			if !errors.As(err, &configErr) {
+				t.Fatalf("Load() error = %T %v, want *Error", err, err)
+			}
+			if configErr.File != path {
+				t.Errorf("error file = %q, want %q", configErr.File, path)
+			}
+			if configErr.Field != tt.wantField {
+				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
+			}
+			for _, value := range tt.contains {
+				if !strings.Contains(err.Error(), value) {
+					t.Errorf("error %q does not contain %q", err, value)
+				}
+			}
+		})
+	}
+}
+
+func TestNormalizeURI(t *testing.T) {
+	tests := []struct {
+		name    string
+		uri     string
+		want    string
+		wantErr string
+	}{
+		{
+			name: "host and path",
+			uri:  "github.com/zon/octoba",
+			want: "github.com/zon/octoba",
+		},
+		{
+			name: "scheme and trailing slash",
+			uri:  "HTTPS://GitHub.com/Zon/Octoba/",
+			want: "github.com/zon/octoba",
+		},
+		{
+			name: "git suffix",
+			uri:  "https://github.com/zon/octoba.git/",
+			want: "github.com/zon/octoba",
+		},
+		{
+			name: "nested path",
+			uri:  "https://github.com/zon/group/octoba.git",
+			want: "github.com/zon/group/octoba",
+		},
+		{
+			name:    "missing host",
+			uri:     "https:///zon/octoba",
+			wantErr: "missing host",
+		},
+		{
+			name:    "missing path",
+			uri:     "https://github.com/",
+			wantErr: "missing path",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := normalizeURI(tt.uri)
+			if tt.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+					t.Fatalf("normalizeURI(%q) error = %v, want %q", tt.uri, err, tt.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("normalizeURI(%q) error = %v", tt.uri, err)
+			}
+			if got != tt.want {
+				t.Errorf("normalizeURI(%q) = %q, want %q", tt.uri, got, tt.want)
+			}
+		})
+	}
+}
+
+func writeConfig(t *testing.T, contents string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "webhooks.yaml")
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	return path
+}

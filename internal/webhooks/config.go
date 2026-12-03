@@ -1,0 +1,168 @@
+// Package webhooks configures the GitHub webhook gateway.
+package webhooks
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"unicode"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Config is the webhook gateway configuration.
+type Config struct {
+	File  string `yaml:"-"`
+	TLS   TLS    `yaml:"tls"`
+	Repos []Repo `yaml:"repos"`
+}
+
+// TLS names the Secret that holds the gateway certificate.
+type TLS struct {
+	Secret string `yaml:"secret"`
+}
+
+// Repo is one repository the gateway accepts events for.
+type Repo struct {
+	URI    string   `yaml:"uri"`
+	Events []string `yaml:"events,omitempty"`
+	Secret string   `yaml:"secret"`
+}
+
+// Error reports the config file and field that failed validation.
+type Error struct {
+	File    string
+	Field   string
+	Message string
+}
+
+func (e *Error) Error() string {
+	if e.Field == "" {
+		return fmt.Sprintf("%s: %s", e.File, e.Message)
+	}
+	return fmt.Sprintf("%s: %s: %s", e.File, e.Field, e.Message)
+}
+
+// Load reads and validates one webhook gateway config file.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, &Error{File: path, Message: err.Error()}
+	}
+
+	var config Config
+	if err := yaml.Unmarshal(data, &config); err != nil {
+		return nil, &Error{File: path, Message: fmt.Sprintf("parse config: %v", err)}
+	}
+	config.File = path
+
+	if err := config.validate(); err != nil {
+		return nil, err
+	}
+	return &config, nil
+}
+
+func (c *Config) validate() error {
+	if c.TLS.Secret == "" {
+		return c.error("tls.secret", "required")
+	}
+	if len(c.Repos) == 0 {
+		return c.error("repos", "required")
+	}
+
+	seen := make(map[string]int, len(c.Repos))
+	for index := range c.Repos {
+		if err := c.validateRepo(index, seen); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateRepo(index int, seen map[string]int) error {
+	field := fmt.Sprintf("repos[%d]", index)
+	repo := &c.Repos[index]
+
+	if repo.URI == "" {
+		return c.error(field+".uri", "required")
+	}
+	normalized, err := normalizeURI(repo.URI)
+	if err != nil {
+		return c.error(field+".uri", err.Error())
+	}
+	repo.URI = normalized
+
+	if previous, ok := seen[normalized]; ok {
+		return c.error(
+			field+".uri",
+			fmt.Sprintf("duplicate repo URI %q, already used by repos[%d]", normalized, previous),
+		)
+	}
+	seen[normalized] = index
+
+	if repo.Secret == "" {
+		return c.error(field+".secret", "required")
+	}
+
+	events, err := c.normalizeEvents(repo.Events, field+".events")
+	if err != nil {
+		return err
+	}
+	repo.Events = events
+
+	return nil
+}
+
+func (c *Config) error(field, message string) *Error {
+	return &Error{File: c.File, Field: field, Message: message}
+}
+
+func normalizeURI(raw string) (string, error) {
+	uri := strings.TrimSpace(raw)
+	if index := strings.Index(uri, "://"); index >= 0 {
+		uri = uri[index+len("://"):]
+	}
+	uri = strings.ToLower(uri)
+	uri = strings.TrimRight(uri, "/")
+	uri = strings.TrimSuffix(uri, ".git")
+
+	host, path, found := strings.Cut(uri, "/")
+	if host == "" {
+		return "", fmt.Errorf("invalid URI %q: missing host", raw)
+	}
+	if !found || path == "" {
+		return "", fmt.Errorf("invalid URI %q: missing path", raw)
+	}
+	return uri, nil
+}
+
+func (c *Config) normalizeEvents(events []string, field string) ([]string, error) {
+	normalized := make([]string, 0, len(events))
+	seen := make(map[string]struct{}, len(events))
+
+	for index, event := range events {
+		name := strings.ToLower(event)
+		if err := validateEvent(name); err != nil {
+			return nil, c.error(fmt.Sprintf("%s[%d]", field, index), err.Error())
+		}
+		if _, ok := seen[name]; ok {
+			continue
+		}
+		seen[name] = struct{}{}
+		normalized = append(normalized, name)
+	}
+	return normalized, nil
+}
+
+func validateEvent(name string) error {
+	if name == "" {
+		return fmt.Errorf("event name is empty")
+	}
+	if strings.ContainsAny(name, ".*>") {
+		return fmt.Errorf("event name %q contains a dot, wildcard, or greater-than sign", name)
+	}
+	if strings.IndexFunc(name, unicode.IsSpace) >= 0 {
+		return fmt.Errorf("event name %q contains whitespace", name)
+	}
+	return nil
+}
