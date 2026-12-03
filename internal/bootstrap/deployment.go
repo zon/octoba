@@ -63,6 +63,7 @@ func RenderDeployment(namespace string, connection Connection, stream string, li
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
+					ServiceAccountName: ServiceAccountName,
 					Containers: []corev1.Container{{
 						Name:    ContainerName,
 						Image:   containerImage,

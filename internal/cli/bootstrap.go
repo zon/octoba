@@ -80,6 +80,19 @@ func bootstrapClusterWith(ctx context.Context, client kubernetes.Interface, conn
 		return err
 	}
 
+	serviceAccount := bootstrap.RenderServiceAccount(options.Namespace)
+	clusterRole := bootstrap.RenderClusterRole()
+	roleBinding := bootstrap.RenderRoleBinding(options.Namespace)
+
+	if err := bootstrap.ApplyServiceAccount(ctx, client.CoreV1().ServiceAccounts(options.Namespace), serviceAccount); err != nil {
+		return err
+	}
+	if err := bootstrap.ApplyClusterRole(ctx, client.RbacV1().ClusterRoles(), clusterRole); err != nil {
+		return err
+	}
+	if err := bootstrap.ApplyRoleBinding(ctx, client.RbacV1().RoleBindings(options.Namespace), roleBinding); err != nil {
+		return err
+	}
 	if err := bootstrap.ApplyConfigMap(ctx, client.CoreV1().ConfigMaps(options.Namespace), configMap); err != nil {
 		return err
 	}

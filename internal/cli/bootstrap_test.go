@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v3"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -590,6 +591,117 @@ func TestBootstrapCreatesDispatcherDeployment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBootstrapCreatesDispatcherPermissions(t *testing.T) {
+	tests := []struct {
+		name      string
+		namespace string
+	}{
+		{name: "default namespace", namespace: "octoba"},
+		{name: "custom namespace", namespace: "flows"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: tt.namespace},
+				Data:       map[string][]byte{"token": []byte("secret")},
+			}
+			client := fake.NewSimpleClientset(secret)
+			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+				return &cliFakeNATS{version: "2.10.0", stream: validStream(), maxPayload: 1048576}, nil
+			}
+			options := bootstrapOptions{
+				Namespace:        tt.namespace,
+				NATSURL:          "nats://nats.octoba.svc:4222",
+				NATSSecret:       "nats",
+				NATSStream:       "octoba",
+				DispatchAttempts: 5,
+				DispatchTimeout:  time.Hour,
+				WorkflowTTL:      168 * time.Hour,
+				ImageRepository:  "ghcr.io/zon/octoba",
+				ImageTag:         "1.0.0",
+			}
+
+			if err := bootstrapClusterWith(context.Background(), client, connect, options); err != nil {
+				t.Fatalf("bootstrapClusterWith() error = %v", err)
+			}
+
+			serviceAccount, err := client.CoreV1().ServiceAccounts(tt.namespace).Get(context.Background(), bootstrap.ServiceAccountName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher ServiceAccount: %v", err)
+			}
+			if serviceAccount.Namespace != tt.namespace {
+				t.Errorf("ServiceAccount namespace = %q, want %q", serviceAccount.Namespace, tt.namespace)
+			}
+			if serviceAccount.Labels["app.kubernetes.io/component"] != "common" {
+				t.Errorf("ServiceAccount component label = %q, want %q", serviceAccount.Labels["app.kubernetes.io/component"], "common")
+			}
+
+			clusterRole, err := client.RbacV1().ClusterRoles().Get(context.Background(), bootstrap.ClusterRoleName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher ClusterRole: %v", err)
+			}
+			if clusterRole.Labels["app.kubernetes.io/component"] != "common" {
+				t.Errorf("ClusterRole component label = %q, want %q", clusterRole.Labels["app.kubernetes.io/component"], "common")
+			}
+			assertPolicyRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
+			assertPolicyRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
+
+			roleBinding, err := client.RbacV1().RoleBindings(tt.namespace).Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher RoleBinding: %v", err)
+			}
+			if roleBinding.RoleRef.Kind != "ClusterRole" || roleBinding.RoleRef.Name != bootstrap.ClusterRoleName {
+				t.Errorf("RoleRef = %+v, want ClusterRole %q", roleBinding.RoleRef, bootstrap.ClusterRoleName)
+			}
+			if len(roleBinding.Subjects) != 1 {
+				t.Fatalf("got %d subjects, want 1", len(roleBinding.Subjects))
+			}
+			subject := roleBinding.Subjects[0]
+			if subject.Kind != rbacv1.ServiceAccountKind || subject.Name != bootstrap.ServiceAccountName || subject.Namespace != tt.namespace {
+				t.Errorf("Subject = %+v, want ServiceAccount %q in %q", subject, bootstrap.ServiceAccountName, tt.namespace)
+			}
+
+			deployment, err := client.AppsV1().Deployments(tt.namespace).Get(context.Background(), bootstrap.DeploymentName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher Deployment: %v", err)
+			}
+			if deployment.Spec.Template.Spec.ServiceAccountName != bootstrap.ServiceAccountName {
+				t.Errorf("Deployment ServiceAccountName = %q, want %q", deployment.Spec.Template.Spec.ServiceAccountName, bootstrap.ServiceAccountName)
+			}
+		})
+	}
+}
+
+func assertPolicyRule(t *testing.T, rules []rbacv1.PolicyRule, apiGroup, resource string, wantVerbs []string) {
+	t.Helper()
+
+	for _, rule := range rules {
+		if !stringIn(rule.APIGroups, apiGroup) || !stringIn(rule.Resources, resource) {
+			continue
+		}
+		if len(rule.Verbs) != len(wantVerbs) {
+			t.Fatalf("rule for %q %q verbs = %v, want %v", apiGroup, resource, rule.Verbs, wantVerbs)
+		}
+		for _, verb := range wantVerbs {
+			if !stringIn(rule.Verbs, verb) {
+				t.Errorf("rule for %q %q verbs = %v, missing %q", apiGroup, resource, rule.Verbs, verb)
+			}
+		}
+		return
+	}
+	t.Fatalf("no rule for %q %q in %v", apiGroup, resource, rules)
+}
+
+func stringIn(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func validStream() *nats.StreamInfo {

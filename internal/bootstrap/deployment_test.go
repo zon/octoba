@@ -107,6 +107,9 @@ func TestRenderDeployment(t *testing.T) {
 			}
 			assertSharedLabels(t, deployment.Spec.Selector.MatchLabels)
 			assertSharedLabels(t, deployment.Spec.Template.Labels)
+			if got := deployment.Spec.Template.Spec.ServiceAccountName; got != ServiceAccountName {
+				t.Errorf("ServiceAccountName = %q, want %q", got, ServiceAccountName)
+			}
 
 			if len(deployment.Spec.Template.Spec.Containers) != 1 {
 				t.Fatalf("got %d containers, want 1", len(deployment.Spec.Template.Spec.Containers))
