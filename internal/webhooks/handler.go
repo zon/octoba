@@ -82,16 +82,28 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	}
 
 	event := strings.ToLower(request.Header.Get("X-GitHub-Event"))
-	if event == "" {
+	if event == "" || !matchesEvent(repo.Events, event) {
 		response.WriteHeader(http.StatusAccepted)
 		return
 	}
 
-	if err := h.publish(repo, event, body); err != nil {
+	if err := h.publish(repo, event, body, request.Header); err != nil {
 		response.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	response.WriteHeader(http.StatusAccepted)
+}
+
+func matchesEvent(events []string, event string) bool {
+	if len(events) == 0 {
+		return true
+	}
+	for _, configured := range events {
+		if strings.EqualFold(configured, event) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) readBody(response http.ResponseWriter, request *http.Request) ([]byte, bool) {
@@ -166,16 +178,50 @@ func verifySignature(secret string, body []byte, header string) bool {
 	return hmac.Equal(signature, mac.Sum(nil))
 }
 
-func (h *Handler) publish(repo *Repo, event string, body []byte) error {
+func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader http.Header) error {
 	if h.publisher == nil {
 		return errors.New("publish webhook: publisher is nil")
+	}
+
+	headers := forwardHeaders(requestHeader)
+	if delivery := requestHeader.Get("X-GitHub-Delivery"); delivery != "" {
+		headers.Set(nats.MsgIdHdr, delivery)
 	}
 
 	_, path, _ := strings.Cut(repo.URI, "/")
 	message := &nats.Msg{
 		Subject: "github." + path + "." + event,
+		Header:  headers,
 		Data:    body,
 	}
-	_, err := h.publisher.PublishMsg(message)
-	return err
+	ack, err := h.publisher.PublishMsg(message)
+	if err != nil {
+		return err
+	}
+	if ack == nil {
+		return errors.New("publish webhook: no acknowledgement")
+	}
+	return nil
+}
+
+var forwardedHeaders = []string{
+	"X-GitHub-Event",
+	"X-GitHub-Delivery",
+	"X-GitHub-Hook-ID",
+	"X-GitHub-Hook-Installation-Target-ID",
+	"X-GitHub-Hook-Installation-Target-Type",
+	"Content-Type",
+	"User-Agent",
+}
+
+func forwardHeaders(source http.Header) nats.Header {
+	headers := make(nats.Header, len(forwardedHeaders))
+	for _, key := range forwardedHeaders {
+		values := source.Values(key)
+		if len(values) == 0 {
+			continue
+		}
+		headers[key] = append([]string(nil), values...)
+	}
+	return headers
 }

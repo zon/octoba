@@ -212,6 +212,176 @@ func TestHandlerReturnsServiceUnavailableWhenPublishFails(t *testing.T) {
 	}
 }
 
+func TestHandlerFiltersEvents(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	openBody := `{"repository":{"html_url":"https://gitlab.com/group/subgroup/project"}}`
+
+	tests := []struct {
+		name          string
+		body          string
+		event         string
+		wantPublishes int
+		wantSubject   string
+	}{
+		{
+			name:          "configured event",
+			body:          body,
+			event:         "push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:          "configured event ignores case",
+			body:          body,
+			event:         "Push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:          "empty list matches every event",
+			body:          openBody,
+			event:         "issues",
+			wantPublishes: 1,
+			wantSubject:   "github.group/subgroup/project.issues",
+		},
+		{
+			name:          "filtered event",
+			body:          body,
+			event:         "issues",
+			wantPublishes: 0,
+		},
+		{
+			name:          "missing event header",
+			body:          body,
+			event:         "",
+			wantPublishes: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := newTestHandler(publisher)
+
+			response := serve(handler, http.MethodPost, tt.body, tt.event)
+
+			if response.Code != http.StatusAccepted {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+			}
+			if publisher.publishes != tt.wantPublishes {
+				t.Fatalf("publish calls = %d, want %d", publisher.publishes, tt.wantPublishes)
+			}
+			if tt.wantSubject != "" {
+				if got := publisher.messages[0].Subject; got != tt.wantSubject {
+					t.Errorf("subject = %q, want %q", got, tt.wantSubject)
+				}
+			}
+		})
+	}
+}
+
+func TestHandlerCopiesAllowedHeadersAndDropsOthers(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	forwarded := map[string]string{
+		"X-GitHub-Event":                         "push",
+		"X-GitHub-Delivery":                      "delivery-1",
+		"X-GitHub-Hook-ID":                       "hook-1",
+		"X-GitHub-Hook-Installation-Target-ID":   "installation-1",
+		"X-GitHub-Hook-Installation-Target-Type": "repository",
+		"Content-Type":                           "application/json",
+		"User-Agent":                             "GitHub-Hookshot/test",
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+	for key, value := range forwarded {
+		request.Header.Set(key, value)
+	}
+	request.Header.Set("X-Other", "drop")
+	request.Header.Set("Authorization", "drop")
+
+	publisher := &fakeHandlerPublisher{}
+	response := httptest.NewRecorder()
+	newTestHandler(publisher).ServeHTTP(response, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 {
+		t.Fatalf("publish calls = %d, want one", publisher.publishes)
+	}
+
+	message := publisher.messages[0]
+	for key, value := range forwarded {
+		if got := message.Header.Get(key); got != value {
+			t.Errorf("header %q = %q, want %q", key, got, value)
+		}
+	}
+	for _, key := range []string{"X-Other", "Authorization", "X-Hub-Signature-256"} {
+		if values := message.Header.Values(key); len(values) != 0 {
+			t.Errorf("header %q = %v, want it dropped", key, values)
+		}
+	}
+}
+
+func TestHandlerSetsMessageIDFromDelivery(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+	request.Header.Set("X-GitHub-Event", "push")
+	request.Header.Set("X-GitHub-Delivery", "delivery-1")
+
+	publisher := &fakeHandlerPublisher{}
+	response := httptest.NewRecorder()
+	newTestHandler(publisher).ServeHTTP(response, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 {
+		t.Fatalf("publish calls = %d, want one", publisher.publishes)
+	}
+
+	message := publisher.messages[0]
+	if got := message.Header.Get(nats.MsgIdHdr); got != "delivery-1" {
+		t.Errorf("%s = %q, want %q", nats.MsgIdHdr, got, "delivery-1")
+	}
+}
+
+func TestHandlerOmitsMessageIDWithoutDelivery(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	publisher := &fakeHandlerPublisher{}
+	handler := newTestHandler(publisher)
+
+	response := serve(handler, http.MethodPost, body, "push")
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 {
+		t.Fatalf("publish calls = %d, want one", publisher.publishes)
+	}
+	if values := publisher.messages[0].Header.Values(nats.MsgIdHdr); len(values) != 0 {
+		t.Errorf("%s = %v, want it absent", nats.MsgIdHdr, values)
+	}
+}
+
+func TestHandlerReturnsServiceUnavailableWithoutAcknowledgement(t *testing.T) {
+	publisher := &fakeHandlerPublisher{skipAck: true}
+	handler := newTestHandler(publisher)
+
+	response := serve(
+		handler,
+		http.MethodPost,
+		`{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+		"push",
+	)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+}
+
 func TestHandlerVerifiesSignature(t *testing.T) {
 	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
 
@@ -392,6 +562,7 @@ func sign(secret, body string) string {
 type fakeHandlerPublisher struct {
 	mu        sync.Mutex
 	err       error
+	skipAck   bool
 	publishes int
 	messages  []*nats.Msg
 }
@@ -403,6 +574,9 @@ func (p *fakeHandlerPublisher) PublishMsg(message *nats.Msg, options ...nats.Pub
 	p.publishes++
 	if p.err != nil {
 		return nil, p.err
+	}
+	if p.skipAck {
+		return nil, nil
 	}
 	p.messages = append(p.messages, message)
 	return &nats.PubAck{Stream: "octoba", Sequence: uint64(len(p.messages))}, nil
