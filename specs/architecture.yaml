@@ -1,0 +1,14 @@
+- path: cmd/octoba
+  description: Starts the octoba command line.
+
+- path: internal/cli
+  description: Defines the octoba command tree and runs commands.
+
+- path: internal/config
+  description: Loads and validates repository config files.
+
+- path: internal/repository
+  description: Identifies the repository Octoba manages.
+
+- path: internal/subjects
+  description: Validates and matches NATS subject patterns and tracks their activation sequences.

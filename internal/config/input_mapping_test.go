@@ -1,0 +1,239 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestLoadAcceptsInputMapping(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+deadLetter: failures.orders
+image: {repository: registry/orders, tag: v1}
+workflows:
+  orders.created:
+    command: [run, "{{subject}}"]
+    args: ["--tenant", "{{header.tenant}}", "{{body.order.total}}"]
+    out:
+      - subject: review.created
+        default: "{{body.order.total}}"
+`)
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	workflow := set.Configs[0].Workflows["orders.created"]
+	if len(workflow.Command) != 2 || workflow.Command[1] != "{{subject}}" {
+		t.Errorf("workflow command = %v, want the input mapping", workflow.Command)
+	}
+	if len(workflow.Args) != 3 || workflow.Args[2] != "{{body.order.total}}" {
+		t.Errorf("workflow args = %v, want the input mappings", workflow.Args)
+	}
+	if len(workflow.Out) != 1 || workflow.Out[0].Default != "{{body.order.total}}" {
+		t.Errorf("workflow outputs = %#v, want the input mapping default", workflow.Out)
+	}
+}
+
+func TestLoadRejectsInputMappingOutsideAllowedFields(t *testing.T) {
+	tests := []struct {
+		name      string
+		config    string
+		wantField string
+	}{
+		{
+			name: "workflow name",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    name: "{{subject}}"
+`,
+			wantField: "workflows.orders.created.name",
+		},
+		{
+			name: "mapped subject pattern",
+			config: `workflows:
+  "{{subject}}":
+    command: [run]
+`,
+			wantField: "workflows.{{subject}}",
+		},
+		{
+			name: "workflow subjects",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    subjects: ["orders.{{body.x}}"]
+`,
+			wantField: "workflows.orders.created.subjects[0]",
+		},
+		{
+			name: "top-level image repository",
+			config: `image: {repository: "{{body.x}}"}
+workflows:
+  orders.created:
+    command: [run]
+`,
+			wantField: "image.repository",
+		},
+		{
+			name: "top-level image tag",
+			config: `image: {repository: registry/orders, tag: "{{header.x}}"}
+workflows:
+  orders.created:
+    command: [run]
+`,
+			wantField: "image.tag",
+		},
+		{
+			name: "workflow image repository",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    image: {repository: "{{body.x}}"}
+`,
+			wantField: "workflows.orders.created.image.repository",
+		},
+		{
+			name: "workflow image tag",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    image: {repository: registry/orders, tag: "{{header.x}}"}
+`,
+			wantField: "workflows.orders.created.image.tag",
+		},
+		{
+			name: "top-level dead letter string",
+			config: `deadLetter: "{{subject}}"
+workflows:
+  orders.created:
+    command: [run]
+`,
+			wantField: "deadLetter.subject",
+		},
+		{
+			name: "top-level dead letter object",
+			config: `deadLetter:
+  subject: "{{body.x}}"
+workflows:
+  orders.created:
+    command: [run]
+`,
+			wantField: "deadLetter.subject",
+		},
+		{
+			name: "workflow dead letter string",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    deadLetter: "{{subject}}"
+`,
+			wantField: "workflows.orders.created.deadLetter.subject",
+		},
+		{
+			name: "output string",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    out: ["review.{{subject}}"]
+`,
+			wantField: "workflows.orders.created.out[0]",
+		},
+		{
+			name: "output subject",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    out:
+      - subject: "review.{{subject}}"
+`,
+			wantField: "workflows.orders.created.out[0].subject",
+		},
+		{
+			name: "output environment variable",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    out:
+      - subject: review.created
+        env: "OUTPUT_{{subject}}"
+`,
+			wantField: "workflows.orders.created.out[0].env",
+		},
+		{
+			name: "output file path",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    out:
+      - subject: review.created
+        file: "{{body.x}}.json"
+`,
+			wantField: "workflows.orders.created.out[0].file",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\n"+tt.config)
+
+			_, err := Load(root)
+			configErr := requireConfigError(t, err)
+			if configErr.File != ".octoba/orders.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			}
+			if configErr.Field != tt.wantField {
+				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
+			}
+			if !strings.Contains(err.Error(), "mapping") {
+				t.Errorf("error %q does not mention a mapping", err)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidInputMapping(t *testing.T) {
+	tests := []struct {
+		name      string
+		workflow  string
+		wantField string
+	}{
+		{
+			name:      "command",
+			workflow:  "    command: [run, \"{{unknown}}\"]\n",
+			wantField: "workflows.orders.created.command[1]",
+		},
+		{
+			name:      "args",
+			workflow:  "    command: [run]\n    args: [\"{{header.}}\"]\n",
+			wantField: "workflows.orders.created.args[0]",
+		},
+		{
+			name:      "output default",
+			workflow:  "    command: [run]\n    out:\n      - subject: review.created\n        default: \"{{body.}}\"\n",
+			wantField: "workflows.orders.created.out[0].default",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+tt.workflow)
+
+			_, err := Load(root)
+			configErr := requireConfigError(t, err)
+			if configErr.File != ".octoba/orders.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			}
+			if configErr.Field != tt.wantField {
+				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
+			}
+			if !strings.Contains(err.Error(), "mapping") {
+				t.Errorf("error %q does not mention a mapping", err)
+			}
+		})
+	}
+}
