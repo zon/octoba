@@ -20,7 +20,7 @@ func TestLoadNormalizesWorkflowName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    name: "+tt.raw+"\n")
+			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    name: "+tt.raw+"\n")
 
 			set, err := Load(root)
 			if err != nil {
@@ -37,7 +37,7 @@ func TestLoadNormalizesWorkflowName(t *testing.T) {
 func TestLoadAcceptsWorkflowNameAtLabelLimit(t *testing.T) {
 	root := t.TempDir()
 	name := strings.Repeat("a", 63) + "!"
-	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    name: "+name+"\n")
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    name: "+name+"\n")
 
 	set, err := Load(root)
 	if err != nil {
@@ -52,7 +52,7 @@ func TestLoadAcceptsWorkflowNameAtLabelLimit(t *testing.T) {
 func TestLoadRejectsWorkflowNameBeyondLabelLimit(t *testing.T) {
 	root := t.TempDir()
 	name := strings.Repeat("a", 64)
-	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    name: "+name+"\n")
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    name: "+name+"\n")
 
 	_, err := Load(root)
 	if err == nil {
@@ -92,7 +92,7 @@ func TestLoadTruncatesLongDefaultWorkflowName(t *testing.T) {
 	root := t.TempDir()
 	patternA := strings.Repeat("b", 70) + "a"
 	patternB := strings.Repeat("b", 70) + "b"
-	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  "+patternA+": {}\n  "+patternB+": {}\n")
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  "+patternA+": {command: [run]}\n  "+patternB+": {command: [run]}\n")
 
 	first, err := Load(root)
 	if err != nil {
@@ -126,7 +126,7 @@ func TestLoadRejectsWorkflowNameCollision(t *testing.T) {
 		{
 			name: "explicit names in one file",
 			files: map[string]string{
-				".octoba/orders.yaml": "namespace: shop\nworkflows:\n  orders.created: {name: Shared}\n  orders.shipped: {name: SHARED}\n",
+				".octoba/orders.yaml": "namespace: shop\nworkflows:\n  orders.created: {command: [run], name: Shared}\n  orders.shipped: {command: [run], name: SHARED}\n",
 			},
 			wantFile:  ".octoba/orders.yaml",
 			wantField: "workflows.orders.shipped.name",
@@ -135,7 +135,7 @@ func TestLoadRejectsWorkflowNameCollision(t *testing.T) {
 			name: "explicit name collides with a default",
 			files: map[string]string{
 				".octoba/orders.yaml": "namespace: shop\nworkflows:\n  orders.created: {command: [run]}\n",
-				".octoba/other.yaml":  "namespace: shop\nworkflows:\n  orders.created: {name: orders-orders-created}\n",
+				".octoba/other.yaml":  "namespace: shop\nworkflows:\n  orders.created: {command: [run], name: orders-orders-created}\n",
 			},
 			wantFile:  ".octoba/other.yaml",
 			wantField: "workflows.orders.created.name",
@@ -143,8 +143,8 @@ func TestLoadRejectsWorkflowNameCollision(t *testing.T) {
 		{
 			name: "defaults collide after normalization",
 			files: map[string]string{
-				".octoba/orders-a.yaml": "namespace: shop\nworkflows:\n  created: {}\n",
-				".octoba/orders_a.yaml": "namespace: shop\nworkflows:\n  created: {}\n",
+				".octoba/orders-a.yaml": "namespace: shop\nworkflows:\n  created: {command: [run]}\n",
+				".octoba/orders_a.yaml": "namespace: shop\nworkflows:\n  created: {command: [run]}\n",
 			},
 			wantFile:  ".octoba/orders_a.yaml",
 			wantField: "workflows.created.name",
