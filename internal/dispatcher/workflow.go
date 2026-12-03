@@ -54,6 +54,22 @@ func (c *WorkflowClient) CreateWorkflow(ctx context.Context, workflow Workflow) 
 	return nil
 }
 
+// WorkflowExists reports whether a Workflow already exists.
+func (c *WorkflowClient) WorkflowExists(ctx context.Context, name, namespace string) (bool, error) {
+	if c == nil || c.Dynamic == nil {
+		return false, fmt.Errorf("find Workflow %q: dynamic client is nil", name)
+	}
+
+	_, err := c.Dynamic.Resource(WorkflowResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("find Workflow %q in namespace %q: %w", name, namespace, err)
+	}
+	return true, nil
+}
+
 // RenderWorkflow renders the Workflow object for one workflow request.
 func RenderWorkflow(workflow Workflow) *unstructured.Unstructured {
 	parameters := make([]any, 0, len(workflowParameterNames))

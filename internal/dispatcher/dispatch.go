@@ -47,7 +47,19 @@ type Message struct {
 type DispatchResult struct {
 	Matched      []string
 	Created      []string
+	Resolved     []string
+	DeadLettered []string
+	Abandoned    []string
 	Acknowledged bool
+}
+
+// DispatchOptions bounds retries and supplies the dispatch dependencies.
+type DispatchOptions struct {
+	Attempts    int
+	Timeout     time.Duration
+	Now         time.Time
+	DeadLetters DeadLetterPublisher
+	Metrics     DispatchMetrics
 }
 
 // WorkflowName derives a deterministic Workflow name from the configured name,
@@ -72,17 +84,34 @@ func WorkflowName(configuredName, stream, epoch string, sequence uint64) string 
 	return prefix + suffix
 }
 
-// Dispatch creates one Workflow for each matching workflow and reports whether
-// the message can be acknowledged.
+// Dispatch creates one Workflow for each matching workflow, retries unresolved
+// workflows until the attempt limit or deadline, and reports whether the
+// message can be acknowledged.
 func Dispatch(
 	ctx context.Context,
 	workflows WorkflowCreator,
 	stream string,
 	config Config,
 	message Message,
+	options ...DispatchOptions,
 ) (DispatchResult, error) {
+	var opts DispatchOptions
+	if len(options) > 0 {
+		opts = options[0]
+	}
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+
 	names := matchingWorkflows(config, message.Subject, message.Sequence)
-	result := DispatchResult{Matched: names, Created: make([]string, 0, len(names))}
+	result := DispatchResult{
+		Matched:      names,
+		Created:      make([]string, 0, len(names)),
+		Resolved:     make([]string, 0, len(names)),
+		DeadLettered: make([]string, 0),
+		Abandoned:    make([]string, 0),
+	}
 	if len(names) == 0 {
 		result.Acknowledged = true
 		return result, nil
@@ -91,24 +120,154 @@ func Dispatch(
 		return result, fmt.Errorf("dispatch message: Workflow creator is nil")
 	}
 
-	var failures []error
+	expired := dispatchDeadlinePassed(opts, message, now)
+	exhausted := dispatchAttemptsExhausted(opts, message)
+	stop := expired || exhausted
+	failures := make(map[string]error)
+	var unresolved []string
+
 	for _, name := range names {
 		workflow := config.Workflows[name]
-		err := workflows.CreateWorkflow(ctx, Workflow{
+		request := Workflow{
 			Name:       WorkflowName(name, stream, config.Epoch, message.Sequence),
 			Namespace:  workflow.Namespace,
 			Template:   name,
 			Parameters: workflowParameters(stream, config.Epoch, message, name, workflow.Namespace),
-		})
-		if err != nil && !apierrors.IsAlreadyExists(err) {
-			failures = append(failures, fmt.Errorf("create Workflow for %q: %w", name, err))
+		}
+		exists, err := dispatchWorkflowExists(ctx, workflows, request)
+		if err != nil {
+			failures[name] = fmt.Errorf("find Workflow for %q: %w", name, err)
+			unresolved = append(unresolved, name)
+			continue
+		}
+		if exists {
+			result.Created = append(result.Created, name)
+			result.Resolved = append(result.Resolved, name)
+			continue
+		}
+		if stop {
+			unresolved = append(unresolved, name)
+			continue
+		}
+		if err := workflows.CreateWorkflow(ctx, request); err != nil && !apierrors.IsAlreadyExists(err) {
+			failures[name] = fmt.Errorf("create Workflow for %q: %w", name, err)
+			unresolved = append(unresolved, name)
 			continue
 		}
 		result.Created = append(result.Created, name)
+		result.Resolved = append(result.Resolved, name)
 	}
 
-	result.Acknowledged = len(failures) == 0
-	return result, errors.Join(failures...)
+	if len(unresolved) == 0 {
+		result.Acknowledged = true
+		return result, nil
+	}
+
+	terminal := stop || dispatchAttemptsExhaustedAfterFailure(opts, message)
+	if !terminal {
+		return result, dispatchFailures(unresolved, failures)
+	}
+	return resolveDispatchFailures(ctx, config, message, opts, now, result, unresolved, failures)
+}
+
+func resolveDispatchFailures(
+	ctx context.Context,
+	config Config,
+	message Message,
+	opts DispatchOptions,
+	now time.Time,
+	result DispatchResult,
+	unresolved []string,
+	failures map[string]error,
+) (DispatchResult, error) {
+	var terminalFailures []error
+	for _, name := range unresolved {
+		workflow := config.Workflows[name]
+		failure := failures[name]
+		if failure == nil {
+			failure = dispatchTerminalFailure(opts, message, now)
+		}
+		if workflow.DeadLetter == "" {
+			result.Abandoned = append(result.Abandoned, name)
+			result.Resolved = append(result.Resolved, name)
+			if opts.Metrics != nil {
+				opts.Metrics.IncDispatchAbandoned(name)
+			}
+			continue
+		}
+		if opts.DeadLetters == nil {
+			terminalFailures = append(terminalFailures, fmt.Errorf("publish dead letter for %q: publisher is nil", name))
+			continue
+		}
+		err := opts.DeadLetters.PublishDispatchDeadLetter(ctx, DispatchDeadLetter{
+			Config:    config,
+			Message:   message,
+			Workflow:  name,
+			Namespace: workflow.Namespace,
+			Attempt:   dispatchAttempt(opts, message),
+			Error:     failure,
+		})
+		if err != nil {
+			terminalFailures = append(terminalFailures, fmt.Errorf("publish dead letter for %q: %w", name, err))
+			continue
+		}
+		result.DeadLettered = append(result.DeadLettered, name)
+		result.Resolved = append(result.Resolved, name)
+	}
+
+	result.Acknowledged = len(result.Resolved) == len(result.Matched)
+	return result, errors.Join(terminalFailures...)
+}
+
+func dispatchWorkflowExists(ctx context.Context, workflows WorkflowCreator, workflow Workflow) (bool, error) {
+	finder, ok := workflows.(WorkflowFinder)
+	if !ok {
+		return false, nil
+	}
+	return finder.WorkflowExists(ctx, workflow.Name, workflow.Namespace)
+}
+
+func dispatchDeadlinePassed(opts DispatchOptions, message Message, now time.Time) bool {
+	if opts.Timeout <= 0 || message.Timestamp.IsZero() {
+		return false
+	}
+	return !now.Before(message.Timestamp.Add(opts.Timeout))
+}
+
+func dispatchAttemptsExhausted(opts DispatchOptions, message Message) bool {
+	return opts.Attempts > 0 && message.Delivery > opts.Attempts
+}
+
+func dispatchAttemptsExhaustedAfterFailure(opts DispatchOptions, message Message) bool {
+	return opts.Attempts > 0 && message.Delivery >= opts.Attempts
+}
+
+func dispatchAttempt(opts DispatchOptions, message Message) int {
+	attempt := message.Delivery
+	if opts.Attempts > 0 && attempt > opts.Attempts {
+		attempt = opts.Attempts
+	}
+	if attempt < 1 {
+		return 1
+	}
+	return attempt
+}
+
+func dispatchTerminalFailure(opts DispatchOptions, message Message, now time.Time) error {
+	if dispatchDeadlinePassed(opts, message, now) {
+		return fmt.Errorf("dispatch deadline %s passed", opts.Timeout)
+	}
+	return fmt.Errorf("dispatch attempts exhausted after %d deliveries", message.Delivery)
+}
+
+func dispatchFailures(names []string, failures map[string]error) error {
+	var joined []error
+	for _, name := range names {
+		if err := failures[name]; err != nil {
+			joined = append(joined, err)
+		}
+	}
+	return errors.Join(joined...)
 }
 
 func matchingWorkflows(config Config, subject string, sequence uint64) []string {

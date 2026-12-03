@@ -218,8 +218,8 @@ workflows:
 	if len(workflows.workflows) != 1 {
 		t.Errorf("stored %d Workflows, want 1", len(workflows.workflows))
 	}
-	if workflows.createCount("orders-created") != 2 {
-		t.Errorf("create calls = %d, want 2 redeliveries", workflows.createCount("orders-created"))
+	if workflows.createCount("orders-created") != 1 {
+		t.Errorf("create calls = %d, want the existing workflow to stay untouched", workflows.createCount("orders-created"))
 	}
 }
 
@@ -412,6 +412,11 @@ func (f *fakeWorkflowCreator) CreateWorkflow(ctx context.Context, workflow Workf
 	}
 	f.workflows[workflow.Name] = workflow
 	return nil
+}
+
+func (f *fakeWorkflowCreator) WorkflowExists(ctx context.Context, name, namespace string) (bool, error) {
+	_, exists := f.workflows[name]
+	return exists, nil
 }
 
 func (f *fakeWorkflowCreator) workflowFor(template string) *Workflow {

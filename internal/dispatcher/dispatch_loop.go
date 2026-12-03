@@ -86,7 +86,7 @@ func (r *Reconciler) handleMessage(ctx context.Context, config Config, message *
 		return
 	}
 
-	result, err := Dispatch(ctx, r.Workflows, r.StreamName, config, Message{
+	result, err := r.dispatchMessage(ctx, config, Message{
 		Subject:   message.Subject,
 		Sequence:  metadata.Sequence.Stream,
 		Timestamp: metadata.Timestamp,
@@ -97,13 +97,23 @@ func (r *Reconciler) handleMessage(ctx context.Context, config Config, message *
 	if err != nil {
 		r.logf("dispatcher: message %q at sequence %d: %v", message.Subject, metadata.Sequence.Stream, err)
 	}
-	if err != nil || !result.Acknowledged {
+	if !result.Acknowledged {
 		r.nak(message, int(metadata.NumDelivered))
 		return
 	}
 	if err := message.Ack(); err != nil {
 		r.logf("dispatcher: message %q at sequence %d: acknowledge: %v", message.Subject, metadata.Sequence.Stream, err)
 	}
+}
+
+func (r *Reconciler) dispatchMessage(ctx context.Context, config Config, message Message) (DispatchResult, error) {
+	return Dispatch(ctx, r.Workflows, r.StreamName, config, message, DispatchOptions{
+		Attempts:    r.Settings.DispatchAttempts,
+		Timeout:     r.Settings.DispatchTimeout,
+		Now:         r.now(),
+		DeadLetters: r.DeadLetters,
+		Metrics:     r.Metrics,
+	})
 }
 
 func (r *Reconciler) nak(message *nats.Msg, attempt int) {

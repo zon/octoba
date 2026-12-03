@@ -32,6 +32,8 @@ type Reconciler struct {
 	States         StateStore
 	Stream         JetStream
 	Workflows      WorkflowCreator
+	DeadLetters    DeadLetterPublisher
+	Metrics        DispatchMetrics
 	Clock          Clock
 	Namespace      string
 	StreamName     string
@@ -311,6 +313,13 @@ func (r *Reconciler) record(failures []Failure) {
 			r.Recorder.RecordConfigError(failure.ConfigMap, failure.Err)
 		}
 	}
+}
+
+func (r *Reconciler) now() time.Time {
+	if r.Clock != nil {
+		return r.Clock.Now()
+	}
+	return time.Now()
 }
 
 func (r *Reconciler) ackWait() time.Duration {

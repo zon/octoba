@@ -50,12 +50,37 @@ type WorkflowCreator interface {
 	CreateWorkflow(ctx context.Context, workflow Workflow) error
 }
 
+// WorkflowFinder reports whether a Workflow already exists.
+type WorkflowFinder interface {
+	WorkflowExists(ctx context.Context, name, namespace string) (bool, error)
+}
+
 // Workflow is the Workflow the dispatcher asks a WorkflowCreator to create.
 type Workflow struct {
 	Name       string
 	Namespace  string
 	Template   string
 	Parameters map[string]string
+}
+
+// DispatchDeadLetter is an unresolved dispatch workflow with its failure.
+type DispatchDeadLetter struct {
+	Config    Config
+	Message   Message
+	Workflow  string
+	Namespace string
+	Attempt   int
+	Error     error
+}
+
+// DeadLetterPublisher publishes a dead letter for an unresolved workflow.
+type DeadLetterPublisher interface {
+	PublishDispatchDeadLetter(ctx context.Context, deadLetter DispatchDeadLetter) error
+}
+
+// DispatchMetrics records dispatch outcomes.
+type DispatchMetrics interface {
+	IncDispatchAbandoned(workflow string)
 }
 
 // Clock reads the current time.
