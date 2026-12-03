@@ -764,6 +764,124 @@ func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
 	}
 }
 
+func TestBootstrapRecordsLimitDefaults(t *testing.T) {
+	tests := []struct {
+		name         string
+		args         []string
+		serverMax    int64
+		wantPayload  string
+		wantAttempts int
+		wantTimeout  string
+		wantTTL      string
+	}{
+		{
+			name:         "documented defaults use the server payload",
+			serverMax:    1048576,
+			wantPayload:  "1Mi",
+			wantAttempts: 5,
+			wantTimeout:  "1h",
+			wantTTL:      "168h",
+		},
+		{
+			name:         "requested payload below the server maximum",
+			args:         []string{"--nats-max-payload", "512K"},
+			serverMax:    1048576,
+			wantPayload:  "512k",
+			wantAttempts: 5,
+			wantTimeout:  "1h",
+			wantTTL:      "168h",
+		},
+		{
+			name:         "requested payload above the server maximum",
+			args:         []string{"--nats-max-payload", "2M"},
+			serverMax:    1048576,
+			wantPayload:  "1Mi",
+			wantAttempts: 5,
+			wantTimeout:  "1h",
+			wantTTL:      "168h",
+		},
+		{
+			name:         "explicit limits",
+			args:         []string{"--dispatch-attempts", "3", "--dispatch-timeout", "30m", "--workflow-ttl", "24h"},
+			serverMax:    1048576,
+			wantPayload:  "1Mi",
+			wantAttempts: 3,
+			wantTimeout:  "30m",
+			wantTTL:      "24h",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			args := append([]string{
+				"bootstrap",
+				"--nats-url", "nats://nats.octoba.svc:4222",
+				"--image-repository", "ghcr.io/zon/octoba",
+				"--image-tag", "1.0.0",
+			}, tt.args...)
+			var app App
+			parser, err := kong.New(&app, kong.Name("octoba"), kong.Exit(func(int) {}))
+			if err != nil {
+				t.Fatalf("kong.New() error = %v", err)
+			}
+			if _, err := parser.Parse(args); err != nil {
+				t.Fatalf("Parse(%v) error = %v", args, err)
+			}
+			options, err := app.Bootstrap.options()
+			if err != nil {
+				t.Fatalf("options() error = %v", err)
+			}
+
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: options.Namespace},
+				Data:       map[string][]byte{"token": []byte("secret")},
+			}
+			client := fake.NewSimpleClientset(secret)
+			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+				return &cliFakeNATS{version: "2.10.0", stream: validStream(), maxPayload: tt.serverMax}, nil
+			}
+
+			if err := bootstrapClusterWith(context.Background(), client, connect, options); err != nil {
+				t.Fatalf("bootstrapClusterWith() error = %v", err)
+			}
+
+			configMap, err := client.CoreV1().ConfigMaps(options.Namespace).Get(context.Background(), bootstrap.ConfigMapName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get cluster ConfigMap: %v", err)
+			}
+			var rendered struct {
+				Limits struct {
+					NATSPayload      string `yaml:"natsPayload"`
+					DispatchAttempts int    `yaml:"dispatchAttempts"`
+					DispatchTimeout  string `yaml:"dispatchTimeout"`
+					WorkflowTTL      string `yaml:"workflowTTL"`
+				} `yaml:"limits"`
+			}
+			if err := yaml.Unmarshal([]byte(configMap.Data[bootstrap.ConfigMapKey]), &rendered); err != nil {
+				t.Fatalf("decode cluster.yaml: %v", err)
+			}
+
+			gotPayload, err := resource.ParseQuantity(rendered.Limits.NATSPayload)
+			if err != nil {
+				t.Fatalf("parse limits.natsPayload %q: %v", rendered.Limits.NATSPayload, err)
+			}
+			wantPayload := resource.MustParse(tt.wantPayload)
+			if gotPayload.Cmp(wantPayload) != 0 {
+				t.Errorf("limits.natsPayload = %s, want %s", gotPayload.String(), wantPayload.String())
+			}
+			if rendered.Limits.DispatchAttempts != tt.wantAttempts {
+				t.Errorf("limits.dispatchAttempts = %d, want %d", rendered.Limits.DispatchAttempts, tt.wantAttempts)
+			}
+			if rendered.Limits.DispatchTimeout != tt.wantTimeout {
+				t.Errorf("limits.dispatchTimeout = %q, want %q", rendered.Limits.DispatchTimeout, tt.wantTimeout)
+			}
+			if rendered.Limits.WorkflowTTL != tt.wantTTL {
+				t.Errorf("limits.workflowTTL = %q, want %q", rendered.Limits.WorkflowTTL, tt.wantTTL)
+			}
+		})
+	}
+}
+
 func TestBootstrapCreatesDispatcherDeployment(t *testing.T) {
 	tests := []struct {
 		name      string
