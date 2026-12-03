@@ -64,16 +64,26 @@ func bootstrapClusterWith(ctx context.Context, client kubernetes.Interface, conn
 		return err
 	}
 
-	configMap, err := bootstrap.RenderConfigMap(options.Namespace, connection, options.NATSStream, bootstrap.Limits{
+	limits := bootstrap.Limits{
 		NATSPayload:      bootstrap.PayloadLimit(natsClient, options.NATSMaxPayload),
 		DispatchAttempts: options.DispatchAttempts,
 		DispatchTimeout:  options.DispatchTimeout,
 		WorkflowTTL:      options.WorkflowTTL,
-	})
+	}
+
+	configMap, err := bootstrap.RenderConfigMap(options.Namespace, connection, options.NATSStream, limits)
 	if err != nil {
 		return err
 	}
-	return bootstrap.ApplyConfigMap(ctx, client.CoreV1().ConfigMaps(options.Namespace), configMap)
+	deployment, err := bootstrap.RenderDeployment(options.Namespace, connection, options.NATSStream, limits, options.ImageRepository, options.ImageTag)
+	if err != nil {
+		return err
+	}
+
+	if err := bootstrap.ApplyConfigMap(ctx, client.CoreV1().ConfigMaps(options.Namespace), configMap); err != nil {
+		return err
+	}
+	return bootstrap.ApplyDeployment(ctx, client.AppsV1().Deployments(options.Namespace), deployment)
 }
 
 func kubernetesClient(contextName string) (kubernetes.Interface, error) {

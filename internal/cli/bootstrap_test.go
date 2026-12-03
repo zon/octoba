@@ -11,6 +11,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/bootstrap"
 	"go.yaml.in/yaml/v3"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -420,6 +421,8 @@ func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
 				DispatchAttempts: 5,
 				DispatchTimeout:  time.Hour,
 				WorkflowTTL:      168 * time.Hour,
+				ImageRepository:  "ghcr.io/zon/octoba",
+				ImageTag:         "1.0.0",
 			}
 
 			if err := bootstrapClusterWith(context.Background(), client, connect, options); err != nil {
@@ -488,6 +491,102 @@ func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
 			}
 			if gotTTL != options.WorkflowTTL {
 				t.Errorf("limits.workflowTTL = %s, want %s", gotTTL, options.WorkflowTTL)
+			}
+		})
+	}
+}
+
+func TestBootstrapCreatesDispatcherDeployment(t *testing.T) {
+	tests := []struct {
+		name      string
+		namespace string
+		image     string
+	}{
+		{
+			name:      "default namespace",
+			namespace: "octoba",
+			image:     "ghcr.io/zon/octoba:1.0.0",
+		},
+		{
+			name:      "custom namespace and image",
+			namespace: "flows",
+			image:     "ghcr.io/zon/octoba:2.0.0",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: tt.namespace},
+				Data:       map[string][]byte{"token": []byte("secret")},
+			}
+			client := fake.NewSimpleClientset(secret)
+			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+				return &cliFakeNATS{version: "2.10.0", stream: validStream(), maxPayload: 1048576}, nil
+			}
+			options := bootstrapOptions{
+				Namespace:        tt.namespace,
+				NATSURL:          "nats://nats.octoba.svc:4222",
+				NATSSecret:       "nats",
+				NATSStream:       "octoba",
+				DispatchAttempts: 5,
+				DispatchTimeout:  time.Hour,
+				WorkflowTTL:      168 * time.Hour,
+				ImageRepository:  strings.Split(tt.image, ":")[0],
+				ImageTag:         strings.Split(tt.image, ":")[1],
+			}
+
+			if err := bootstrapClusterWith(context.Background(), client, connect, options); err != nil {
+				t.Fatalf("bootstrapClusterWith() error = %v", err)
+			}
+
+			list, err := client.AppsV1().Deployments(tt.namespace).List(context.Background(), metav1.ListOptions{})
+			if err != nil {
+				t.Fatalf("list Deployments: %v", err)
+			}
+			if len(list.Items) != 1 {
+				t.Fatalf("got %d Deployments, want 1", len(list.Items))
+			}
+			deployment := list.Items[0]
+			if deployment.Name != bootstrap.DeploymentName {
+				t.Errorf("Deployment name = %q, want %q", deployment.Name, bootstrap.DeploymentName)
+			}
+			if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 1 {
+				t.Errorf("Replicas = %v, want 1", deployment.Spec.Replicas)
+			}
+			if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+				t.Errorf("Strategy.Type = %q, want %q", deployment.Spec.Strategy.Type, appsv1.RecreateDeploymentStrategyType)
+			}
+			if len(deployment.Spec.Template.Spec.Containers) != 1 {
+				t.Fatalf("got %d containers, want 1", len(deployment.Spec.Template.Spec.Containers))
+			}
+			container := deployment.Spec.Template.Spec.Containers[0]
+			if container.Image != tt.image {
+				t.Errorf("container image = %q, want %q", container.Image, tt.image)
+			}
+			if strings.Join(container.Command, " ") != "octoba dispatcher" {
+				t.Errorf("container command = %v, want octoba dispatcher", container.Command)
+			}
+
+			env := make(map[string]string, len(container.Env))
+			for _, variable := range container.Env {
+				env[variable.Name] = variable.Value
+			}
+			wantEnv := map[string]string{
+				bootstrap.EnvNATSURL:          options.NATSURL,
+				bootstrap.EnvNATSSecret:       options.NATSSecret,
+				bootstrap.EnvNATSAuth:         "token",
+				bootstrap.EnvNATSTLS:          "false",
+				bootstrap.EnvNATSStream:       options.NATSStream,
+				bootstrap.EnvNATSMaxPayload:   "1Mi",
+				bootstrap.EnvDispatchAttempts: "5",
+				bootstrap.EnvDispatchTimeout:  "1h",
+				bootstrap.EnvWorkflowTTL:      "168h",
+			}
+			for name, want := range wantEnv {
+				if env[name] != want {
+					t.Errorf("environment %s = %q, want %q", name, env[name], want)
+				}
 			}
 		})
 	}
