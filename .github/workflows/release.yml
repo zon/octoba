@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Set up just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: 1.59.0
+      - name: Install kind
+        run: |
+          go install sigs.k8s.io/kind@v0.33.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build images
+        env:
+          IMAGE_REPOSITORY: ghcr.io/zon/octoba
+          WORK_IMAGE_REPOSITORY: ghcr.io/zon/octoba-work
+          IMAGE_TAG: main
+          SHA_TAG: sha-${{ github.sha }}
+          VERSION: main
+        run: |
+          podman build \
+            --platform linux/amd64 \
+            --file Containerfile \
+            --build-arg VERSION="$VERSION" \
+            --tag "$IMAGE_REPOSITORY:$IMAGE_TAG" \
+            --tag "$IMAGE_REPOSITORY:$SHA_TAG" \
+            .
+          podman build \
+            --platform linux/amd64 \
+            --file e2e/Containerfile.work \
+            --build-arg RELEASE_IMAGE="$IMAGE_REPOSITORY:$IMAGE_TAG" \
+            --tag "$WORK_IMAGE_REPOSITORY:$IMAGE_TAG" \
+            e2e
+          podman save \
+            --format docker-archive \
+            --output /tmp/octoba-images.tar \
+            "$IMAGE_REPOSITORY:$IMAGE_TAG" \
+            "$IMAGE_REPOSITORY:$SHA_TAG" \
+            "$WORK_IMAGE_REPOSITORY:$IMAGE_TAG"
+          docker load --input /tmp/octoba-images.tar
+      - name: Run kind suite
+        env:
+          OCTOBA_E2E_IMAGE_REPOSITORY: ghcr.io/zon/octoba
+          OCTOBA_E2E_IMAGE_TAG: main
+          OCTOBA_E2E_WORK_IMAGE_REPOSITORY: ghcr.io/zon/octoba-work
+          OCTOBA_E2E_WORK_IMAGE_TAG: main
+        run: just test-e2e
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/zon/octoba:main
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | podman login ghcr.io --username "${{ github.actor }}" --password-stdin
+      - name: Push image
+        run: |
+          podman push ghcr.io/zon/octoba:main
+          podman push "ghcr.io/zon/octoba:sha-${{ github.sha }}"
