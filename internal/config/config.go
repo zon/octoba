@@ -254,7 +254,7 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 	}
 	workflow.EffectiveTTL = ttl
 
-	return nil
+	return c.validateOutputs(pattern, workflow)
 }
 
 func validateImage(image *Image, file, field string) error {
