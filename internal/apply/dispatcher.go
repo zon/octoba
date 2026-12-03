@@ -2,7 +2,9 @@ package apply
 
 import (
 	"fmt"
+	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/repository"
 	"github.com/zon/octoba/internal/subjects"
@@ -84,6 +86,68 @@ func RenderDispatcherConfigMap(cfg *config.Config, identity repository.Identity,
 		},
 		Data: map[string]string{DispatcherConfigMapKey: string(data)},
 	}, nil
+}
+
+// ReadDispatcherState returns the stream-derived state recorded in a dispatcher ConfigMap.
+func ReadDispatcherState(configMap *corev1.ConfigMap) (DispatcherState, error) {
+	if configMap == nil {
+		return DispatcherState{}, nil
+	}
+
+	data, ok := configMap.Data[DispatcherConfigMapKey]
+	if !ok {
+		return DispatcherState{}, fmt.Errorf("%s: missing key %q", configMap.Name, DispatcherConfigMapKey)
+	}
+
+	var rendered DispatcherConfig
+	if err := yaml.Unmarshal([]byte(data), &rendered); err != nil {
+		return DispatcherState{}, fmt.Errorf("%s: parse %s: %w", configMap.Name, DispatcherConfigMapKey, err)
+	}
+
+	sequences := make(subjects.Sequences, len(rendered.Workflows))
+	for name, workflow := range rendered.Workflows {
+		patterns := make(map[string]uint64, len(workflow.Patterns))
+		for pattern, sequence := range workflow.Patterns {
+			patterns[pattern] = sequence
+		}
+		sequences[name] = patterns
+	}
+
+	return DispatcherState{Epoch: rendered.Epoch, Sequences: sequences}, nil
+}
+
+// UpdateDispatcherState records the stream creation time and activation sequences.
+// A different stream creation time resets every pattern to the next sequence.
+func UpdateDispatcherState(previous DispatcherState, stream *nats.StreamInfo, cfg *config.Config) (DispatcherState, error) {
+	if cfg == nil {
+		return DispatcherState{}, fmt.Errorf("update dispatcher state: config is nil")
+	}
+	if stream == nil {
+		return DispatcherState{}, fmt.Errorf("update dispatcher state: stream info is nil")
+	}
+
+	sequences := previous.Sequences
+	if !sameStreamEpoch(previous.Epoch, stream.Created) {
+		sequences = nil
+	}
+
+	workflows := make(map[string][]string, len(cfg.Workflows))
+	for _, workflow := range sortedWorkflows(cfg) {
+		workflows[workflow.Name] = workflow.Subjects
+	}
+
+	return DispatcherState{
+		Epoch:     stream.Created.UTC().Format(time.RFC3339),
+		Sequences: subjects.UpdateSequences(sequences, workflows, stream.State.LastSeq+1),
+	}, nil
+}
+
+func sameStreamEpoch(recorded string, created time.Time) bool {
+	parsed, err := time.Parse(time.RFC3339, recorded)
+	if err != nil {
+		return false
+	}
+	return parsed.UTC().Format(time.RFC3339) == created.UTC().Format(time.RFC3339)
 }
 
 // RenderDispatcherConfigMapName is the deterministic dispatcher ConfigMap name for a config file.
