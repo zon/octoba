@@ -10,7 +10,7 @@ Apply and delete the Kubernetes and NATS resources for a repository's `.octoba/*
 
 `octoba apply` SHALL apply every config file in the repository config set. It SHALL read the cluster config from the shared Octoba namespace and use it for the stream, limits, and NATS connection.
 
-It SHALL accept `--context`, `--repo`, `--image-repository`, and `--image-tag`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin. The work step image MUST come from the image flags; a missing image repository or tag MUST be an error.
+It SHALL accept `--context` and `--repo`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
 
 Apply MUST validate every config file, read the existing resources, and render the complete resource set before it changes a resource. A config or cluster config error MUST exit non-zero and leave every resource unchanged.
 
@@ -34,19 +34,6 @@ Apply MUST validate every config file, read the existing resources, and render t
 - WHEN the user runs `octoba apply`
 - THEN the command exits non-zero with an error naming the file and field
 - AND no resource is created or changed
-
-#### Scenario: Work step image flags
-
-- GIVEN `--image-repository ghcr.io/zon/octoba` and `--image-tag 1.2.3`
-- WHEN the user runs `octoba apply`
-- THEN the work step init container in each WorkflowTemplate uses `ghcr.io/zon/octoba:1.2.3`
-
-#### Scenario: Missing image flag
-
-- GIVEN no `--image-tag` flag
-- WHEN the user runs `octoba apply`
-- THEN the command exits non-zero with an error naming `--image-tag`
-- AND it creates or changes no resource
 
 ### Requirement: Resource Ownership
 
@@ -131,7 +118,7 @@ The dispatcher ConfigMap, RoleBinding, and Secret copy names MUST include the re
 
 ### Requirement: Rendered Workflow Resources
 
-A WorkflowTemplate SHALL run the `octoba work` command, mount the workflow's work ConfigMap and Secret copy, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL.
+A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap and Secret copy, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. It SHALL NOT add an init container.
 
 It SHALL set the retry limit to one less than the workflow's dead-letter `attempts`. A workflow without a dead letter MUST run once. It SHALL set `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`.
 
@@ -141,7 +128,9 @@ The work ConfigMap SHALL hold the workflow command, arguments, outputs, dead-let
 
 - GIVEN a valid workflow
 - WHEN the WorkflowTemplate is read
-- THEN its step runs `octoba work`
+- THEN its step runs one container with the workflow image
+- AND its step runs `octoba work`
+- AND it has no init container
 - AND it mounts the work ConfigMap and Secret copy
 
 #### Scenario: Workflow TTL

@@ -8,3 +8,4 @@
 - [Message Dispatch](message-dispatch.md) — consume the stream and create Argo Workflows from dispatcher ConfigMaps.
 - [Work](work.md) — run a workflow step from a dispatched message, publish its outputs, and dead-letter failures.
 - [Validate](validate.md) — check an output subject and payload before publishing.
+- [Release](release.md) — build, publish, install, and upgrade an Octoba release.
