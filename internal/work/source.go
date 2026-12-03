@@ -40,13 +40,15 @@ type Input struct {
 	Data []byte
 }
 
-// Plan is the input a work step writes before it runs.
+// Plan is the input a work step writes before it runs and the outputs it reads
+// after the command succeeds.
 type Plan struct {
 	Args     Args
 	Config   Config
 	Settings Settings
 	Source   Source
 	Inputs   []Input
+	Outputs  []Output
 }
 
 // InputFailure reports that the source message could not be used.

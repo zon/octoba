@@ -109,6 +109,7 @@ command: [run, "{{body.order}}"]
 args: ["{{header.tenant}}"]
 out:
   - subject: review.created
+    default: "{{body.order}}"
 attempts: 1
 `),
 		InputDir:   "/inputs",

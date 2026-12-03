@@ -52,6 +52,12 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 	if err := runner.Run(ctx, command); err != nil {
 		return fmt.Errorf("run command %q: %w", command.Name, err)
 	}
+
+	outputs, err := readOutputs(filesystem, plan.Config.Out)
+	if err != nil {
+		return err
+	}
+	plan.Outputs = outputs
 	return nil
 }
 
