@@ -19,14 +19,6 @@ type App struct {
 	Webhooks   WebhooksCmd   `cmd:"" help:"Deploy the webhook gateway."`
 }
 
-type ValidateCmd struct{}
-
-func (*ValidateCmd) Run() error { return notImplemented("validate") }
-
-type WorkCmd struct{}
-
-func (*WorkCmd) Run() error { return notImplemented("work") }
-
 type WebhooksCmd struct{}
 
 func (*WebhooksCmd) Run() error { return notImplemented("webhooks") }
@@ -62,14 +54,14 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	if err != nil {
 		parser.Errorf("%s", err)
-		var exitCoder interface{ ExitCode() int }
-		if errors.As(err, &exitCoder) {
-			return exitCoder.ExitCode()
-		}
 		return 1
 	}
 	if err := ctx.Run(); err != nil {
 		fmt.Fprintf(stderr, "octoba: %v\n", err)
+		var exitCoder interface{ ExitCode() int }
+		if errors.As(err, &exitCoder) {
+			return exitCoder.ExitCode()
+		}
 		return 1
 	}
 	return 0

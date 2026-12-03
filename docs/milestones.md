@@ -1,11 +1,5 @@
 # Milestones
 
-## Work Steps
-
-`octoba work` runs a workflow step and publishes its output. `octoba validate` checks an output before publish. This milestone covers input fetch, mapping, command execution, output defaults, dedupe, and dead letters.
-
-Done when seam tests cover each exit code and the end-to-end suite runs a workflow from message to output.
-
 ## Webhooks
 
 `octoba webhooks` deploys the gateway. The gateway verifies GitHub signatures, filters events, and publishes webhook messages.

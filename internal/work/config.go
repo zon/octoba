@@ -1,0 +1,46 @@
+package work
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/zon/octoba/internal/config"
+	"go.yaml.in/yaml/v3"
+)
+
+const (
+	// ConfigPath is where the work ConfigMap is mounted.
+	ConfigPath = "/etc/octoba/work.yaml"
+	// CredentialDir is where the work step reads its NATS credentials.
+	CredentialDir = "/etc/octoba/nats"
+	// InputDir is where the work step writes its input files.
+	InputDir = "/inputs"
+	// BinaryDir holds the Octoba binary copied by the init container.
+	BinaryDir = "/octoba/bin"
+
+	bodyFileName    = "body.json"
+	headersFileName = "headers.json"
+)
+
+// Config is the data a work step reads from its ConfigMap.
+type Config struct {
+	Command    []string           `yaml:"command"`
+	Args       []string           `yaml:"args,omitempty"`
+	Out        []config.Output    `yaml:"out,omitempty"`
+	DeadLetter *config.DeadLetter `yaml:"deadLetter,omitempty"`
+	Attempts   int                `yaml:"attempts"`
+}
+
+// LoadConfig reads and parses the work ConfigMap.
+func LoadConfig(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read work ConfigMap %q: %w", path, err)
+	}
+
+	var work Config
+	if err := yaml.Unmarshal(data, &work); err != nil {
+		return Config{}, fmt.Errorf("parse work ConfigMap %q: %w", path, err)
+	}
+	return work, nil
+}

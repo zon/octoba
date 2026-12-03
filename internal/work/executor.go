@@ -1,0 +1,182 @@
+package work
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zon/octoba/internal/config"
+)
+
+// Executor performs the side effects for a work plan.
+type Executor struct {
+	Filesystem Filesystem
+	Clock      Clock
+	Runner     Runner
+	Publisher  MessagePublisher
+	Environ    func() []string
+	Executable string
+	Stdin      io.Reader
+	Stdout     io.Writer
+	Stderr     io.Writer
+	Signals    <-chan os.Signal
+}
+
+// Execute writes every input file and runs the work command.
+func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
+	if plan == nil {
+		return fmt.Errorf("execute work plan: plan is nil")
+	}
+
+	filesystem := e.Filesystem
+	if filesystem == nil {
+		filesystem = OSFilesystem{}
+	}
+	for _, input := range plan.Inputs {
+		if err := filesystem.WriteFile(input.Path, input.Data, 0o644); err != nil {
+			return fmt.Errorf("write input file %q: %w", input.Path, err)
+		}
+	}
+
+	command, err := e.command(plan)
+	if err != nil {
+		return e.fail(ctx, plan, err)
+	}
+
+	runner := e.Runner
+	if runner == nil {
+		runner = OSRunner{}
+	}
+	if err := runner.Run(ctx, command); err != nil {
+		return e.fail(ctx, plan, fmt.Errorf("run command %q: %w", command.Name, err))
+	}
+
+	plan.Outputs = make([]Output, 0, len(plan.Config.Out))
+	for _, configured := range plan.Config.Out {
+		data, ok, err := readOutput(filesystem, configured)
+		if err != nil {
+			return e.fail(ctx, plan, err)
+		}
+		if !ok {
+			continue
+		}
+
+		output := Output{Subject: configured.Subject, Data: data}
+		if err := validateOutput(output, plan.Settings.PayloadLimit); err != nil {
+			return e.fail(ctx, plan, err)
+		}
+		if err := publishOutput(ctx, e.Publisher, plan, output); err != nil {
+			return e.fail(ctx, plan, err)
+		}
+		plan.Outputs = append(plan.Outputs, output)
+	}
+	return nil
+}
+
+func (e *Executor) fail(ctx context.Context, plan *Plan, failure error) error {
+	if err := publishWorkDeadLetter(ctx, e.Publisher, plan, failure, e.now()); err != nil {
+		return errors.Join(failure, err)
+	}
+	return failure
+}
+
+func (e *Executor) now() time.Time {
+	if e.Clock == nil {
+		return time.Now()
+	}
+	return e.Clock.Now()
+}
+
+func (e *Executor) command(plan *Plan) (Command, error) {
+	if len(plan.Config.Command) == 0 || strings.TrimSpace(plan.Config.Command[0]) == "" {
+		return Command{}, fmt.Errorf("run work command: command is empty")
+	}
+
+	return Command{
+		Name:    plan.Config.Command[0],
+		Args:    append(append([]string(nil), plan.Config.Command[1:]...), plan.Config.Args...),
+		Env:     commandEnvironment(e.Environ, e.Executable, plan.Config.Out),
+		Stdin:   e.Stdin,
+		Stdout:  writerOrStdout(e.Stdout),
+		Stderr:  writerOrStderr(e.Stderr),
+		Signals: e.Signals,
+	}, nil
+}
+
+func commandEnvironment(environ func() []string, executable string, outputs []config.Output) []string {
+	if environ == nil {
+		environ = os.Environ
+	}
+	environment := append([]string(nil), environ()...)
+
+	for _, output := range outputs {
+		name := output.EnvironmentName()
+		if name == "" {
+			continue
+		}
+		environment = setEnvironment(environment, name, output.FilePath())
+	}
+
+	if directory := executableDirectory(executable); directory != "" {
+		path := prependPath(directory, environmentValue(environment, "PATH"))
+		environment = setEnvironment(environment, "PATH", path)
+	}
+	return environment
+}
+
+func executableDirectory(executable string) string {
+	if executable == "" {
+		return BinaryDir
+	}
+	return filepath.Dir(executable)
+}
+
+func setEnvironment(environment []string, name, value string) []string {
+	prefix := name + "="
+	for index, entry := range environment {
+		if strings.HasPrefix(entry, prefix) {
+			environment[index] = prefix + value
+			return environment
+		}
+	}
+	return append(environment, prefix+value)
+}
+
+func environmentValue(environment []string, name string) string {
+	prefix := name + "="
+	for _, entry := range environment {
+		if strings.HasPrefix(entry, prefix) {
+			return strings.TrimPrefix(entry, prefix)
+		}
+	}
+	return ""
+}
+
+func prependPath(directory, path string) string {
+	if directory == "" {
+		return path
+	}
+	if path == "" {
+		return directory
+	}
+	return directory + string(os.PathListSeparator) + path
+}
+
+func writerOrStdout(writer io.Writer) io.Writer {
+	if writer == nil {
+		return os.Stdout
+	}
+	return writer
+}
+
+func writerOrStderr(writer io.Writer) io.Writer {
+	if writer == nil {
+		return os.Stderr
+	}
+	return writer
+}
