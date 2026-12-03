@@ -1,0 +1,106 @@
+package dispatcher
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/bootstrap"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
+	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
+)
+
+// Client is one connected NATS client and its JetStream context.
+type Client struct {
+	conn        *nats.Conn
+	JetStream   JetStream
+	Reconnected <-chan struct{}
+}
+
+// Connect opens NATS and JetStream from the loaded settings and credentials.
+func Connect(settings Settings, secret *corev1.Secret) (*Client, error) {
+	if secret == nil {
+		return nil, fmt.Errorf("NATS Secret is nil")
+	}
+
+	connection := bootstrap.Connection{
+		URL:    settings.URL,
+		Secret: secret.Name,
+		Auth:   settings.Auth,
+		TLS:    settings.TLS,
+	}
+	conn, jetstream, err := bootstrap.ConnectJetStream(connection, secret, "octoba-dispatcher")
+	if err != nil {
+		return nil, err
+	}
+
+	reconnected := make(chan struct{}, 1)
+	conn.SetReconnectHandler(func(*nats.Conn) {
+		select {
+		case reconnected <- struct{}{}:
+		default:
+		}
+	})
+
+	return &Client{
+		conn:        conn,
+		JetStream:   jetStream{context: jetstream},
+		Reconnected: reconnected,
+	}, nil
+}
+
+// Close closes the NATS connection.
+func (c *Client) Close() {
+	if c == nil || c.conn == nil {
+		return
+	}
+	c.conn.Close()
+}
+
+type jetStream struct {
+	context nats.JetStreamContext
+}
+
+func (j jetStream) StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error) {
+	return j.context.StreamInfo(name, options...)
+}
+
+func (j jetStream) ConsumerInfo(stream, consumer string, options ...nats.JSOpt) (*nats.ConsumerInfo, error) {
+	return j.context.ConsumerInfo(stream, consumer, options...)
+}
+
+func (j jetStream) AddConsumer(stream string, config *nats.ConsumerConfig, options ...nats.JSOpt) (*nats.ConsumerInfo, error) {
+	return j.context.AddConsumer(stream, config, options...)
+}
+
+func (j jetStream) DeleteConsumer(stream, consumer string, options ...nats.JSOpt) error {
+	return j.context.DeleteConsumer(stream, consumer, options...)
+}
+
+// KubernetesClient reads dispatcher ConfigMaps through a typed client.
+type KubernetesClient struct {
+	ConfigMaps typedcorev1.ConfigMapInterface
+}
+
+// NewKubernetesClient returns a Kubernetes client for one namespace.
+func NewKubernetesClient(configMaps typedcorev1.ConfigMapInterface) *KubernetesClient {
+	return &KubernetesClient{ConfigMaps: configMaps}
+}
+
+// ListConfigMaps lists dispatcher ConfigMaps.
+func (c *KubernetesClient) ListConfigMaps(ctx context.Context, options metav1.ListOptions) (*corev1.ConfigMapList, error) {
+	if c == nil || c.ConfigMaps == nil {
+		return nil, fmt.Errorf("list ConfigMaps: Kubernetes client is nil")
+	}
+	return c.ConfigMaps.List(ctx, options)
+}
+
+// WatchConfigMaps watches dispatcher ConfigMaps.
+func (c *KubernetesClient) WatchConfigMaps(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
+	if c == nil || c.ConfigMaps == nil {
+		return nil, fmt.Errorf("watch ConfigMaps: Kubernetes client is nil")
+	}
+	return c.ConfigMaps.Watch(ctx, options)
+}

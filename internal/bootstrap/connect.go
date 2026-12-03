@@ -41,26 +41,35 @@ func (c *natsConnection) Close() {
 
 // Connect opens a NATS connection from a derived connection and its Secret.
 func Connect(connection Connection, secret *corev1.Secret) (NATSClient, error) {
-	options, err := natsOptions(connection, secret)
+	conn, jetstream, err := ConnectJetStream(connection, secret, "octoba-bootstrap")
 	if err != nil {
-		return nil, fmt.Errorf("NATS Secret %q: %w", connection.Secret, err)
+		return nil, err
+	}
+	return &natsConnection{conn: conn, jetstream: jetstream}, nil
+}
+
+// ConnectJetStream opens a NATS connection and returns its JetStream context.
+func ConnectJetStream(connection Connection, secret *corev1.Secret, name string) (*nats.Conn, nats.JetStreamContext, error) {
+	options, err := natsOptions(connection, secret, name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("NATS Secret %q: %w", connection.Secret, err)
 	}
 
 	conn, err := nats.Connect(connection.URL, options...)
 	if err != nil {
-		return nil, fmt.Errorf("connect to NATS %q: %w", connection.URL, err)
+		return nil, nil, fmt.Errorf("connect to NATS %q: %w", connection.URL, err)
 	}
 
 	jetstream, err := conn.JetStream()
 	if err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("create JetStream client: %w", err)
+		return nil, nil, fmt.Errorf("create JetStream client: %w", err)
 	}
-	return &natsConnection{conn: conn, jetstream: jetstream}, nil
+	return conn, jetstream, nil
 }
 
-func natsOptions(connection Connection, secret *corev1.Secret) ([]nats.Option, error) {
-	options := []nats.Option{nats.Name("octoba-bootstrap")}
+func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]nats.Option, error) {
+	options := []nats.Option{nats.Name(name)}
 
 	switch connection.Auth {
 	case AuthBasic:

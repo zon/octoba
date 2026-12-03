@@ -1,0 +1,56 @@
+package dispatcher
+
+import (
+	"context"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/watch"
+)
+
+// Kubernetes reads and watches the dispatcher ConfigMaps.
+type Kubernetes interface {
+	ListConfigMaps(ctx context.Context, options metav1.ListOptions) (*corev1.ConfigMapList, error)
+	WatchConfigMaps(ctx context.Context, options metav1.ListOptions) (watch.Interface, error)
+}
+
+// JetStream is the subset of the NATS JetStream client the dispatcher uses.
+type JetStream interface {
+	StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error)
+	ConsumerInfo(stream, consumer string, options ...nats.JSOpt) (*nats.ConsumerInfo, error)
+	AddConsumer(stream string, config *nats.ConsumerConfig, options ...nats.JSOpt) (*nats.ConsumerInfo, error)
+	DeleteConsumer(stream, consumer string, options ...nats.JSOpt) error
+}
+
+// WorkflowCreator creates a Workflow from a WorkflowTemplate.
+type WorkflowCreator interface {
+	CreateWorkflow(ctx context.Context, workflow Workflow) error
+}
+
+// Workflow is the Workflow the dispatcher asks a WorkflowCreator to create.
+type Workflow struct {
+	Name       string
+	Namespace  string
+	Template   string
+	Parameters map[string]string
+}
+
+// Clock reads the current time.
+type Clock interface {
+	Now() time.Time
+}
+
+// SystemClock reads the system time.
+type SystemClock struct{}
+
+// Now returns the current time.
+func (SystemClock) Now() time.Time {
+	return time.Now()
+}
+
+// ErrorRecorder records a failed config file without stopping the others.
+type ErrorRecorder interface {
+	RecordConfigError(configMap string, err error)
+}
