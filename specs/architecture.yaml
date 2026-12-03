@@ -15,3 +15,6 @@
 
 - path: internal/subjects
   description: Validates and matches NATS subject patterns and tracks their activation sequences.
+
+- path: e2e
+  description: Verifies the deployed system against a real Kubernetes cluster.
