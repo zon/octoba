@@ -117,6 +117,10 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "prepare end-to-end images: %v\n", err)
 		cleanupCluster(e2eCluster)
 		os.Exit(1)
+	} else if err := ensureArgo(e2eCluster); err != nil {
+		fmt.Fprintf(os.Stderr, "prepare Argo Workflows: %v\n", err)
+		cleanupCluster(e2eCluster)
+		os.Exit(1)
 	}
 
 	code := m.Run()
@@ -575,17 +579,7 @@ func runOctoba(t *testing.T, dir string, timeout time.Duration, args ...string) 
 }
 
 func commandEnvironment() []string {
-	if e2eCluster.kubeconfig == "" {
-		return nil
-	}
-
-	environment := make([]string, 0, len(os.Environ())+1)
-	for _, value := range os.Environ() {
-		if !strings.HasPrefix(value, "KUBECONFIG=") {
-			environment = append(environment, value)
-		}
-	}
-	return append(environment, "KUBECONFIG="+e2eCluster.kubeconfig)
+	return clusterEnvironment(e2eCluster)
 }
 
 func createNamespace(t *testing.T, ctx context.Context, name string) {

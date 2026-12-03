@@ -32,14 +32,48 @@ var (
 	applyIntegrationNames   atomic.Uint64
 )
 
+const workflowTemplateCRD = `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: workflowtemplates.argoproj.io
+spec:
+  group: argoproj.io
+  names:
+    kind: WorkflowTemplate
+    listKind: WorkflowTemplateList
+    plural: workflowtemplates
+    singular: workflowtemplate
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+`
+
 func TestMain(m *testing.M) {
+	crdDir, err := os.MkdirTemp("", "octoba-apply-crds-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create CRD directory: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(filepath.Join(crdDir, "workflowtemplates.argoproj.io.yaml"), []byte(workflowTemplateCRD), 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "write WorkflowTemplate CRD: %v\n", err)
+		_ = os.RemoveAll(crdDir)
+		os.Exit(1)
+	}
+
 	testEnv := &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("testdata", "crds")},
+		CRDDirectoryPaths:     []string{crdDir},
 		ErrorIfCRDPathMissing: true,
 	}
 	config, err := testEnv.Start()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "start envtest: %v\nSet KUBEBUILDER_ASSETS to the envtest binaries.\n", err)
+		_ = os.RemoveAll(crdDir)
 		os.Exit(1)
 	}
 
@@ -47,12 +81,14 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create Kubernetes client: %v\n", err)
 		_ = testEnv.Stop()
+		_ = os.RemoveAll(crdDir)
 		os.Exit(1)
 	}
 	applyIntegrationDynamic, err = dynamic.NewForConfig(config)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create dynamic Kubernetes client: %v\n", err)
 		_ = testEnv.Stop()
+		_ = os.RemoveAll(crdDir)
 		os.Exit(1)
 	}
 
@@ -61,6 +97,7 @@ func TestMain(m *testing.M) {
 	if err := testEnv.Stop(); err != nil {
 		fmt.Fprintf(os.Stderr, "stop envtest: %v\n", err)
 	}
+	_ = os.RemoveAll(crdDir)
 	os.Exit(code)
 }
 

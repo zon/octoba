@@ -52,7 +52,6 @@ func TestWorkOnKind(t *testing.T) {
 		image:           e2eReleaseImage.String(),
 	}
 	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
-	ensureWorkflowTemplateCRD(t, ctx)
 
 	outputFile := filepath.Join(t.TempDir(), "orders-processed.json")
 	root := t.TempDir()
