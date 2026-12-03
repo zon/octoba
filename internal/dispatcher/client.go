@@ -16,6 +16,7 @@ import (
 type Client struct {
 	conn        *nats.Conn
 	JetStream   JetStream
+	Publisher   MessagePublisher
 	Reconnected <-chan struct{}
 }
 
@@ -47,6 +48,7 @@ func Connect(settings Settings, secret *corev1.Secret) (*Client, error) {
 	return &Client{
 		conn:        conn,
 		JetStream:   jetStream{context: jetstream},
+		Publisher:   jetStream{context: jetstream},
 		Reconnected: reconnected,
 	}, nil
 }
@@ -57,6 +59,14 @@ func (c *Client) Close() {
 		return
 	}
 	c.conn.Close()
+}
+
+// MaxPayload returns the connected server's maximum message payload.
+func (c *Client) MaxPayload() int64 {
+	if c == nil || c.conn == nil {
+		return 0
+	}
+	return c.conn.MaxPayload()
 }
 
 type jetStream struct {
@@ -81,6 +91,10 @@ func (j jetStream) AddConsumer(stream string, config *nats.ConsumerConfig, optio
 
 func (j jetStream) DeleteConsumer(stream, consumer string, options ...nats.JSOpt) error {
 	return j.context.DeleteConsumer(stream, consumer, options...)
+}
+
+func (j jetStream) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error) {
+	return j.context.PublishMsg(message, options...)
 }
 
 func (j jetStream) PullSubscribe(subject, durable string, options ...nats.SubOpt) (PullSubscription, error) {

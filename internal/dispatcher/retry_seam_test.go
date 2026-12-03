@@ -367,9 +367,14 @@ func (p *fakeDeadLetterPublisher) PublishDispatchDeadLetter(ctx context.Context,
 }
 
 type fakeDispatchMetrics struct {
-	abandoned []string
+	abandoned        []string
+	deadLetterFailed []string
 }
 
 func (m *fakeDispatchMetrics) IncDispatchAbandoned(workflow string) {
 	m.abandoned = append(m.abandoned, workflow)
+}
+
+func (m *fakeDispatchMetrics) IncDeadLetterFailed(workflow string) {
+	m.deadLetterFailed = append(m.deadLetterFailed, workflow)
 }

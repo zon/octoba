@@ -14,6 +14,7 @@ func TestLoadSettings(t *testing.T) {
 		bootstrap.EnvNATSAuth:         "token",
 		bootstrap.EnvNATSTLS:          "true",
 		bootstrap.EnvNATSStream:       "orders",
+		bootstrap.EnvNATSMaxPayload:   "1Mi",
 		bootstrap.EnvDispatchAttempts: "3",
 		bootstrap.EnvDispatchTimeout:  "30m",
 		bootstrap.EnvWorkflowTTL:      "24h",
@@ -36,6 +37,9 @@ func TestLoadSettings(t *testing.T) {
 	}
 	if settings.Stream != values[bootstrap.EnvNATSStream] {
 		t.Errorf("Stream = %q, want %q", settings.Stream, values[bootstrap.EnvNATSStream])
+	}
+	if settings.PayloadLimit != 1<<20 {
+		t.Errorf("PayloadLimit = %d, want 1Mi", settings.PayloadLimit)
 	}
 	if settings.DispatchAttempts != 3 {
 		t.Errorf("DispatchAttempts = %d, want 3", settings.DispatchAttempts)
@@ -97,6 +101,11 @@ func TestLoadSettingsErrors(t *testing.T) {
 			name:   "missing stream",
 			mutate: func(values map[string]string) { delete(values, bootstrap.EnvNATSStream) },
 			want:   bootstrap.EnvNATSStream,
+		},
+		{
+			name:   "invalid payload",
+			mutate: func(values map[string]string) { values[bootstrap.EnvNATSMaxPayload] = "large" },
+			want:   bootstrap.EnvNATSMaxPayload,
 		},
 		{
 			name:   "missing attempts",

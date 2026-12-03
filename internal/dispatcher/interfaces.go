@@ -66,11 +66,13 @@ type Workflow struct {
 // DispatchDeadLetter is an unresolved dispatch workflow with its failure.
 type DispatchDeadLetter struct {
 	Config    Config
+	Stream    string
 	Message   Message
 	Workflow  string
 	Namespace string
 	Attempt   int
 	Error     error
+	Time      time.Time
 }
 
 // DeadLetterPublisher publishes a dead letter for an unresolved workflow.
@@ -78,9 +80,15 @@ type DeadLetterPublisher interface {
 	PublishDispatchDeadLetter(ctx context.Context, deadLetter DispatchDeadLetter) error
 }
 
+// MessagePublisher publishes a message to JetStream.
+type MessagePublisher interface {
+	PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error)
+}
+
 // DispatchMetrics records dispatch outcomes.
 type DispatchMetrics interface {
 	IncDispatchAbandoned(workflow string)
+	IncDeadLetterFailed(workflow string)
 }
 
 // Clock reads the current time.

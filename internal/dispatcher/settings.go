@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zon/octoba/internal/bootstrap"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 const (
@@ -25,6 +26,7 @@ type Settings struct {
 	Auth             bootstrap.AuthMethod
 	TLS              bool
 	Stream           string
+	PayloadLimit     int64
 	DispatchAttempts int
 	DispatchTimeout  time.Duration
 	WorkflowTTL      time.Duration
@@ -53,6 +55,10 @@ func LoadSettings(getenv func(string) string) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
+	payload, err := payloadSetting(getenv)
+	if err != nil {
+		return Settings{}, err
+	}
 	attempts, err := attemptsSetting(getenv)
 	if err != nil {
 		return Settings{}, err
@@ -75,6 +81,7 @@ func LoadSettings(getenv func(string) string) (Settings, error) {
 		Auth:             auth,
 		TLS:              tls,
 		Stream:           stream,
+		PayloadLimit:     payload,
 		DispatchAttempts: attempts,
 		DispatchTimeout:  timeout,
 		WorkflowTTL:      ttl,
@@ -116,6 +123,19 @@ func tlsSetting(getenv func(string) string) (bool, error) {
 		return false, fmt.Errorf("%s: invalid boolean %q", bootstrap.EnvNATSTLS, value)
 	}
 	return enabled, nil
+}
+
+func payloadSetting(getenv func(string) string) (int64, error) {
+	value := strings.TrimSpace(getenv(bootstrap.EnvNATSMaxPayload))
+	if value == "" {
+		return 0, nil
+	}
+
+	payload, err := resource.ParseQuantity(value)
+	if err != nil || payload.Sign() <= 0 {
+		return 0, fmt.Errorf("%s: invalid quantity %q", bootstrap.EnvNATSMaxPayload, value)
+	}
+	return payload.Value(), nil
 }
 
 func attemptsSetting(getenv func(string) string) (int, error) {

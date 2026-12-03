@@ -42,16 +42,25 @@ func (*DispatcherCmd) Run() error {
 	}
 
 	configMaps := dispatcher.NewKubernetesClient(kubernetesClient.CoreV1().ConfigMaps(settings.Namespace))
+	payloadLimit := settings.PayloadLimit
+	if payloadLimit <= 0 {
+		payloadLimit = client.MaxPayload()
+	}
+	deadLetters := &dispatcher.NATSDeadLetterPublisher{
+		Publisher:    client.Publisher,
+		PayloadLimit: payloadLimit,
+	}
 	reconciler := &dispatcher.Reconciler{
-		Kubernetes: configMaps,
-		States:     configMaps,
-		Stream:     client.JetStream,
-		Workflows:  dispatcher.NewWorkflowClient(dynamicClient),
-		Clock:      dispatcher.SystemClock{},
-		Namespace:  settings.Namespace,
-		StreamName: settings.Stream,
-		Settings:   settings,
-		Reconnect:  client.Reconnected,
+		Kubernetes:  configMaps,
+		States:      configMaps,
+		Stream:      client.JetStream,
+		Workflows:   dispatcher.NewWorkflowClient(dynamicClient),
+		DeadLetters: deadLetters,
+		Clock:       dispatcher.SystemClock{},
+		Namespace:   settings.Namespace,
+		StreamName:  settings.Stream,
+		Settings:    settings,
+		Reconnect:   client.Reconnected,
 	}
 	return reconciler.Run(context.Background())
 }

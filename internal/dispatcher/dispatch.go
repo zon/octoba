@@ -167,11 +167,12 @@ func Dispatch(
 	if !terminal {
 		return result, dispatchFailures(unresolved, failures)
 	}
-	return resolveDispatchFailures(ctx, config, message, opts, now, result, unresolved, failures)
+	return resolveDispatchFailures(ctx, stream, config, message, opts, now, result, unresolved, failures)
 }
 
 func resolveDispatchFailures(
 	ctx context.Context,
+	stream string,
 	config Config,
 	message Message,
 	opts DispatchOptions,
@@ -181,6 +182,7 @@ func resolveDispatchFailures(
 	failures map[string]error,
 ) (DispatchResult, error) {
 	var terminalFailures []error
+	deadlinePassed := dispatchDeadlinePassed(opts, message, now)
 	for _, name := range unresolved {
 		workflow := config.Workflows[name]
 		failure := failures[name]
@@ -196,18 +198,28 @@ func resolveDispatchFailures(
 			continue
 		}
 		if opts.DeadLetters == nil {
+			if deadlinePassed {
+				recordDeadLetterFailure(opts, name, &result)
+				continue
+			}
 			terminalFailures = append(terminalFailures, fmt.Errorf("publish dead letter for %q: publisher is nil", name))
 			continue
 		}
 		err := opts.DeadLetters.PublishDispatchDeadLetter(ctx, DispatchDeadLetter{
 			Config:    config,
+			Stream:    stream,
 			Message:   message,
 			Workflow:  name,
 			Namespace: workflow.Namespace,
 			Attempt:   dispatchAttempt(opts, message),
 			Error:     failure,
+			Time:      now,
 		})
 		if err != nil {
+			if deadlinePassed {
+				recordDeadLetterFailure(opts, name, &result)
+				continue
+			}
 			terminalFailures = append(terminalFailures, fmt.Errorf("publish dead letter for %q: %w", name, err))
 			continue
 		}
@@ -217,6 +229,13 @@ func resolveDispatchFailures(
 
 	result.Acknowledged = len(result.Resolved) == len(result.Matched)
 	return result, errors.Join(terminalFailures...)
+}
+
+func recordDeadLetterFailure(opts DispatchOptions, workflow string, result *DispatchResult) {
+	if opts.Metrics != nil {
+		opts.Metrics.IncDeadLetterFailed(workflow)
+	}
+	result.Resolved = append(result.Resolved, workflow)
 }
 
 func dispatchWorkflowExists(ctx context.Context, workflows WorkflowCreator, workflow Workflow) (bool, error) {
