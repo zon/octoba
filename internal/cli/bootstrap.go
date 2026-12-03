@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/zon/octoba/internal/bootstrap"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
@@ -48,20 +50,38 @@ func bootstrapCluster(ctx context.Context, client kubernetes.Interface, options 
 
 type natsConnector func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error)
 
+type bootstrapResources struct {
+	serviceAccount *corev1.ServiceAccount
+	clusterRole    *rbacv1.ClusterRole
+	roleBinding    *rbacv1.RoleBinding
+	configMap      *corev1.ConfigMap
+	deployment     *appsv1.Deployment
+}
+
 func bootstrapClusterWith(ctx context.Context, client kubernetes.Interface, connect natsConnector, options bootstrapOptions) error {
-	connection, secret, err := bootstrap.Load(ctx, client.CoreV1().Secrets(options.Namespace), options.NATSURL, options.NATSSecret)
+	resources, err := planBootstrap(ctx, client, connect, options)
 	if err != nil {
 		return err
+	}
+	return applyBootstrap(ctx, client, options.Namespace, resources)
+}
+
+// planBootstrap validates the connection and renders every resource before the
+// caller changes anything in the cluster.
+func planBootstrap(ctx context.Context, client kubernetes.Interface, connect natsConnector, options bootstrapOptions) (*bootstrapResources, error) {
+	connection, secret, err := bootstrap.Load(ctx, client.CoreV1().Secrets(options.Namespace), options.NATSURL, options.NATSSecret)
+	if err != nil {
+		return nil, err
 	}
 
 	natsClient, err := connect(connection, secret)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer natsClient.Close()
 
 	if err := bootstrap.ValidateNATS(natsClient, options.NATSStream, options.DispatchTimeout); err != nil {
-		return err
+		return nil, err
 	}
 
 	limits := bootstrap.Limits{
@@ -73,30 +93,36 @@ func bootstrapClusterWith(ctx context.Context, client kubernetes.Interface, conn
 
 	configMap, err := bootstrap.RenderConfigMap(options.Namespace, connection, options.NATSStream, limits)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	deployment, err := bootstrap.RenderDeployment(options.Namespace, connection, options.NATSStream, limits, options.ImageRepository, options.ImageTag)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	serviceAccount := bootstrap.RenderServiceAccount(options.Namespace)
-	clusterRole := bootstrap.RenderClusterRole()
-	roleBinding := bootstrap.RenderRoleBinding(options.Namespace)
+	return &bootstrapResources{
+		serviceAccount: bootstrap.RenderServiceAccount(options.Namespace),
+		clusterRole:    bootstrap.RenderClusterRole(),
+		roleBinding:    bootstrap.RenderRoleBinding(options.Namespace),
+		configMap:      configMap,
+		deployment:     deployment,
+	}, nil
+}
 
-	if err := bootstrap.ApplyServiceAccount(ctx, client.CoreV1().ServiceAccounts(options.Namespace), serviceAccount); err != nil {
+func applyBootstrap(ctx context.Context, client kubernetes.Interface, namespace string, resources *bootstrapResources) error {
+	if err := bootstrap.ApplyServiceAccount(ctx, client.CoreV1().ServiceAccounts(namespace), resources.serviceAccount); err != nil {
 		return err
 	}
-	if err := bootstrap.ApplyClusterRole(ctx, client.RbacV1().ClusterRoles(), clusterRole); err != nil {
+	if err := bootstrap.ApplyClusterRole(ctx, client.RbacV1().ClusterRoles(), resources.clusterRole); err != nil {
 		return err
 	}
-	if err := bootstrap.ApplyRoleBinding(ctx, client.RbacV1().RoleBindings(options.Namespace), roleBinding); err != nil {
+	if err := bootstrap.ApplyRoleBinding(ctx, client.RbacV1().RoleBindings(namespace), resources.roleBinding); err != nil {
 		return err
 	}
-	if err := bootstrap.ApplyConfigMap(ctx, client.CoreV1().ConfigMaps(options.Namespace), configMap); err != nil {
+	if err := bootstrap.ApplyConfigMap(ctx, client.CoreV1().ConfigMaps(namespace), resources.configMap); err != nil {
 		return err
 	}
-	return bootstrap.ApplyDeployment(ctx, client.AppsV1().Deployments(options.Namespace), deployment)
+	return bootstrap.ApplyDeployment(ctx, client.AppsV1().Deployments(namespace), resources.deployment)
 }
 
 func kubernetesClient(contextName string) (kubernetes.Interface, error) {

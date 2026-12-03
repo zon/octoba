@@ -372,6 +372,273 @@ func TestBootstrapValidatesNATS(t *testing.T) {
 	}
 }
 
+func TestBootstrapValidationFailureLeavesResourcesUnchanged(t *testing.T) {
+	secret := func(data map[string][]byte) *corev1.Secret {
+		return &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "nats"},
+			Data:       data,
+		}
+	}
+	stream := func(config nats.StreamConfig) *nats.StreamInfo {
+		config.Name = "octoba"
+		return &nats.StreamInfo{Config: config}
+	}
+	validStreamConfig := nats.StreamConfig{
+		Retention:  nats.LimitsPolicy,
+		MaxAge:     24 * time.Hour,
+		Duplicates: 2 * time.Hour,
+	}
+
+	tests := []struct {
+		name      string
+		secret    *corev1.Secret
+		version   string
+		stream    *nats.StreamInfo
+		streamErr error
+		mutate    func(*bootstrapOptions)
+		wantErr   []string
+	}{
+		{
+			name:    "missing secret",
+			version: "2.10.0",
+			stream:  stream(validStreamConfig),
+			wantErr: []string{"NATS Secret", "nats"},
+		},
+		{
+			name:    "conflicting auth methods",
+			secret:  secret(map[string][]byte{"username": []byte("octoba"), "token": []byte("secret")}),
+			version: "2.10.0",
+			stream:  stream(validStreamConfig),
+			wantErr: []string{"multiple auth methods"},
+		},
+		{
+			name:    "incomplete basic auth",
+			secret:  secret(map[string][]byte{"username": []byte("octoba")}),
+			version: "2.10.0",
+			stream:  stream(validStreamConfig),
+			wantErr: []string{"password"},
+		},
+		{
+			name:    "partial client certificate",
+			secret:  secret(map[string][]byte{"token": []byte("secret"), "ca.crt": []byte("ca"), "tls.crt": []byte("cert")}),
+			version: "2.10.0",
+			stream:  stream(validStreamConfig),
+			wantErr: []string{"tls.key"},
+		},
+		{
+			name:    "old server",
+			secret:  secret(map[string][]byte{"token": []byte("secret")}),
+			version: "2.9.0",
+			stream:  stream(validStreamConfig),
+			wantErr: []string{"server version", "2.10"},
+		},
+		{
+			name:      "missing stream",
+			secret:    secret(map[string][]byte{"token": []byte("secret")}),
+			version:   "2.10.0",
+			streamErr: nats.ErrStreamNotFound,
+			wantErr:   []string{"stream", "octoba"},
+		},
+		{
+			name:    "unsupported retention",
+			secret:  secret(map[string][]byte{"token": []byte("secret")}),
+			version: "2.10.0",
+			stream:  stream(nats.StreamConfig{Retention: nats.InterestPolicy, MaxAge: 24 * time.Hour, Duplicates: 2 * time.Hour}),
+			wantErr: []string{"retention"},
+		},
+		{
+			name:    "max age does not cover the dispatch timeout",
+			secret:  secret(map[string][]byte{"token": []byte("secret")}),
+			version: "2.10.0",
+			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 30 * time.Minute, Duplicates: 2 * time.Hour}),
+			wantErr: []string{"max_age", "dispatch timeout"},
+		},
+		{
+			name:    "duplicate window is too short",
+			secret:  secret(map[string][]byte{"token": []byte("secret")}),
+			version: "2.10.0",
+			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 24 * time.Hour, Duplicates: 30 * time.Minute}),
+			wantErr: []string{"duplicate_window", "dispatch timeout"},
+		},
+		{
+			name:    "duplicate window exceeds max age",
+			secret:  secret(map[string][]byte{"token": []byte("secret")}),
+			version: "2.10.0",
+			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 2 * time.Hour, Duplicates: 3 * time.Hour}),
+			wantErr: []string{"duplicate_window", "max_age"},
+		},
+		{
+			name:    "missing image repository",
+			secret:  secret(map[string][]byte{"token": []byte("secret")}),
+			version: "2.10.0",
+			stream:  stream(validStreamConfig),
+			mutate: func(options *bootstrapOptions) {
+				options.ImageRepository = ""
+			},
+			wantErr: []string{"--image-repository"},
+		},
+		{
+			name:    "missing image tag",
+			secret:  secret(map[string][]byte{"token": []byte("secret")}),
+			version: "2.10.0",
+			stream:  stream(validStreamConfig),
+			mutate: func(options *bootstrapOptions) {
+				options.ImageTag = ""
+			},
+			wantErr: []string{"--image-tag"},
+		},
+	}
+
+	for _, tt := range tests {
+		for _, namespace := range []string{"octoba", "flows"} {
+			t.Run(tt.name+"/"+namespace, func(t *testing.T) {
+				objects := sentinelBootstrapResources(namespace)
+				if tt.secret != nil {
+					seeded := tt.secret.DeepCopy()
+					seeded.Namespace = namespace
+					objects = append(objects, seeded)
+				}
+				client := fake.NewSimpleClientset(objects...)
+				options := bootstrapOptions{
+					Namespace:        namespace,
+					NATSURL:          "nats://nats.octoba.svc:4222",
+					NATSSecret:       "nats",
+					NATSStream:       "octoba",
+					DispatchAttempts: 5,
+					DispatchTimeout:  time.Hour,
+					WorkflowTTL:      168 * time.Hour,
+					ImageRepository:  "ghcr.io/zon/octoba",
+					ImageTag:         "1.0.0",
+				}
+				if tt.mutate != nil {
+					tt.mutate(&options)
+				}
+				connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+					return &cliFakeNATS{version: tt.version, stream: tt.stream, err: tt.streamErr}, nil
+				}
+
+				err := bootstrapClusterWith(context.Background(), client, connect, options)
+
+				if err == nil {
+					t.Fatalf("bootstrapClusterWith() error = nil, want error containing %v", tt.wantErr)
+				}
+				for _, part := range tt.wantErr {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("error = %q, want it to contain %q", err, part)
+					}
+				}
+				assertNoBootstrapMutations(t, client)
+				assertSentinelBootstrapResources(t, client, namespace)
+			})
+		}
+	}
+}
+
+func sentinelBootstrapResources(namespace string) []runtime.Object {
+	return []runtime.Object{
+		&corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      bootstrap.ConfigMapName,
+				Namespace: namespace,
+				Labels:    map[string]string{"sentinel": "configmap"},
+			},
+			Data: map[string]string{bootstrap.ConfigMapKey: "sentinel"},
+		},
+		&appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      bootstrap.DeploymentName,
+				Namespace: namespace,
+				Labels:    map[string]string{"sentinel": "deployment"},
+			},
+			Spec: appsv1.DeploymentSpec{
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{
+							Name:  bootstrap.ContainerName,
+							Image: "sentinel:image",
+						}},
+					},
+				},
+			},
+		},
+		&corev1.ServiceAccount{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      bootstrap.ServiceAccountName,
+				Namespace: namespace,
+				Labels:    map[string]string{"sentinel": "serviceaccount"},
+			},
+		},
+		&rbacv1.ClusterRole{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   bootstrap.ClusterRoleName,
+				Labels: map[string]string{"sentinel": "clusterrole"},
+			},
+		},
+		&rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      bootstrap.RoleBindingName,
+				Namespace: namespace,
+				Labels:    map[string]string{"sentinel": "rolebinding"},
+			},
+		},
+	}
+}
+
+func assertNoBootstrapMutations(t *testing.T, client *fake.Clientset) {
+	t.Helper()
+
+	for _, action := range client.Actions() {
+		switch action.GetVerb() {
+		case "create", "update", "patch", "delete", "deletecollection":
+			t.Errorf("bootstrap performed %s on %s", action.GetVerb(), action.GetResource().Resource)
+		}
+	}
+}
+
+func assertSentinelBootstrapResources(t *testing.T, client *fake.Clientset, namespace string) {
+	t.Helper()
+
+	configMap, err := client.CoreV1().ConfigMaps(namespace).Get(context.Background(), bootstrap.ConfigMapName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get cluster ConfigMap: %v", err)
+	}
+	if got := configMap.Data[bootstrap.ConfigMapKey]; got != "sentinel" {
+		t.Errorf("ConfigMap %s = %q, want unchanged sentinel value", bootstrap.ConfigMapKey, got)
+	}
+
+	deployment, err := client.AppsV1().Deployments(namespace).Get(context.Background(), bootstrap.DeploymentName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get dispatcher Deployment: %v", err)
+	}
+	if len(deployment.Spec.Template.Spec.Containers) != 1 || deployment.Spec.Template.Spec.Containers[0].Image != "sentinel:image" {
+		t.Errorf("Deployment containers = %+v, want unchanged sentinel image", deployment.Spec.Template.Spec.Containers)
+	}
+
+	serviceAccount, err := client.CoreV1().ServiceAccounts(namespace).Get(context.Background(), bootstrap.ServiceAccountName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get dispatcher ServiceAccount: %v", err)
+	}
+	if got := serviceAccount.Labels["sentinel"]; got != "serviceaccount" {
+		t.Errorf("ServiceAccount sentinel label = %q, want unchanged", got)
+	}
+
+	clusterRole, err := client.RbacV1().ClusterRoles().Get(context.Background(), bootstrap.ClusterRoleName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get dispatcher ClusterRole: %v", err)
+	}
+	if got := clusterRole.Labels["sentinel"]; got != "clusterrole" {
+		t.Errorf("ClusterRole sentinel label = %q, want unchanged", got)
+	}
+
+	roleBinding, err := client.RbacV1().RoleBindings(namespace).Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get dispatcher RoleBinding: %v", err)
+	}
+	if got := roleBinding.Labels["sentinel"]; got != "rolebinding" {
+		t.Errorf("RoleBinding sentinel label = %q, want unchanged", got)
+	}
+}
+
 func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
 	tests := []struct {
 		name        string
