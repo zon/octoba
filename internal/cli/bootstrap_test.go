@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
+	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/bootstrap"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -305,6 +307,92 @@ func TestBootstrapReadsNATSSecret(t *testing.T) {
 		})
 	}
 }
+
+func TestBootstrapValidatesNATS(t *testing.T) {
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"},
+		Data:       map[string][]byte{"token": []byte("secret")},
+	}
+
+	tests := []struct {
+		name    string
+		version string
+		stream  *nats.StreamInfo
+		err     error
+		wantErr []string
+	}{
+		{
+			name:    "old server",
+			version: "2.9.0",
+			stream:  validStream(),
+			wantErr: []string{"server version", "2.10"},
+		},
+		{
+			name:    "missing stream",
+			version: "2.10.0",
+			err:     nats.ErrStreamNotFound,
+			wantErr: []string{"stream", "octoba"},
+		},
+		{
+			name:    "unsupported retention",
+			version: "2.10.0",
+			stream:  &nats.StreamInfo{Config: nats.StreamConfig{Retention: nats.InterestPolicy, MaxAge: 24 * time.Hour, Duplicates: 2 * time.Hour}},
+			wantErr: []string{"retention"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(secret)
+			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+				return &cliFakeNATS{version: tt.version, stream: tt.stream, err: tt.err}, nil
+			}
+			options := bootstrapOptions{
+				Namespace:       "octoba",
+				NATSURL:         "nats://nats.octoba.svc:4222",
+				NATSSecret:      "nats",
+				NATSStream:      "octoba",
+				DispatchTimeout: time.Hour,
+			}
+
+			err := bootstrapClusterWith(context.Background(), client, connect, options)
+
+			if err == nil {
+				t.Fatalf("bootstrapClusterWith() error = nil, want error containing %v", tt.wantErr)
+			}
+			for _, part := range tt.wantErr {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
+			}
+		})
+	}
+}
+
+func validStream() *nats.StreamInfo {
+	return &nats.StreamInfo{Config: nats.StreamConfig{
+		Name:       "octoba",
+		Retention:  nats.LimitsPolicy,
+		MaxAge:     24 * time.Hour,
+		Duplicates: 2 * time.Hour,
+	}}
+}
+
+type cliFakeNATS struct {
+	version string
+	stream  *nats.StreamInfo
+	err     error
+}
+
+func (f *cliFakeNATS) ServerVersion() string {
+	return f.version
+}
+
+func (f *cliFakeNATS) StreamInfo(string) (*nats.StreamInfo, error) {
+	return f.stream, f.err
+}
+
+func (f *cliFakeNATS) Close() {}
 
 func assertBootstrapOptions(t *testing.T, got, want bootstrapOptions) {
 	t.Helper()

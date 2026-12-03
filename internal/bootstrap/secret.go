@@ -34,17 +34,23 @@ type SecretGetter interface {
 
 // LoadConnection reads the named Secret and derives the NATS connection from it.
 func LoadConnection(ctx context.Context, secrets SecretGetter, url, name string) (Connection, error) {
+	connection, _, err := Load(ctx, secrets, url, name)
+	return connection, err
+}
+
+// Load reads the named Secret and derives the NATS connection from it.
+func Load(ctx context.Context, secrets SecretGetter, url, name string) (Connection, *corev1.Secret, error) {
 	secret, err := secrets.Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		return Connection{}, fmt.Errorf("NATS Secret %q: %w", name, err)
+		return Connection{}, nil, fmt.Errorf("NATS Secret %q: %w", name, err)
 	}
 
 	connection, err := ConnectionFromSecret(secret, url)
 	if err != nil {
-		return Connection{}, fmt.Errorf("NATS Secret %q: %w", name, err)
+		return Connection{}, nil, fmt.Errorf("NATS Secret %q: %w", name, err)
 	}
 	connection.Secret = name
-	return connection, nil
+	return connection, secret, nil
 }
 
 // ConnectionFromSecret derives the NATS connection from a Secret.

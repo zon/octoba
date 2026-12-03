@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/zon/octoba/internal/bootstrap"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
@@ -42,7 +43,24 @@ func (c *BootstrapCmd) Run() error {
 }
 
 func bootstrapCluster(ctx context.Context, client kubernetes.Interface, options bootstrapOptions) error {
-	if _, err := bootstrap.LoadConnection(ctx, client.CoreV1().Secrets(options.Namespace), options.NATSURL, options.NATSSecret); err != nil {
+	return bootstrapClusterWith(ctx, client, bootstrap.Connect, options)
+}
+
+type natsConnector func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error)
+
+func bootstrapClusterWith(ctx context.Context, client kubernetes.Interface, connect natsConnector, options bootstrapOptions) error {
+	connection, secret, err := bootstrap.Load(ctx, client.CoreV1().Secrets(options.Namespace), options.NATSURL, options.NATSSecret)
+	if err != nil {
+		return err
+	}
+
+	natsClient, err := connect(connection, secret)
+	if err != nil {
+		return err
+	}
+	defer natsClient.Close()
+
+	if err := bootstrap.ValidateNATS(natsClient, options.NATSStream, options.DispatchTimeout); err != nil {
 		return err
 	}
 	return notImplemented("bootstrap")
