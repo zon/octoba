@@ -33,6 +33,7 @@ type Config struct {
 	Namespace       string               `yaml:"namespace"`
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
+	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Workflows       map[string]*Workflow `yaml:"workflows"`
 }
 
@@ -49,8 +50,10 @@ type Workflow struct {
 	Command      []string      `yaml:"command"`
 	Args         []string      `yaml:"args"`
 	Image        *Image        `yaml:"image"`
+	DeadLetter   *DeadLetter   `yaml:"deadLetter"`
 	TTL          string        `yaml:"ttl"`
 	EffectiveTTL time.Duration `yaml:"-"`
+	Out          []Output      `yaml:"out"`
 }
 
 // Set holds every config file found under .octoba.
@@ -169,6 +172,9 @@ func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) 
 	}
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace
+	}
+	if err := config.validateInputMappings(); err != nil {
+		return nil, err
 	}
 	if err := config.validateSubjectPatterns(); err != nil {
 		return nil, err
