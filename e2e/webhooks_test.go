@@ -66,13 +66,7 @@ func TestWebhooksOnKind(t *testing.T) {
 		"secret": []byte("hook-secret"),
 	})
 
-	configData := fmt.Sprintf(`tls:
-  secret: %s
-repos:
-  - uri: %s
-    secret: %s
-    events: [push]
-`, webhooksE2ETLSSecret, webhooksE2ERepo, webhooksE2ERepoSecret)
+	configData := webhooksConfigData()
 	configPath := filepath.Join(t.TempDir(), "webhooks.yaml")
 	if err := os.WriteFile(configPath, []byte(configData), 0o600); err != nil {
 		t.Fatalf("write webhooks config: %v", err)
@@ -91,6 +85,16 @@ repos:
 
 	assertWebhooksStream(t, server, stream, "github.zon/octoba-e2e.push")
 	assertWebhooksResources(t, ctx, namespace, expectation, configData)
+}
+
+func webhooksConfigData() string {
+	return fmt.Sprintf(`tls:
+  secret: %s
+repos:
+  - uri: %s
+    secret: %s
+    events: [push]
+`, webhooksE2ETLSSecret, webhooksE2ERepo, webhooksE2ERepoSecret)
 }
 
 func createWebhooksTLSSecret(t *testing.T, ctx context.Context, namespace, name string) {
