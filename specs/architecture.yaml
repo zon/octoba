@@ -3,3 +3,6 @@
 
 - path: internal/cli
   description: Defines the octoba command tree and runs commands.
+
+- path: internal/config
+  description: Loads and validates repository config files.
