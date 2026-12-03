@@ -27,7 +27,7 @@ func TestHelpShowsCommandUsage(t *testing.T) {
 			if !strings.Contains(stdout.String(), "Usage: octoba") {
 				t.Errorf("help output does not print command usage:\n%s", stdout.String())
 			}
-			for _, command := range []string{"apply", "delete", "bootstrap", "validate", "dispatcher", "work", "webhooks"} {
+			for _, command := range []string{"apply", "delete", "bootstrap", "validate", "dispatcher", "work", "webhooks", "gateway"} {
 				if !strings.Contains(stdout.String(), command) {
 					t.Errorf("help output does not list %q:\n%s", command, stdout.String())
 				}
