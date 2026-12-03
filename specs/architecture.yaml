@@ -1,0 +1,5 @@
+- path: cmd/octoba
+  description: Starts the octoba command line.
+
+- path: internal/cli
+  description: Defines the octoba command tree and runs commands.

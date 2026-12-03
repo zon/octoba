@@ -1,0 +1,40 @@
+package cli
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+)
+
+func TestHelpShowsCommandUsage(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "long flag", args: []string{"--help"}},
+		{name: "short flag", args: []string{"-h"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+
+			code := Run(tt.args, &stdout, &stderr)
+
+			if code != 0 {
+				t.Fatalf("Run() = %d, want 0; stderr: %s", code, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), "Usage: octoba") {
+				t.Errorf("help output does not print command usage:\n%s", stdout.String())
+			}
+			for _, command := range []string{"apply", "delete", "bootstrap", "validate", "dispatcher", "work", "webhooks"} {
+				if !strings.Contains(stdout.String(), command) {
+					t.Errorf("help output does not list %q:\n%s", command, stdout.String())
+				}
+			}
+			if stderr.Len() != 0 {
+				t.Errorf("help wrote to stderr:\n%s", stderr.String())
+			}
+		})
+	}
+}
