@@ -646,6 +646,7 @@ func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
 		data        map[string][]byte
 		maxPayload  int64
 		requested   *resource.Quantity
+		stream      string
 		wantAuth    string
 		wantTLS     bool
 		wantPayload string
@@ -655,8 +656,18 @@ func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
 			namespace:   "octoba",
 			data:        map[string][]byte{"username": []byte("octoba"), "password": []byte("secret"), "ca.crt": []byte("ca")},
 			maxPayload:  1048576,
+			stream:      "octoba",
 			wantAuth:    "basic",
 			wantTLS:     true,
+			wantPayload: "1Mi",
+		},
+		{
+			name:        "basic without TLS records the connection",
+			namespace:   "octoba",
+			data:        map[string][]byte{"username": []byte("octoba"), "password": []byte("secret")},
+			maxPayload:  1048576,
+			stream:      "orders",
+			wantAuth:    "basic",
 			wantPayload: "1Mi",
 		},
 		{
@@ -665,8 +676,27 @@ func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
 			data:        map[string][]byte{"token": []byte("secret")},
 			maxPayload:  1048576,
 			requested:   quantity("512k"),
+			stream:      "orders",
 			wantAuth:    "token",
 			wantPayload: "512k",
+		},
+		{
+			name:        "credential auth",
+			namespace:   "octoba",
+			data:        map[string][]byte{"creds": []byte("secret")},
+			maxPayload:  1048576,
+			stream:      "octoba",
+			wantAuth:    "credential",
+			wantPayload: "1Mi",
+		},
+		{
+			name:        "nkey auth",
+			namespace:   "octoba",
+			data:        map[string][]byte{"nkey": []byte("secret")},
+			maxPayload:  1048576,
+			stream:      "octoba",
+			wantAuth:    "nkey",
+			wantPayload: "1Mi",
 		},
 	}
 
@@ -684,7 +714,7 @@ func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
 				Namespace:        tt.namespace,
 				NATSURL:          "nats://nats.octoba.svc:4222",
 				NATSSecret:       "nats",
-				NATSStream:       "octoba",
+				NATSStream:       tt.stream,
 				NATSMaxPayload:   tt.requested,
 				DispatchAttempts: 5,
 				DispatchTimeout:  time.Hour,
@@ -1057,6 +1087,343 @@ func TestBootstrapCreatesDispatcherPermissions(t *testing.T) {
 				t.Errorf("Deployment ServiceAccountName = %q, want %q", deployment.Spec.Template.Spec.ServiceAccountName, bootstrap.ServiceAccountName)
 			}
 		})
+	}
+}
+
+type bootstrapClusterConfig struct {
+	NATS struct {
+		URL    string `yaml:"url"`
+		Secret string `yaml:"secret"`
+		Auth   string `yaml:"auth"`
+		TLS    bool   `yaml:"tls"`
+		Stream string `yaml:"stream"`
+	} `yaml:"nats"`
+	Limits struct {
+		NATSPayload      string `yaml:"natsPayload"`
+		DispatchAttempts int    `yaml:"dispatchAttempts"`
+		DispatchTimeout  string `yaml:"dispatchTimeout"`
+		WorkflowTTL      string `yaml:"workflowTTL"`
+	} `yaml:"limits"`
+}
+
+func TestBootstrapCreatesSharedResources(t *testing.T) {
+	tests := []struct {
+		name      string
+		namespace string
+	}{
+		{name: "default namespace", namespace: "octoba"},
+		{name: "custom namespace", namespace: "flows"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: tt.namespace},
+				Data: map[string][]byte{
+					"username": []byte("octoba"),
+					"password": []byte("secret"),
+					"ca.crt":   []byte("ca"),
+				},
+			}
+			client := fake.NewSimpleClientset(secret)
+			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+				return &cliFakeNATS{version: "2.10.0", stream: validStream(), maxPayload: 1048576}, nil
+			}
+			options := bootstrapOptions{
+				Namespace:        tt.namespace,
+				NATSURL:          "nats://nats.octoba.svc:4222",
+				NATSSecret:       "nats",
+				NATSStream:       "octoba",
+				DispatchAttempts: 5,
+				DispatchTimeout:  time.Hour,
+				WorkflowTTL:      168 * time.Hour,
+				ImageRepository:  "ghcr.io/zon/octoba",
+				ImageTag:         "1.0.0",
+			}
+
+			if err := bootstrapClusterWith(context.Background(), client, connect, options); err != nil {
+				t.Fatalf("bootstrapClusterWith() error = %v", err)
+			}
+
+			configMap, err := client.CoreV1().ConfigMaps(tt.namespace).Get(context.Background(), bootstrap.ConfigMapName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get cluster ConfigMap: %v", err)
+			}
+			assertBootstrapLabels(t, configMap.Labels)
+			config := decodeBootstrapClusterConfig(t, configMap)
+			if config.NATS.URL != options.NATSURL {
+				t.Errorf("nats.url = %q, want %q", config.NATS.URL, options.NATSURL)
+			}
+			if config.NATS.Secret != options.NATSSecret {
+				t.Errorf("nats.secret = %q, want %q", config.NATS.Secret, options.NATSSecret)
+			}
+			if config.NATS.Auth != "basic" {
+				t.Errorf("nats.auth = %q, want basic", config.NATS.Auth)
+			}
+			if !config.NATS.TLS {
+				t.Error("nats.tls = false, want true")
+			}
+			if config.NATS.Stream != options.NATSStream {
+				t.Errorf("nats.stream = %q, want %q", config.NATS.Stream, options.NATSStream)
+			}
+			assertBootstrapLimits(t, config, options, "1Mi")
+
+			deployment, err := client.AppsV1().Deployments(tt.namespace).Get(context.Background(), bootstrap.DeploymentName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher Deployment: %v", err)
+			}
+			assertBootstrapLabels(t, deployment.Labels)
+			if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 1 {
+				t.Errorf("Deployment replicas = %v, want 1", deployment.Spec.Replicas)
+			}
+			if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+				t.Errorf("Deployment strategy = %q, want %q", deployment.Spec.Strategy.Type, appsv1.RecreateDeploymentStrategyType)
+			}
+			if len(deployment.Spec.Template.Spec.Containers) != 1 {
+				t.Fatalf("got %d containers, want 1", len(deployment.Spec.Template.Spec.Containers))
+			}
+			container := deployment.Spec.Template.Spec.Containers[0]
+			if container.Image != "ghcr.io/zon/octoba:1.0.0" {
+				t.Errorf("container image = %q, want %q", container.Image, "ghcr.io/zon/octoba:1.0.0")
+			}
+			if strings.Join(container.Command, " ") != "octoba dispatcher" {
+				t.Errorf("container command = %v, want octoba dispatcher", container.Command)
+			}
+			env := make(map[string]string, len(container.Env))
+			for _, variable := range container.Env {
+				env[variable.Name] = variable.Value
+			}
+			for name, want := range map[string]string{
+				bootstrap.EnvNATSURL:          options.NATSURL,
+				bootstrap.EnvNATSSecret:       options.NATSSecret,
+				bootstrap.EnvNATSAuth:         "basic",
+				bootstrap.EnvNATSTLS:          "true",
+				bootstrap.EnvNATSStream:       options.NATSStream,
+				bootstrap.EnvNATSMaxPayload:   "1Mi",
+				bootstrap.EnvDispatchAttempts: "5",
+				bootstrap.EnvDispatchTimeout:  "1h",
+				bootstrap.EnvWorkflowTTL:      "168h",
+			} {
+				if env[name] != want {
+					t.Errorf("environment %s = %q, want %q", name, env[name], want)
+				}
+			}
+
+			serviceAccount, err := client.CoreV1().ServiceAccounts(tt.namespace).Get(context.Background(), bootstrap.ServiceAccountName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher ServiceAccount: %v", err)
+			}
+			if serviceAccount.Namespace != tt.namespace {
+				t.Errorf("ServiceAccount namespace = %q, want %q", serviceAccount.Namespace, tt.namespace)
+			}
+			assertBootstrapLabels(t, serviceAccount.Labels)
+
+			clusterRole, err := client.RbacV1().ClusterRoles().Get(context.Background(), bootstrap.ClusterRoleName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher ClusterRole: %v", err)
+			}
+			assertBootstrapLabels(t, clusterRole.Labels)
+
+			roleBinding, err := client.RbacV1().RoleBindings(tt.namespace).Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher RoleBinding: %v", err)
+			}
+			if roleBinding.Namespace != tt.namespace {
+				t.Errorf("RoleBinding namespace = %q, want %q", roleBinding.Namespace, tt.namespace)
+			}
+			assertBootstrapLabels(t, roleBinding.Labels)
+		})
+	}
+}
+
+func TestBootstrapRerunUpdatesSharedResources(t *testing.T) {
+	tests := []struct {
+		name      string
+		namespace string
+	}{
+		{name: "default namespace", namespace: "octoba"},
+		{name: "custom namespace", namespace: "flows"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: tt.namespace},
+				Data:       map[string][]byte{"token": []byte("secret")},
+			}
+			unmanagedConfigMap := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "unmanaged",
+					Namespace: tt.namespace,
+					Labels:    map[string]string{"owner": "someone-else"},
+				},
+				Data: map[string]string{"keep": "me"},
+			}
+			unmanagedServiceAccount := &corev1.ServiceAccount{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "unmanaged",
+					Namespace: tt.namespace,
+					Labels:    map[string]string{"owner": "someone-else"},
+				},
+			}
+			client := fake.NewSimpleClientset(secret, unmanagedConfigMap, unmanagedServiceAccount)
+			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+				return &cliFakeNATS{version: "2.10.0", stream: validStream(), maxPayload: 1048576}, nil
+			}
+
+			first := bootstrapOptions{
+				Namespace:        tt.namespace,
+				NATSURL:          "nats://old.octoba.svc:4222",
+				NATSSecret:       "nats",
+				NATSStream:       "old",
+				NATSMaxPayload:   quantity("512k"),
+				DispatchAttempts: 5,
+				DispatchTimeout:  time.Hour,
+				WorkflowTTL:      168 * time.Hour,
+				ImageRepository:  "ghcr.io/zon/octoba",
+				ImageTag:         "1.0.0",
+			}
+			if err := bootstrapClusterWith(context.Background(), client, connect, first); err != nil {
+				t.Fatalf("first bootstrapClusterWith() error = %v", err)
+			}
+			configMap, err := client.CoreV1().ConfigMaps(tt.namespace).Get(context.Background(), bootstrap.ConfigMapName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get cluster ConfigMap: %v", err)
+			}
+			before := decodeBootstrapClusterConfig(t, configMap)
+			if before.NATS.URL != first.NATSURL || before.NATS.Stream != first.NATSStream {
+				t.Fatalf("first bootstrap config = %+v, want URL %q and stream %q", before, first.NATSURL, first.NATSStream)
+			}
+
+			second := bootstrapOptions{
+				Namespace:        tt.namespace,
+				NATSURL:          "nats://new.octoba.svc:4222",
+				NATSSecret:       "nats",
+				NATSStream:       "new",
+				NATSMaxPayload:   quantity("2M"),
+				DispatchAttempts: 3,
+				DispatchTimeout:  30 * time.Minute,
+				WorkflowTTL:      24 * time.Hour,
+				ImageRepository:  "ghcr.io/zon/octoba",
+				ImageTag:         "2.0.0",
+			}
+			if err := bootstrapClusterWith(context.Background(), client, connect, second); err != nil {
+				t.Fatalf("second bootstrapClusterWith() error = %v", err)
+			}
+
+			configMap, err = client.CoreV1().ConfigMaps(tt.namespace).Get(context.Background(), bootstrap.ConfigMapName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get cluster ConfigMap: %v", err)
+			}
+			assertBootstrapLabels(t, configMap.Labels)
+			config := decodeBootstrapClusterConfig(t, configMap)
+			if config.NATS.URL != second.NATSURL {
+				t.Errorf("nats.url = %q, want %q", config.NATS.URL, second.NATSURL)
+			}
+			if config.NATS.Stream != second.NATSStream {
+				t.Errorf("nats.stream = %q, want %q", config.NATS.Stream, second.NATSStream)
+			}
+			assertBootstrapLimits(t, config, second, "1Mi")
+
+			deployment, err := client.AppsV1().Deployments(tt.namespace).Get(context.Background(), bootstrap.DeploymentName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get dispatcher Deployment: %v", err)
+			}
+			if len(deployment.Spec.Template.Spec.Containers) != 1 {
+				t.Fatalf("got %d containers, want 1", len(deployment.Spec.Template.Spec.Containers))
+			}
+			container := deployment.Spec.Template.Spec.Containers[0]
+			if container.Image != "ghcr.io/zon/octoba:2.0.0" {
+				t.Errorf("container image = %q, want %q", container.Image, "ghcr.io/zon/octoba:2.0.0")
+			}
+			env := make(map[string]string, len(container.Env))
+			for _, variable := range container.Env {
+				env[variable.Name] = variable.Value
+			}
+			for name, want := range map[string]string{
+				bootstrap.EnvNATSURL:          second.NATSURL,
+				bootstrap.EnvNATSStream:       second.NATSStream,
+				bootstrap.EnvNATSMaxPayload:   "1Mi",
+				bootstrap.EnvDispatchAttempts: "3",
+				bootstrap.EnvDispatchTimeout:  "30m",
+				bootstrap.EnvWorkflowTTL:      "24h",
+			} {
+				if env[name] != want {
+					t.Errorf("environment %s = %q, want %q", name, env[name], want)
+				}
+			}
+
+			gotConfigMap, err := client.CoreV1().ConfigMaps(tt.namespace).Get(context.Background(), "unmanaged", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get unmanaged ConfigMap: %v", err)
+			}
+			if gotConfigMap.Data["keep"] != "me" || gotConfigMap.Labels["owner"] != "someone-else" {
+				t.Errorf("unmanaged ConfigMap changed: %+v", gotConfigMap)
+			}
+			gotServiceAccount, err := client.CoreV1().ServiceAccounts(tt.namespace).Get(context.Background(), "unmanaged", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get unmanaged ServiceAccount: %v", err)
+			}
+			if gotServiceAccount.Labels["owner"] != "someone-else" {
+				t.Errorf("unmanaged ServiceAccount changed: %+v", gotServiceAccount)
+			}
+		})
+	}
+}
+
+func decodeBootstrapClusterConfig(t *testing.T, configMap *corev1.ConfigMap) bootstrapClusterConfig {
+	t.Helper()
+
+	var config bootstrapClusterConfig
+	if err := yaml.Unmarshal([]byte(configMap.Data[bootstrap.ConfigMapKey]), &config); err != nil {
+		t.Fatalf("decode %s: %v", bootstrap.ConfigMapKey, err)
+	}
+	return config
+}
+
+func assertBootstrapLimits(t *testing.T, config bootstrapClusterConfig, options bootstrapOptions, wantPayload string) {
+	t.Helper()
+
+	gotPayload, err := resource.ParseQuantity(config.Limits.NATSPayload)
+	if err != nil {
+		t.Fatalf("parse limits.natsPayload %q: %v", config.Limits.NATSPayload, err)
+	}
+	want := resource.MustParse(wantPayload)
+	if gotPayload.Cmp(want) != 0 {
+		t.Errorf("limits.natsPayload = %s, want %s", gotPayload.String(), want.String())
+	}
+	if config.Limits.DispatchAttempts != options.DispatchAttempts {
+		t.Errorf("limits.dispatchAttempts = %d, want %d", config.Limits.DispatchAttempts, options.DispatchAttempts)
+	}
+	gotTimeout, err := time.ParseDuration(config.Limits.DispatchTimeout)
+	if err != nil {
+		t.Fatalf("parse limits.dispatchTimeout %q: %v", config.Limits.DispatchTimeout, err)
+	}
+	if gotTimeout != options.DispatchTimeout {
+		t.Errorf("limits.dispatchTimeout = %s, want %s", gotTimeout, options.DispatchTimeout)
+	}
+	gotTTL, err := time.ParseDuration(config.Limits.WorkflowTTL)
+	if err != nil {
+		t.Fatalf("parse limits.workflowTTL %q: %v", config.Limits.WorkflowTTL, err)
+	}
+	if gotTTL != options.WorkflowTTL {
+		t.Errorf("limits.workflowTTL = %s, want %s", gotTTL, options.WorkflowTTL)
+	}
+}
+
+func assertBootstrapLabels(t *testing.T, labels map[string]string) {
+	t.Helper()
+
+	if got := labels["app.kubernetes.io/managed-by"]; got != "Octoba" {
+		t.Errorf("managed-by label = %q, want Octoba", got)
+	}
+	if got := labels["app.kubernetes.io/component"]; got != "common" {
+		t.Errorf("component label = %q, want common", got)
+	}
+	for _, label := range []string{"app.kubernetes.io/part-of", "app.kubernetes.io/instance"} {
+		if _, ok := labels[label]; ok {
+			t.Errorf("resource has %q label, want none", label)
+		}
 	}
 }
 
