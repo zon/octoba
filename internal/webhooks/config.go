@@ -13,6 +13,7 @@ import (
 // Config is the webhook gateway configuration.
 type Config struct {
 	File  string `yaml:"-"`
+	Raw   []byte `yaml:"-"`
 	TLS   TLS    `yaml:"tls"`
 	Repos []Repo `yaml:"repos"`
 }
@@ -55,6 +56,7 @@ func Load(path string) (*Config, error) {
 		return nil, &Error{File: path, Message: fmt.Sprintf("parse config: %v", err)}
 	}
 	config.File = path
+	config.Raw = data
 
 	if err := config.validate(); err != nil {
 		return nil, err
