@@ -1,0 +1,230 @@
+# Work Specification
+
+## Purpose
+
+Run one workflow step from a dispatched message, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/work.md), [Dead Letter Design](../docs/design/dead-letter.md), and [Config Specification](config.md#requirement-input-mapping).
+
+## Requirements
+
+### Requirement: Work Step Inputs
+
+`octoba work` SHALL read the work ConfigMap at `/etc/octoba/work.yaml`, the NATS connection settings and payload limit from its environment, and the NATS credentials from `/etc/octoba/nats`. It SHALL accept the source stream, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number. The retry number SHALL start at 0.
+
+It SHALL fetch the message with JetStream `GetMsg`. It SHALL write the message body to `/inputs/body.json` and the headers to `/inputs/headers.json`. The headers file SHALL be a JSON object of string arrays and SHALL omit `Nats-*` headers.
+
+When the stream does not hold the message, the fetch fails, or the live stream creation time differs from the epoch, the command SHALL NOT run. It SHALL publish a header-only work dead letter when the workflow has one, as described in [Work Dead Letter](#requirement-work-dead-letter), and exit with code 3.
+
+#### Scenario: Message inputs are written
+
+- GIVEN a source message at sequence 42 with a JSON body and NATS headers
+- WHEN `octoba work` fetches it
+- THEN `/inputs/body.json` holds the message body
+- AND `/inputs/headers.json` holds the headers as a JSON object of string arrays
+
+#### Scenario: NATS headers are omitted
+
+- GIVEN a source message with `Nats-Msg-Id` and `Content-Type` headers
+- WHEN `octoba work` writes the headers file
+- THEN it holds `Content-Type`
+- AND it does not hold `Nats-Msg-Id`
+
+#### Scenario: Source message is gone
+
+- GIVEN a stream that no longer holds the source sequence
+- WHEN `octoba work` starts
+- THEN it does not run the command
+- AND it exits with code 3
+
+#### Scenario: Stream epoch differs
+
+- GIVEN a recorded epoch that differs from the live stream creation time
+- WHEN `octoba work` starts
+- THEN it does not run the command
+- AND it exits with code 3
+
+### Requirement: Input Mapping
+
+`octoba work` SHALL resolve `{{subject}}`, `{{header.<name>}}`, and `{{body.<path>}}` in the workflow command, arguments, and output defaults.
+
+`{{subject}}` SHALL resolve to the source subject. `{{header.<name>}}` SHALL resolve to the header value and SHALL match the header name without case sensitivity. `{{body.<path>}}` SHALL resolve to the value at the dotted path in the JSON body.
+
+A scalar value SHALL resolve as its text. An object or array SHALL resolve as compact JSON. A missing header or body path SHALL resolve to an empty string.
+
+#### Scenario: Command, arguments, and default are resolved
+
+- GIVEN a command `[run, "{{body.order}}"]`, an argument `["{{header.tenant}}"]`, and a default `"{{subject}}"`
+- WHEN the source body has `order: 123` and the headers have `tenant: acme`
+- THEN the command argument resolves to `123`
+- AND the argument resolves to `acme`
+- AND the default resolves to the source subject
+
+#### Scenario: Missing values are empty
+
+- GIVEN a command that uses `{{header.absent}}` and `{{body.absent}}`
+- WHEN the source message has no such header or body path
+- THEN both mappings resolve to an empty string
+
+### Requirement: Command Execution
+
+`octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`.
+
+It SHALL run the resolved command with its resolved arguments as a child process. It SHALL forward signals, wait for the child to exit, and pass the child's standard output and error through.
+
+A non-zero child exit SHALL make `octoba work` exit with code 1. It MUST NOT publish any output. The failure text SHALL include the child exit code.
+
+#### Scenario: Command runs with its environment
+
+- GIVEN a workflow with an output `review.created`
+- AND a command that writes to `$OUTPUT_REVIEW_CREATED`
+- WHEN the command runs
+- THEN `OUTPUT_REVIEW_CREATED` holds `/outputs/review-created.json`
+- AND `octoba` is on `PATH`
+
+#### Scenario: Child exit is a failure
+
+- GIVEN a command that exits with code 7
+- WHEN the command finishes
+- THEN `octoba work` exits with code 1
+- AND the failure text holds `7`
+- AND no output is published
+
+#### Scenario: Signals reach the child
+
+- GIVEN a running command
+- WHEN `octoba work` receives a signal
+- THEN the child receives the signal
+
+### Requirement: Output Publishing
+
+After the command succeeds, `octoba work` SHALL read each configured output. When a file is missing, it SHALL use the output default. When there is no default, the step SHALL fail. It SHALL ignore an output that is empty after trimming whitespace.
+
+It SHALL require each remaining output to be UTF-8 JSON and to fit `limits.natsPayload`. It SHALL publish the output to its subject and wait for the stream to store it.
+
+`Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and output subject. A retry within the duplicate window MUST NOT publish a second message for the same output. An output published before a later failure SHALL remain published.
+
+An output read, validation, or publish failure SHALL make `octoba work` exit with code 1.
+
+#### Scenario: Output file is published
+
+- GIVEN a successful command that writes `/outputs/review-created.json`
+- WHEN `octoba work` publishes the output
+- THEN the stream holds the file content on `review.created`
+- AND `octoba work` waits for the stream to store it
+
+#### Scenario: Missing file uses the default
+
+- GIVEN an output with a default and no output file
+- WHEN `octoba work` reads the output
+- THEN it publishes the resolved default
+
+#### Scenario: Missing file without a default
+
+- GIVEN an output without a default and no output file
+- WHEN `octoba work` reads the output
+- THEN the step fails with code 1
+
+#### Scenario: Empty output is ignored
+
+- GIVEN an output file that holds only whitespace
+- WHEN `octoba work` reads the output
+- THEN it publishes nothing for that output
+
+#### Scenario: Invalid output JSON
+
+- GIVEN an output file that does not hold JSON
+- WHEN `octoba work` reads the output
+- THEN the step fails with code 1
+- AND the output is not published
+
+#### Scenario: Output exceeds the payload limit
+
+- GIVEN an output larger than `limits.natsPayload`
+- WHEN `octoba work` reads the output
+- THEN the step fails with code 1
+- AND the output is not published
+
+#### Scenario: Retry does not publish twice
+
+- GIVEN an output already published for a source message
+- WHEN the step runs again within the stream duplicate window
+- THEN the stream holds one message for that output
+
+### Requirement: Work Dead Letter
+
+The work ConfigMap SHALL hold the workflow's dead letter and attempt limit. A workflow without a dead letter SHALL run one attempt.
+
+After a failure that follows a successful fetch, `octoba work` SHALL publish the work dead letter only on the last attempt. Every attempt SHALL exit with code 1 so Argo retries the earlier attempts. A dead-letter publish failure SHALL fail the step.
+
+The dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body.
+
+`Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase. A retry within the duplicate window MUST NOT publish a second dead letter.
+
+`octoba work` SHALL publish a header-only dead letter when it cannot fetch the source message, the epoch differs, the source body is not JSON, or the envelope does not fit the payload limit. The header-only failure SHALL set `Octoba-Body-Missing: true`.
+
+#### Scenario: Only the last attempt dead-letters
+
+- GIVEN a workflow with a dead letter and an attempt limit of 3
+- WHEN the command fails on attempts 1, 2, and 3
+- THEN attempts 1 and 2 publish no dead letter
+- AND attempt 3 publishes one dead letter
+- AND every attempt exits with code 1
+
+#### Scenario: Dead letter contents
+
+- GIVEN a failed command on attempt 3 of 3
+- WHEN `octoba work` publishes the dead letter
+- THEN its phase is `work`
+- AND its attempt is 3
+- AND its error holds the command failure
+- AND its source holds the source message
+
+#### Scenario: Fetch failure is header-only
+
+- GIVEN a workflow with a dead letter and a source message the stream no longer holds
+- WHEN `octoba work` starts
+- THEN it publishes a header-only dead letter
+- AND the dead letter sets `Octoba-Body-Missing: true`
+- AND it exits with code 3
+
+#### Scenario: Non-JSON body is header-only
+
+- GIVEN a source body that is not JSON
+- WHEN `octoba work` publishes the last-attempt dead letter
+- THEN the dead letter has no body
+- AND it sets `Octoba-Body-Missing: true`
+
+#### Scenario: Oversized envelope is header-only
+
+- GIVEN a dead-letter envelope larger than `limits.natsPayload`
+- WHEN `octoba work` publishes the dead letter
+- THEN the dead letter has no body
+- AND it sets `Octoba-Body-Missing: true`
+
+#### Scenario: No dead letter configured
+
+- GIVEN a workflow without a dead letter
+- WHEN the command fails
+- THEN `octoba work` publishes no dead letter
+- AND it exits with code 1
+
+### Requirement: Work Exit Codes
+
+`octoba work` SHALL exit 0 on success, 1 on a command, output, config, or dead-letter failure, and 3 when it cannot fetch the source message or the epoch differs. It MUST NOT use code 3 for any other failure.
+
+#### Scenario: Success
+
+- GIVEN a command that succeeds and outputs that publish
+- WHEN `octoba work` finishes
+- THEN it exits with code 0
+
+#### Scenario: Work failure
+
+- GIVEN a command that fails
+- WHEN `octoba work` finishes
+- THEN it exits with code 1
+
+#### Scenario: Input failure
+
+- GIVEN a source message the stream no longer holds
+- WHEN `octoba work` finishes
+- THEN it exits with code 3
