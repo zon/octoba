@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"errors"
+	"io"
 	"os"
 
 	corev1 "k8s.io/api/core/v1"
@@ -17,10 +18,16 @@ type Runtime struct {
 	CredentialDir string
 	InputDir      string
 	Getenv        func(string) string
+	Environ       func() []string
+	Executable    string
 	Filesystem    Filesystem
 	JetStream     JetStream
 	Clock         Clock
 	Runner        Runner
+	Stdin         io.Reader
+	Stdout        io.Writer
+	Stderr        io.Writer
+	Signals       <-chan os.Signal
 	Secret        *corev1.Secret
 	Connect       Connector
 }
@@ -96,6 +103,12 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 		Filesystem: runtime.Filesystem,
 		Clock:      runtime.Clock,
 		Runner:     runtime.Runner,
+		Environ:    runtime.Environ,
+		Executable: runtime.Executable,
+		Stdin:      runtime.Stdin,
+		Stdout:     runtime.Stdout,
+		Stderr:     runtime.Stderr,
+		Signals:    runtime.Signals,
 	}
 	return executor.Execute(ctx, plan)
 }

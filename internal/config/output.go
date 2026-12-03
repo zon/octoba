@@ -19,6 +19,28 @@ type Output struct {
 	stringForm bool
 }
 
+// EnvironmentName returns the output environment variable name.
+func (o Output) EnvironmentName() string {
+	if o.Env != "" {
+		return o.Env
+	}
+	if o.Subject == "" {
+		return ""
+	}
+	return outputEnvironmentName(o.Subject)
+}
+
+// FilePath returns the output file path.
+func (o Output) FilePath() string {
+	if o.File != "" {
+		return o.File
+	}
+	if o.Subject == "" {
+		return ""
+	}
+	return outputFilePath(o.Subject)
+}
+
 // UnmarshalYAML accepts an output subject string or an output object.
 func (o *Output) UnmarshalYAML(value *yaml.Node) error {
 	switch value.Kind {

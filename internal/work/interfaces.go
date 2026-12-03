@@ -29,13 +29,14 @@ type Clock interface {
 
 // Command is one child process a work step runs.
 type Command struct {
-	Name   string
-	Args   []string
-	Env    []string
-	Dir    string
-	Stdin  io.Reader
-	Stdout io.Writer
-	Stderr io.Writer
+	Name    string
+	Args    []string
+	Env     []string
+	Dir     string
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Signals <-chan os.Signal
 }
 
 // Runner runs a work step command.
