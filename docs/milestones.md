@@ -1,11 +1,5 @@
 # Milestones
 
-## CLI Foundation
-
-Octoba builds as a Go CLI with the shared rules every command uses: config parsing and validation, repository and workflow naming, subject patterns, input mapping, and output naming.
-
-Done when `octoba` builds, the unit suite covers every rule in [Config](design/config.md), and CI runs the fast test layers.
-
 ## Cluster Bootstrap
 
 `octoba bootstrap` creates the cluster config, the dispatcher Deployment, and its RBAC. It validates the NATS Secret, stream settings, and server version.
