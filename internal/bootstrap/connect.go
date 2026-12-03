@@ -27,6 +27,10 @@ func (c *natsConnection) StreamInfo(name string) (*nats.StreamInfo, error) {
 	return c.jetstream.StreamInfo(name)
 }
 
+func (c *natsConnection) UpdateStream(config *nats.StreamConfig, options ...nats.JSOpt) (*nats.StreamInfo, error) {
+	return c.jetstream.UpdateStream(config, options...)
+}
+
 func (c *natsConnection) Close() {
 	c.conn.Close()
 }

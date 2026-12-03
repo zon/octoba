@@ -1484,6 +1484,10 @@ func (f *cliFakeNATS) StreamInfo(string) (*nats.StreamInfo, error) {
 	return f.stream, f.err
 }
 
+func (f *cliFakeNATS) UpdateStream(config *nats.StreamConfig, options ...nats.JSOpt) (*nats.StreamInfo, error) {
+	return f.stream, f.err
+}
+
 func (f *cliFakeNATS) Close() {}
 
 func assertBootstrapOptions(t *testing.T, got, want bootstrapOptions) {

@@ -29,6 +29,10 @@ func (f *fakeNATS) StreamInfo(string) (*nats.StreamInfo, error) {
 	return f.stream, f.err
 }
 
+func (f *fakeNATS) UpdateStream(config *nats.StreamConfig, options ...nats.JSOpt) (*nats.StreamInfo, error) {
+	return f.stream, f.err
+}
+
 func (f *fakeNATS) Close() {
 	f.closed = true
 }
