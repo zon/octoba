@@ -6,3 +6,6 @@
 
 - path: internal/config
   description: Loads and validates repository config files.
+
+- path: internal/repository
+  description: Identifies the repository Octoba manages.
