@@ -24,7 +24,7 @@ When the dispatcher ConfigMap is too large, the error names the config file and 
 
 `octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. On a name conflict it errors and leaves the existing resource unchanged.
 
-Shared resources use `app.kubernetes.io/component: common` and have no `part-of` or `instance` label. They belong to `octoba bootstrap` or `octoba webhooks`.
+Shared resources have no `part-of` or `instance` label and belong to `octoba bootstrap` or `octoba webhooks`. The dispatcher resources use `app.kubernetes.io/component: common`. The webhook gateway resources use `app.kubernetes.io/component: webhooks` so their selectors do not overlap the dispatcher.
 
 The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. [`octoba apply`](#octoba-apply) does not manage it. See [Consumers](consumers.md#state).
 
@@ -103,6 +103,12 @@ Workflows can validate an output file before publishing it. [`octoba work`](#oct
 
 Runs the cluster-wide dispatcher service. It uses `nats.stream` from the [cluster config](cluster-config.md). [`octoba apply`](#octoba-apply) generates the ConfigMaps. See [Consumers](consumers.md) and [Argo Workflows](argo.md#dispatcher).
 
+## `octoba gateway`
+
+Runs the webhook gateway. [`octoba webhooks`](#octoba-webhooks-config) deploys it. It reads the config at `/etc/octoba/webhooks.yaml`, the NATS files at `/etc/octoba/nats`, the TLS files at `/etc/octoba/tls`, and the repo Secrets at `/etc/octoba/repos/<secret>`. It reads the NATS connection and payload limit from the environment. See [Webhooks](webhooks.md).
+
+Users do not normally run it by hand.
+
 ## `octoba work`
 
 Runs one work step. [`octoba apply`](#octoba-apply) generates the WorkflowTemplate and work ConfigMap that run it. See [Work](work.md) and [Dead Letter](dead-letter.md).
@@ -111,7 +117,7 @@ Users do not normally run it by hand.
 
 ## `octoba webhooks <config>`
 
-Deploys the webhook gateway from a [webhooks config](webhooks-config.md) file. It stores the file in a ConfigMap and deploys the gateway Deployment and Service. One gateway handles the whole cluster. The command replaces an existing gateway. See [Webhooks](webhooks.md) for request handling.
+Deploys the webhook gateway from a [webhooks config](webhooks-config.md) file. It stores the file under the `webhooks.yaml` key in the `webhooks` ConfigMap and deploys the `webhooks` Deployment and Service. One gateway handles the whole cluster. The command replaces an existing gateway. The resources use `app.kubernetes.io/component: webhooks`, and the Deployment and Service select pods with `app.kubernetes.io/name: webhooks`. See [Webhooks](webhooks.md) for request handling.
 
 The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The repo Secrets must exist and contain the `secret` key.
 

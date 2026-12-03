@@ -6,11 +6,23 @@ How the webhook gateway turns GitHub webhooks into stream messages.
 
 `octoba webhooks` deploys one gateway for the cluster. It publishes to the stream named by `nats.stream` in the [cluster config](cluster-config.md#stream). The dispatcher consumes the messages directly. See [Consumers](consumers.md).
 
+## Command
+
+[`octoba gateway`](commands.md#octoba-gateway) runs the gateway. The Deployment reads the [webhooks config](webhooks-config.md) at `/etc/octoba/webhooks.yaml`, the NATS credential at `/etc/octoba/nats`, the TLS Secret at `/etc/octoba/tls`, and the repo Secrets at `/etc/octoba/repos/<secret>`. It reads the NATS connection and payload limit from the environment.
+
 ## TLS
 
 The gateway terminates TLS on port 8443, and the Service exposes port 443. It requires TLS 1.2 or later. It terminates TLS itself, so an ingress in front of it must pass TLS through. The certificate must come from a CA GitHub trusts and match the public webhook hostname. The gateway reloads the certificate when the mounted files change. See [Webhooks Config](webhooks-config.md#tls) for the Secret.
 
+## Subjects
+
+The subject for a repo and event is `github.<path>.<event>`, where `<path>` is the repo `uri` without its host, meaning the part after the first `/`, normalized as in [Request](#request). A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
+
+[`octoba webhooks`](commands.md#octoba-webhooks-config) adds each repo and event subject to the stream. When a repo `events` list is empty, it adds `github.<path>.>` so the stream accepts any event.
+
 ## Request
+
+The gateway accepts `POST` only. It returns 405 for another method.
 
 The gateway rejects a body larger than `limits.natsPayload` with a 413 response before it parses it.
 
@@ -18,9 +30,9 @@ It matches the payload's `repository.html_url` against each repo `uri`. It norma
 
 It verifies the `X-Hub-Signature-256` header with HMAC-SHA256 over the raw request body. It compares signatures in constant time. It reloads the repo secrets when the mounted files change. A request with a missing or invalid signature returns 401 and is not published.
 
-It filters events by `X-GitHub-Event` and the repo `events` list. An empty list matches every event. A filtered event returns 202 and is not published.
+It filters events by `X-GitHub-Event` and the repo `events` list. An empty list matches every event. A request without `X-GitHub-Event` returns 202 and is not published. A filtered event returns 202 and is not published.
 
-It publishes the payload to the subject for the repo and event. A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject. It writes the payload as the NATS body. It copies only `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-ID`, `X-GitHub-Hook-Installation-Target-Type`, `Content-Type`, and `User-Agent` as NATS headers. It drops all other headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message.
+It publishes the payload to the subject for the repo and event. It writes the payload as the NATS body. It copies only `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-ID`, `X-GitHub-Hook-Installation-Target-Type`, `Content-Type`, and `User-Agent` as NATS headers. It drops all other headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message. A request without `X-GitHub-Delivery` publishes without `Nats-Msg-Id`.
 
 It waits for the stream to store the message, then returns 202. It returns 503 when the stream does not store it.
 
