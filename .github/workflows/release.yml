@@ -6,6 +6,8 @@ on:
       - main
     tags:
       - v*
+  schedule:
+    - cron: "0 0 * * *"
 
 permissions:
   actions: read
@@ -119,10 +121,12 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
       - name: Log in to GHCR
+        if: github.event_name != 'schedule'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GITHUB_TOKEN" | podman login ghcr.io --username "${{ github.actor }}" --password-stdin
       - name: Push image
+        if: github.event_name != 'schedule'
         env:
           IMAGE_REPOSITORY: ghcr.io/zon/octoba
           IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
