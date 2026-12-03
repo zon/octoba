@@ -9,3 +9,6 @@
 
 - path: internal/repository
   description: Identifies the repository Octoba manages.
+
+- path: internal/subjects
+  description: Validates and matches NATS subject patterns and tracks their activation sequences.

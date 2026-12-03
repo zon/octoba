@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zon/octoba/internal/subjects"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -44,6 +45,7 @@ type Image struct {
 // Workflow is one subject pattern mapped to a workflow.
 type Workflow struct {
 	Name         string        `yaml:"name"`
+	Subjects     []string      `yaml:"subjects"`
 	Command      []string      `yaml:"command"`
 	Args         []string      `yaml:"args"`
 	Image        *Image        `yaml:"image"`
@@ -168,6 +170,9 @@ func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) 
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace
 	}
+	if err := config.validateSubjectPatterns(); err != nil {
+		return nil, err
+	}
 	if err := config.resolveWorkflowNames(); err != nil {
 		return nil, err
 	}
@@ -176,6 +181,33 @@ func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) 
 	}
 
 	return &config, nil
+}
+
+func (c *Config) validateSubjectPatterns() error {
+	for _, pattern := range workflowPatterns(c.Workflows) {
+		if err := subjects.ValidatePattern(pattern); err != nil {
+			return &Error{
+				File:    c.File,
+				Field:   fmt.Sprintf("workflows.%s", pattern),
+				Message: err.Error(),
+			}
+		}
+
+		workflow := c.Workflows[pattern]
+		if workflow == nil {
+			continue
+		}
+		for index, subject := range workflow.Subjects {
+			if err := subjects.ValidatePattern(subject); err != nil {
+				return &Error{
+					File:    c.File,
+					Field:   fmt.Sprintf("workflows.%s.subjects[%d]", pattern, index),
+					Message: err.Error(),
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
@@ -195,6 +227,8 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 	field := func(name string) string {
 		return fmt.Sprintf("workflows.%s.%s", pattern, name)
 	}
+
+	workflow.Subjects = subjects.AddPattern(workflow.Subjects, pattern)
 
 	if len(workflow.Command) == 0 || strings.TrimSpace(workflow.Command[0]) == "" {
 		return &Error{File: c.File, Field: field("command"), Message: "required"}
