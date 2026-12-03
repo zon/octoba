@@ -17,6 +17,7 @@ type App struct {
 	Dispatcher DispatcherCmd `cmd:"" help:"Run the cluster-wide dispatcher."`
 	Work       WorkCmd       `cmd:"" help:"Run one workflow step."`
 	Webhooks   WebhooksCmd   `cmd:"" help:"Deploy the webhook gateway."`
+	Gateway    GatewayCmd    `cmd:"" help:"Run the webhook gateway."`
 }
 
 // Run executes the command line and returns its exit code.
