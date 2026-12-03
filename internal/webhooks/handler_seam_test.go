@@ -1,0 +1,250 @@
+//go:build seam
+
+package webhooks
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/nats-io/nats.go"
+)
+
+func TestHandlerRejectsNonPOST(t *testing.T) {
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete, http.MethodHead} {
+		t.Run(method, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := newTestHandler(publisher)
+
+			response := serve(handler, method, `{"repository":{"html_url":"https://github.com/zon/octoba"}}`, "")
+
+			if response.Code != http.StatusMethodNotAllowed {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusMethodNotAllowed)
+			}
+			if response.Header().Get("Allow") != http.MethodPost {
+				t.Errorf("Allow = %q, want %q", response.Header().Get("Allow"), http.MethodPost)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsOversizedBody(t *testing.T) {
+	tests := []struct {
+		name          string
+		body          string
+		contentLength int64
+	}{
+		{
+			name:          "known length",
+			body:          `{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+			contentLength: int64(len(`{"repository":{"html_url":"https://github.com/zon/octoba"}}`)),
+		},
+		{
+			name:          "unknown length",
+			body:          `{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+			contentLength: -1,
+		},
+		{
+			name:          "rejected before parsing",
+			body:          `{"repository":`,
+			contentLength: -1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := NewHandler(testSnapshot(), publisher, int64(len(tt.body)-1))
+
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(tt.body))
+			request.ContentLength = tt.contentLength
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if response.Code != http.StatusRequestEntityTooLarge {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusRequestEntityTooLarge)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+		})
+	}
+}
+
+func TestHandlerAcceptsBodyAtPayloadLimit(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	publisher := &fakeHandlerPublisher{}
+	handler := NewHandler(testSnapshot(), publisher, int64(len(body)))
+
+	response := serve(handler, http.MethodPost, body, "push")
+
+	if response.Code != http.StatusAccepted {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 {
+		t.Errorf("publish calls = %d, want one", publisher.publishes)
+	}
+}
+
+func TestHandlerMatchesNormalizedRepo(t *testing.T) {
+	tests := []struct {
+		name    string
+		htmlURL string
+	}{
+		{name: "scheme", htmlURL: "https://github.com/zon/octoba"},
+		{name: "mixed case", htmlURL: "HTTPS://GitHub.com/Zon/Octoba"},
+		{name: "trailing slash and git suffix", htmlURL: "https://github.com/zon/octoba.git/"},
+		{name: "nested path", htmlURL: "https://gitlab.com/group/subgroup/project.git"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := newTestHandler(publisher)
+			body := `{"repository":{"html_url":"` + tt.htmlURL + `"}}`
+
+			response := serve(handler, http.MethodPost, body, "Push")
+
+			if response.Code != http.StatusAccepted {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+			}
+			if publisher.publishes != 1 {
+				t.Fatalf("publish calls = %d, want one", publisher.publishes)
+			}
+			message := publisher.messages[0]
+			if string(message.Data) != body {
+				t.Errorf("published data = %q, want %q", message.Data, body)
+			}
+			wantSubject := "github.zon/octoba.push"
+			if strings.Contains(tt.htmlURL, "gitlab") {
+				wantSubject = "github.group/subgroup/project.push"
+			}
+			if message.Subject != wantSubject {
+				t.Errorf("subject = %q, want %q", message.Subject, wantSubject)
+			}
+		})
+	}
+}
+
+func TestHandlerIgnoresUnknownRepo(t *testing.T) {
+	publisher := &fakeHandlerPublisher{}
+	handler := newTestHandler(publisher)
+
+	response := serve(handler, http.MethodPost, `{"repository":{"html_url":"https://github.com/zon/other"}}`, "push")
+
+	if response.Code != http.StatusAccepted {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want none", publisher.publishes)
+	}
+}
+
+func TestHandlerIgnoresBodyWithoutRepository(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "empty object", body: `{}`},
+		{name: "empty repository", body: `{"repository":{}}`},
+		{name: "null repository", body: `{"repository":null}`},
+		{name: "empty body", body: ``},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := newTestHandler(publisher)
+
+			response := serve(handler, http.MethodPost, tt.body, "push")
+
+			if response.Code != http.StatusAccepted {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+		})
+	}
+}
+
+func TestHandlerIgnoresInvalidJSON(t *testing.T) {
+	publisher := &fakeHandlerPublisher{}
+	handler := newTestHandler(publisher)
+
+	response := serve(handler, http.MethodPost, `{"repository":`, "push")
+
+	if response.Code != http.StatusAccepted {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want none", publisher.publishes)
+	}
+}
+
+func TestHandlerReturnsServiceUnavailableWhenPublishFails(t *testing.T) {
+	publisher := &fakeHandlerPublisher{err: errors.New("publish failed")}
+	handler := newTestHandler(publisher)
+
+	response := serve(
+		handler,
+		http.MethodPost,
+		`{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+		"push",
+	)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+}
+
+func newTestHandler(publisher MessagePublisher) *Handler {
+	return NewHandler(testSnapshot(), publisher, 0)
+}
+
+func testSnapshot() *Snapshot {
+	return &Snapshot{
+		Config: &Config{
+			Repos: []Repo{
+				{URI: "github.com/zon/octoba", Events: []string{"push"}, Secret: "octoba"},
+				{URI: "gitlab.com/group/subgroup/project", Secret: "gitlab"},
+			},
+		},
+	}
+}
+
+func serve(handler http.Handler, method, body, event string) *httptest.ResponseRecorder {
+	request := httptest.NewRequest(method, "/", strings.NewReader(body))
+	if event != "" {
+		request.Header.Set("X-GitHub-Event", event)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	return response
+}
+
+type fakeHandlerPublisher struct {
+	mu        sync.Mutex
+	err       error
+	publishes int
+	messages  []*nats.Msg
+}
+
+func (p *fakeHandlerPublisher) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.publishes++
+	if p.err != nil {
+		return nil, p.err
+	}
+	p.messages = append(p.messages, message)
+	return &nats.PubAck{Stream: "octoba", Sequence: uint64(len(p.messages))}, nil
+}
