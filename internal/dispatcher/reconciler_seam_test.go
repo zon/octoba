@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -337,6 +338,7 @@ func (r *fakeRecorder) RecordConfigError(configMap string, err error) {
 type fakeJetStream struct {
 	mu             sync.Mutex
 	stream         string
+	created        time.Time
 	consumers      map[string]*nats.ConsumerInfo
 	configs        map[string]*nats.ConsumerConfig
 	subjects       []string
@@ -364,7 +366,19 @@ func (f *fakeJetStream) StreamInfo(name string, options ...nats.JSOpt) (*nats.St
 	if len(subjects) == 0 {
 		subjects = []string{">"}
 	}
-	return &nats.StreamInfo{Config: nats.StreamConfig{Name: name, Subjects: subjects}}, nil
+	return &nats.StreamInfo{Config: nats.StreamConfig{Name: name, Subjects: subjects}, Created: f.created}, nil
+}
+
+func (f *fakeJetStream) ConsumerNames(stream string, options ...nats.JSOpt) <-chan string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	names := make(chan string, len(f.consumers))
+	for name := range f.consumers {
+		names <- name
+	}
+	close(names)
+	return names
 }
 
 func (f *fakeJetStream) ConsumerInfo(stream, consumer string, options ...nats.JSOpt) (*nats.ConsumerInfo, error) {
@@ -458,9 +472,32 @@ func (f *fakeKubernetes) ListConfigMaps(ctx context.Context, options metav1.List
 	}
 	list := &corev1.ConfigMapList{ResourceVersion: fmt.Sprintf("%d", f.lists)}
 	for _, configMap := range f.configMaps {
-		list.Items = append(list.Items, *configMap.DeepCopy())
+		if matchesLabelSelector(configMap.Labels, options.LabelSelector) {
+			list.Items = append(list.Items, *configMap.DeepCopy())
+		}
+	}
+	for _, state := range f.states {
+		if matchesLabelSelector(state.Labels, options.LabelSelector) {
+			list.Items = append(list.Items, *state.DeepCopy())
+		}
 	}
 	return list, nil
+}
+
+func matchesLabelSelector(labels map[string]string, selector string) bool {
+	if selector == "" {
+		return true
+	}
+	for _, term := range strings.Split(selector, ",") {
+		key, value, ok := strings.Cut(term, "=")
+		if !ok {
+			return false
+		}
+		if labels[key] != value {
+			return false
+		}
+	}
+	return true
 }
 
 func (f *fakeKubernetes) WatchConfigMaps(ctx context.Context, options metav1.ListOptions) (watch.Interface, error) {
@@ -504,6 +541,14 @@ func (f *fakeKubernetes) UpdateConfigMap(ctx context.Context, configMap *corev1.
 	f.states[stored.Name] = stored
 	f.events.record("state-update:" + stored.Name)
 	return stored.DeepCopy(), nil
+}
+
+func (f *fakeKubernetes) DeleteConfigMap(ctx context.Context, namespace, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.states, name)
+	f.events.record("state-delete:" + name)
+	return nil
 }
 
 func (f *fakeKubernetes) setState(configMap *corev1.ConfigMap) {

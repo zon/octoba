@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 const (
@@ -106,6 +107,8 @@ func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {
 		return e.deleteConsumer(operation.Consumer.Name)
 	case ActionWriteState:
 		return e.writeState(ctx, operation)
+	case ActionDeleteState:
+		return e.deleteState(ctx, operation)
 	default:
 		return fmt.Errorf("unknown action %q", operation.Action)
 	}
@@ -175,6 +178,21 @@ func (e *PlanExecutor) writeState(ctx context.Context, operation Operation) erro
 	}
 	if err != nil {
 		return fmt.Errorf("write state ConfigMap %q: %w", operation.StateConfigMap.Name, err)
+	}
+	return nil
+}
+
+func (e *PlanExecutor) deleteState(ctx context.Context, operation Operation) error {
+	if operation.StateConfigMap == nil {
+		return fmt.Errorf("delete state: state ConfigMap is nil")
+	}
+	if e.States == nil {
+		return fmt.Errorf("delete state %q: state store is nil", operation.StateConfigMap.Name)
+	}
+
+	err := e.States.DeleteConfigMap(ctx, operation.StateConfigMap.Namespace, operation.StateConfigMap.Name)
+	if err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete state ConfigMap %q: %w", operation.StateConfigMap.Name, err)
 	}
 	return nil
 }

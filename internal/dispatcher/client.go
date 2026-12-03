@@ -71,6 +71,10 @@ func (j jetStream) ConsumerInfo(stream, consumer string, options ...nats.JSOpt) 
 	return j.context.ConsumerInfo(stream, consumer, options...)
 }
 
+func (j jetStream) ConsumerNames(stream string, options ...nats.JSOpt) <-chan string {
+	return j.context.ConsumerNames(stream, options...)
+}
+
 func (j jetStream) AddConsumer(stream string, config *nats.ConsumerConfig, options ...nats.JSOpt) (*nats.ConsumerInfo, error) {
 	return j.context.AddConsumer(stream, config, options...)
 }
@@ -127,4 +131,12 @@ func (c *KubernetesClient) UpdateConfigMap(ctx context.Context, configMap *corev
 		return nil, fmt.Errorf("update ConfigMap: Kubernetes client is nil")
 	}
 	return c.ConfigMaps.Update(ctx, configMap, metav1.UpdateOptions{})
+}
+
+// DeleteConfigMap deletes one state ConfigMap.
+func (c *KubernetesClient) DeleteConfigMap(ctx context.Context, namespace, name string) error {
+	if c == nil || c.ConfigMaps == nil {
+		return fmt.Errorf("delete ConfigMap: Kubernetes client is nil")
+	}
+	return c.ConfigMaps.Delete(ctx, name, metav1.DeleteOptions{})
 }

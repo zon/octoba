@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/subjects"
@@ -228,6 +229,52 @@ func TestStateMatchesConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := StateMatchesConfig(tt.state, tt.config); got != tt.want {
 				t.Errorf("StateMatchesConfig() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamEpochMatches(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		recorded string
+		created  time.Time
+		want     bool
+	}{
+		{
+			name:     "matching UTC time",
+			recorded: "2026-12-02T12:00:00Z",
+			created:  created,
+			want:     true,
+		},
+		{
+			name:     "different creation time",
+			recorded: "2026-12-01T12:00:00Z",
+			created:  created,
+		},
+		{
+			name:     "empty epoch has nothing to compare",
+			recorded: "",
+			created:  created,
+			want:     true,
+		},
+		{
+			name:     "missing stream creation time has nothing to compare",
+			recorded: "2026-12-01T12:00:00Z",
+			want:     true,
+		},
+		{
+			name:     "invalid epoch",
+			recorded: "not a time",
+			created:  created,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := StreamEpochMatches(tt.recorded, tt.created); got != tt.want {
+				t.Errorf("StreamEpochMatches(%q, %s) = %v, want %v", tt.recorded, tt.created, got, tt.want)
 			}
 		})
 	}

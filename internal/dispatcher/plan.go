@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/subjects"
@@ -15,11 +16,21 @@ type Action string
 const (
 	// ActionEnsureConsumer creates a missing consumer for a ConfigMap.
 	ActionEnsureConsumer Action = "ensure-consumer"
-	// ActionDeleteConsumer removes a consumer that is being replaced.
+	// ActionDeleteConsumer removes a consumer that is being replaced or orphaned.
 	ActionDeleteConsumer Action = "delete-consumer"
 	// ActionWriteState creates or updates a dispatcher state ConfigMap.
 	ActionWriteState Action = "write-state"
+	// ActionDeleteState removes an orphaned dispatcher state ConfigMap.
+	ActionDeleteState Action = "delete-state"
 )
+
+// CleanupInput is the set of live consumers and state ConfigMaps found before
+// reconciliation, along with the dispatcher ConfigMaps that still exist.
+type CleanupInput struct {
+	ConfigMaps []*corev1.ConfigMap
+	States     []*corev1.ConfigMap
+	Consumers  []string
+}
 
 // ConsumerSpec is the consumer a plan creates.
 type ConsumerSpec struct {
@@ -111,6 +122,66 @@ func BuildStartupPlan(inputs []StartupInput) *Plan {
 		plan.Operations = append(plan.Operations, operations...)
 	}
 	return plan
+}
+
+// BuildCleanupPlan removes consumers and state ConfigMaps that no longer have
+// a dispatcher ConfigMap.
+func BuildCleanupPlan(input CleanupInput) *Plan {
+	expectedConsumers, expectedStates := expectedResources(input.ConfigMaps)
+	plan := &Plan{}
+
+	consumers := append([]string(nil), input.Consumers...)
+	sort.Strings(consumers)
+	for _, name := range consumers {
+		if !strings.HasPrefix(name, ConsumerPrefix) {
+			continue
+		}
+		if _, ok := expectedConsumers[name]; ok {
+			continue
+		}
+		plan.Operations = append(plan.Operations, Operation{
+			Action:    ActionDeleteConsumer,
+			ConfigMap: name,
+			Consumer:  ConsumerSpec{Name: name},
+		})
+	}
+
+	states := append([]*corev1.ConfigMap(nil), input.States...)
+	sort.SliceStable(states, func(left, right int) bool {
+		return configMapKey(states[left]) < configMapKey(states[right])
+	})
+	for _, state := range states {
+		if state == nil || state.Labels[componentLabel] != StateComponent {
+			continue
+		}
+		if _, ok := expectedStates[configMapKey(state)]; ok {
+			continue
+		}
+		plan.Operations = append(plan.Operations, Operation{
+			Action:         ActionDeleteState,
+			ConfigMap:      configMapKey(state),
+			StateConfigMap: state,
+		})
+	}
+	return plan
+}
+
+func expectedResources(configMaps []*corev1.ConfigMap) (map[string]struct{}, map[string]struct{}) {
+	consumers := make(map[string]struct{}, len(configMaps))
+	states := make(map[string]struct{}, len(configMaps))
+	for _, configMap := range configMaps {
+		name, err := ConsumerName(configMap)
+		if err != nil {
+			continue
+		}
+		consumers[name] = struct{}{}
+		stateName := name + stateConfigMapSuffix
+		if configMap.Namespace != "" {
+			stateName = configMap.Namespace + "/" + stateName
+		}
+		states[stateName] = struct{}{}
+	}
+	return consumers, states
 }
 
 func buildStartupOperations(input StartupInput) ([]Operation, error) {

@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/subjects"
@@ -112,6 +113,24 @@ func StateMatchesConfig(state State, config Config) bool {
 		}
 	}
 	return true
+}
+
+// StreamEpochMatches reports whether the live stream creation time matches the
+// epoch recorded in a dispatcher ConfigMap. An absent epoch or creation time is
+// treated as a match, because there is nothing to compare.
+func StreamEpochMatches(recorded string, created time.Time) bool {
+	if recorded == "" || created.IsZero() {
+		return true
+	}
+	parsed, err := time.Parse(time.RFC3339, recorded)
+	if err != nil {
+		return false
+	}
+	return parsed.UTC().Format(time.RFC3339) == created.UTC().Format(time.RFC3339)
+}
+
+func sameStreamEpoch(recorded string, created time.Time) bool {
+	return StreamEpochMatches(recorded, created)
 }
 
 // ConsumerPosition returns the next stream sequence after the consumer's

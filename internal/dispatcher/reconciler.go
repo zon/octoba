@@ -17,6 +17,8 @@ import (
 const (
 	// DispatcherLabelSelector selects dispatcher ConfigMaps.
 	DispatcherLabelSelector = "app.kubernetes.io/component=dispatcher"
+	// StateLabelSelector selects dispatcher state ConfigMaps.
+	StateLabelSelector = "app.kubernetes.io/component=" + StateComponent
 	// DefaultResyncPeriod is how often a running dispatcher reconciles.
 	DefaultResyncPeriod = time.Minute
 	// DefaultReconnectDelay waits before a dispatcher reconnects.
@@ -87,13 +89,22 @@ func (r *Reconciler) reconcile(ctx context.Context) (string, error) {
 
 	items := make([]*corev1.ConfigMap, 0, len(configMaps.Items))
 	for index := range configMaps.Items {
-		items = append(items, &configMaps.Items[index])
+		configMap := &configMaps.Items[index]
+		if configMap.Labels[componentLabel] != DispatcherComponent {
+			continue
+		}
+		items = append(items, configMap)
 	}
+	matched, epochFailures := r.matchingEpochConfigMaps(items)
 	store := r.stateStore()
-	plan := BuildPlan(items)
+	plan := BuildPlan(matched)
 	if store != nil {
-		plan = BuildStartupPlan(r.startupInputs(ctx, items))
+		plan = BuildStartupPlan(r.startupInputs(ctx, matched))
 	}
+	cleanup := r.cleanupPlan(ctx, items)
+	plan.Operations = append(cleanup.Operations, plan.Operations...)
+	plan.Failures = append(epochFailures, plan.Failures...)
+	plan.Failures = append(plan.Failures, cleanup.Failures...)
 	executor := &PlanExecutor{
 		JetStream: r.Stream,
 		States:    store,
@@ -102,6 +113,89 @@ func (r *Reconciler) reconcile(ctx context.Context) (string, error) {
 	}
 	r.record(executor.Execute(ctx, plan))
 	return configMaps.ResourceVersion, nil
+}
+
+// matchingEpochConfigMaps keeps the ConfigMaps whose recorded epoch matches the
+// live stream and reports the others without touching their consumers.
+func (r *Reconciler) matchingEpochConfigMaps(configMaps []*corev1.ConfigMap) ([]*corev1.ConfigMap, []Failure) {
+	if len(configMaps) == 0 || r.Stream == nil {
+		return configMaps, nil
+	}
+
+	stream, err := r.Stream.StreamInfo(r.StreamName)
+	if err != nil {
+		return nil, configFailures(configMaps, fmt.Errorf("read stream %q epoch: %w", r.StreamName, err))
+	}
+	if stream == nil {
+		return nil, configFailures(configMaps, fmt.Errorf("read stream %q epoch: no stream info", r.StreamName))
+	}
+
+	matched := make([]*corev1.ConfigMap, 0, len(configMaps))
+	var failures []Failure
+	for _, configMap := range configMaps {
+		config, err := readConfig(configMap)
+		if err != nil {
+			matched = append(matched, configMap)
+			continue
+		}
+		if StreamEpochMatches(config.Epoch, stream.Created) {
+			matched = append(matched, configMap)
+			continue
+		}
+		failures = append(failures, Failure{
+			ConfigMap: configMapKey(configMap),
+			Err: fmt.Errorf(
+				"stream %q creation time %s does not match epoch %s",
+				r.StreamName,
+				stream.Created.UTC().Format(time.RFC3339),
+				config.Epoch,
+			),
+		})
+	}
+	return matched, failures
+}
+
+func configFailures(configMaps []*corev1.ConfigMap, err error) []Failure {
+	failures := make([]Failure, 0, len(configMaps))
+	for _, configMap := range configMaps {
+		failures = append(failures, Failure{ConfigMap: configMapKey(configMap), Err: err})
+	}
+	return failures
+}
+
+// cleanupPlan removes consumers and state ConfigMaps that have no dispatcher
+// ConfigMap. It runs only after the ConfigMap list has been read successfully.
+func (r *Reconciler) cleanupPlan(ctx context.Context, configMaps []*corev1.ConfigMap) *Plan {
+	plan := &Plan{}
+	if r.Kubernetes == nil {
+		return plan
+	}
+
+	stateList, err := r.Kubernetes.ListConfigMaps(ctx, metav1.ListOptions{LabelSelector: StateLabelSelector})
+	if err != nil {
+		plan.Failures = append(plan.Failures, Failure{
+			ConfigMap: "state cleanup",
+			Err:       fmt.Errorf("list state ConfigMaps in namespace %q: %w", r.Namespace, err),
+		})
+		return plan
+	}
+	states := make([]*corev1.ConfigMap, 0, len(stateList.Items))
+	for index := range stateList.Items {
+		states = append(states, &stateList.Items[index])
+	}
+
+	var consumers []string
+	if r.Stream != nil {
+		for name := range r.Stream.ConsumerNames(r.StreamName, nats.Context(ctx)) {
+			consumers = append(consumers, name)
+		}
+	}
+
+	return BuildCleanupPlan(CleanupInput{
+		ConfigMaps: configMaps,
+		States:     states,
+		Consumers:  consumers,
+	})
 }
 
 func (r *Reconciler) startupInputs(ctx context.Context, configMaps []*corev1.ConfigMap) []StartupInput {
