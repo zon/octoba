@@ -2,9 +2,11 @@ package work
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"unicode/utf8"
 
 	"github.com/zon/octoba/internal/config"
 )
@@ -13,21 +15,6 @@ import (
 type Output struct {
 	Subject string
 	Data    []byte
-}
-
-func readOutputs(filesystem Filesystem, outputs []config.Output) ([]Output, error) {
-	read := make([]Output, 0, len(outputs))
-	for _, output := range outputs {
-		data, ok, err := readOutput(filesystem, output)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
-		read = append(read, Output{Subject: output.Subject, Data: data})
-	}
-	return read, nil
 }
 
 func readOutput(filesystem Filesystem, output config.Output) ([]byte, bool, error) {
@@ -50,4 +37,22 @@ func readOutput(filesystem Filesystem, output config.Output) ([]byte, bool, erro
 		return nil, false, nil
 	}
 	return data, true, nil
+}
+
+func validateOutput(output Output, payloadLimit int64) error {
+	if !utf8.Valid(output.Data) {
+		return fmt.Errorf("validate output %q: not valid UTF-8", output.Subject)
+	}
+	if !json.Valid(output.Data) {
+		return fmt.Errorf("validate output %q: not valid JSON", output.Subject)
+	}
+	if payloadLimit > 0 && int64(len(output.Data)) > payloadLimit {
+		return fmt.Errorf(
+			"validate output %q: %d bytes exceeds the NATS payload limit of %d bytes",
+			output.Subject,
+			len(output.Data),
+			payloadLimit,
+		)
+	}
+	return nil
 }

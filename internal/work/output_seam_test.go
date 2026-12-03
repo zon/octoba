@@ -59,8 +59,9 @@ func TestExecuteReadsOutputs(t *testing.T) {
 					Out:     []config.Output{tt.output},
 				},
 			}
+			publisher := &fakePublisher{}
 
-			err := (&Executor{Filesystem: files, Runner: runner}).Execute(context.Background(), plan)
+			err := (&Executor{Filesystem: files, Runner: runner, Publisher: publisher}).Execute(context.Background(), plan)
 			if tt.wantErr {
 				if err == nil {
 					t.Fatal("Execute() error = nil, want a missing output failure")

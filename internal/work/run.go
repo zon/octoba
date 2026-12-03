@@ -22,6 +22,7 @@ type Runtime struct {
 	Executable    string
 	Filesystem    Filesystem
 	JetStream     JetStream
+	Publisher     MessagePublisher
 	Clock         Clock
 	Runner        Runner
 	Stdin         io.Reader
@@ -54,7 +55,8 @@ func (r Runtime) withDefaults() Runtime {
 	return r
 }
 
-// Run loads the work step, fetches its source message, and writes its inputs.
+// Run loads the work step, fetches its source message, writes its inputs, and
+// publishes its outputs.
 func Run(ctx context.Context, args Args, runtime Runtime) error {
 	runtime = runtime.withDefaults()
 
@@ -76,6 +78,7 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 	}
 
 	jetstream := runtime.JetStream
+	publisher := runtime.Publisher
 	var client *Client
 	if jetstream == nil {
 		connect := runtime.Connect
@@ -88,6 +91,9 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 		}
 		defer client.Close()
 		jetstream = client.JetStream
+		if publisher == nil {
+			publisher = client.Publisher
+		}
 	}
 
 	source, err := FetchSource(ctx, jetstream, args)
@@ -103,6 +109,7 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 		Filesystem: runtime.Filesystem,
 		Clock:      runtime.Clock,
 		Runner:     runtime.Runner,
+		Publisher:  publisher,
 		Environ:    runtime.Environ,
 		Executable: runtime.Executable,
 		Stdin:      runtime.Stdin,

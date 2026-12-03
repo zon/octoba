@@ -16,6 +16,11 @@ type JetStream interface {
 	StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error)
 }
 
+// MessagePublisher publishes a message and waits for the stream to store it.
+type MessagePublisher interface {
+	PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error)
+}
+
 // Filesystem reads and writes the work step input files.
 type Filesystem interface {
 	ReadFile(name string) ([]byte, error)

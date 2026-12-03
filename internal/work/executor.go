@@ -16,6 +16,7 @@ type Executor struct {
 	Filesystem Filesystem
 	Clock      Clock
 	Runner     Runner
+	Publisher  MessagePublisher
 	Environ    func() []string
 	Executable string
 	Stdin      io.Reader
@@ -53,11 +54,25 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 		return fmt.Errorf("run command %q: %w", command.Name, err)
 	}
 
-	outputs, err := readOutputs(filesystem, plan.Config.Out)
-	if err != nil {
-		return err
+	plan.Outputs = make([]Output, 0, len(plan.Config.Out))
+	for _, configured := range plan.Config.Out {
+		data, ok, err := readOutput(filesystem, configured)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			continue
+		}
+
+		output := Output{Subject: configured.Subject, Data: data}
+		if err := validateOutput(output, plan.Settings.PayloadLimit); err != nil {
+			return err
+		}
+		if err := publishOutput(ctx, e.Publisher, plan, output); err != nil {
+			return err
+		}
+		plan.Outputs = append(plan.Outputs, output)
 	}
-	plan.Outputs = outputs
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 type Client struct {
 	conn      *nats.Conn
 	JetStream JetStream
+	Publisher MessagePublisher
 }
 
 // Connect opens NATS and JetStream from the loaded settings and credentials.
@@ -34,6 +35,7 @@ func Connect(settings Settings, secret *corev1.Secret) (*Client, error) {
 	return &Client{
 		conn:      conn,
 		JetStream: natsJetStream{context: jetstream},
+		Publisher: natsJetStream{context: jetstream},
 	}, nil
 }
 
@@ -55,4 +57,8 @@ func (j natsJetStream) GetMsg(stream string, sequence uint64, options ...nats.JS
 
 func (j natsJetStream) StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error) {
 	return j.context.StreamInfo(name, options...)
+}
+
+func (j natsJetStream) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error) {
+	return j.context.PublishMsg(message, options...)
 }

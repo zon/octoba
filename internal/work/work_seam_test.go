@@ -97,6 +97,7 @@ func TestRunExecutesResolvedCommand(t *testing.T) {
 	}}
 	stdout := &bytes.Buffer{}
 	stderr := &bytes.Buffer{}
+	publisher := &fakePublisher{}
 
 	err := Run(context.Background(), Args{
 		Stream:   "octoba",
@@ -125,6 +126,7 @@ attempts: 1
 		},
 		Clock:      fakeClock{now: created},
 		Runner:     runner,
+		Publisher:  publisher,
 		Executable: "/octoba/bin/octoba",
 		Stdout:     stdout,
 		Stderr:     stderr,
@@ -156,6 +158,15 @@ attempts: 1
 	}
 	if stderr.String() != "command error\n" {
 		t.Errorf("stderr = %q, want the command error", stderr.String())
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("published %d outputs, want one", len(publisher.messages))
+	}
+	if publisher.messages[0].Subject != "review.created" {
+		t.Errorf("output subject = %q, want review.created", publisher.messages[0].Subject)
+	}
+	if string(publisher.messages[0].Data) != "123" {
+		t.Errorf("output data = %q, want the resolved default", publisher.messages[0].Data)
 	}
 }
 

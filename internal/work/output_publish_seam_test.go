@@ -1,0 +1,220 @@
+//go:build seam
+
+package work
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/config"
+)
+
+func TestExecuteRejectsInvalidOutput(t *testing.T) {
+	tests := []struct {
+		name string
+		data []byte
+	}{
+		{
+			name: "invalid JSON",
+			data: []byte(`{"review":`),
+		},
+		{
+			name: "invalid UTF-8",
+			data: []byte{'{', '"', 'r', '"', ':', '"', 0xff, '"', '}'},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			output := config.Output{Subject: "review.created"}
+			files := newFakeFilesystem()
+			files.files[output.FilePath()] = tt.data
+			publisher := &fakePublisher{}
+			plan := &Plan{
+				Config: Config{
+					Command: []string{"run"},
+					Out:     []config.Output{output},
+				},
+			}
+
+			err := (&Executor{
+				Filesystem: files,
+				Runner:     &fakeRunner{},
+				Publisher:  publisher,
+			}).Execute(context.Background(), plan)
+			if err == nil {
+				t.Fatal("Execute() error = nil, want an invalid output failure")
+			}
+			if code := ExitCode(err); code != 1 {
+				t.Errorf("ExitCode() = %d, want 1", code)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+			if len(plan.Outputs) != 0 {
+				t.Errorf("outputs = %#v, want none", plan.Outputs)
+			}
+		})
+	}
+}
+
+func TestExecuteRejectsOversizedOutput(t *testing.T) {
+	output := config.Output{Subject: "review.created"}
+	data := []byte(`{"review":"` + strings.Repeat("x", 100) + `"}`)
+	files := newFakeFilesystem()
+	files.files[output.FilePath()] = data
+	publisher := &fakePublisher{}
+	plan := &Plan{
+		Config: Config{
+			Command: []string{"run"},
+			Out:     []config.Output{output},
+		},
+		Settings: Settings{PayloadLimit: 50},
+	}
+
+	err := (&Executor{
+		Filesystem: files,
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}).Execute(context.Background(), plan)
+	if err == nil {
+		t.Fatal("Execute() error = nil, want an oversized output failure")
+	}
+	if code := ExitCode(err); code != 1 {
+		t.Errorf("ExitCode() = %d, want 1", code)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want none", publisher.publishes)
+	}
+	if len(plan.Outputs) != 0 {
+		t.Errorf("outputs = %#v, want none", plan.Outputs)
+	}
+	if !strings.Contains(err.Error(), "payload") {
+		t.Errorf("error = %q, want the payload limit", err)
+	}
+}
+
+func TestExecutePublishFailureKeepsPublishedOutputs(t *testing.T) {
+	first := config.Output{Subject: "review.created"}
+	second := config.Output{Subject: "review.updated"}
+	files := newFakeFilesystem()
+	files.files[first.FilePath()] = []byte(`{"review":"created"}`)
+	files.files[second.FilePath()] = []byte(`{"review":"updated"}`)
+	publisher := &fakePublisher{errAt: 2}
+	plan := &Plan{
+		Config: Config{
+			Command: []string{"run"},
+			Out:     []config.Output{first, second},
+		},
+	}
+
+	err := (&Executor{
+		Filesystem: files,
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}).Execute(context.Background(), plan)
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a publish failure")
+	}
+	if code := ExitCode(err); code != 1 {
+		t.Errorf("ExitCode() = %d, want 1", code)
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("stored %d outputs, want the first published output to stay", len(publisher.messages))
+	}
+	if publisher.messages[0].Subject != first.Subject {
+		t.Errorf("published subject = %q, want %q", publisher.messages[0].Subject, first.Subject)
+	}
+	if len(plan.Outputs) != 1 || plan.Outputs[0].Subject != first.Subject {
+		t.Errorf("outputs = %#v, want only the published output", plan.Outputs)
+	}
+}
+
+func TestExecuteOutputDuplicateSuppression(t *testing.T) {
+	output := config.Output{Subject: "review.created"}
+	data := []byte(`{"review":"created"}`)
+	files := newFakeFilesystem()
+	files.files[output.FilePath()] = data
+	publisher := &fakePublisher{}
+	plan := &Plan{
+		Args: Args{
+			Namespace: "orders",
+			Name:      "orders-created",
+		},
+		Source: Source{
+			Stream:   "octoba",
+			Epoch:    "2026-12-02T12:00:00Z",
+			Sequence: 42,
+		},
+		Config: Config{
+			Command: []string{"run"},
+			Out:     []config.Output{output},
+		},
+	}
+	executor := &Executor{
+		Filesystem: files,
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := executor.Execute(context.Background(), plan); err != nil {
+			t.Fatalf("Execute() attempt %d error = %v", attempt, err)
+		}
+	}
+
+	if publisher.publishes != 2 {
+		t.Errorf("publish calls = %d, want two attempts", publisher.publishes)
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("stored %d outputs, want the duplicate window to keep one", len(publisher.messages))
+	}
+
+	published := publisher.messages[0]
+	if published.Subject != output.Subject {
+		t.Errorf("published subject = %q, want %q", published.Subject, output.Subject)
+	}
+	if string(published.Data) != string(data) {
+		t.Errorf("published data = %q, want %q", published.Data, data)
+	}
+	wantID := outputMessageID(plan.Source, plan.Args, output.Subject)
+	if got := published.Header.Get(nats.MsgIdHdr); got != wantID {
+		t.Errorf("Nats-Msg-Id = %q, want %q", got, wantID)
+	}
+}
+
+type fakePublisher struct {
+	mu         sync.Mutex
+	err        error
+	errAt      int
+	publishes  int
+	messages   []*nats.Msg
+	messageIDs map[string]struct{}
+}
+
+func (p *fakePublisher) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	p.publishes++
+	if p.err != nil {
+		return nil, p.err
+	}
+	if p.errAt != 0 && p.publishes == p.errAt {
+		return nil, errors.New("publish failed")
+	}
+	if p.messageIDs == nil {
+		p.messageIDs = make(map[string]struct{})
+	}
+	id := message.Header.Get(nats.MsgIdHdr)
+	if _, exists := p.messageIDs[id]; exists {
+		return &nats.PubAck{Duplicate: true}, nil
+	}
+	p.messageIDs[id] = struct{}{}
+	p.messages = append(p.messages, message)
+	return &nats.PubAck{Stream: "octoba", Sequence: uint64(len(p.messages))}, nil
+}
