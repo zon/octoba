@@ -4,13 +4,54 @@ on:
   push:
     branches:
       - main
+    tags:
+      - v*
 
 permissions:
-  contents: read
+  actions: read
+  contents: write
   packages: write
 
 jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      is-release: ${{ steps.tag.outputs.is-release }}
+      image-tag: ${{ steps.tag.outputs.image-tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Validate tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TYPE: ${{ github.ref_type }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" != "tag" ]]; then
+            echo "is-release=false" >> "$GITHUB_OUTPUT"
+            echo "image-tag=main" >> "$GITHUB_OUTPUT"
+            echo "version=main" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Tag $TAG does not match v<major>.<minor>.<patch>"
+            exit 1
+          fi
+          runs="$(gh api \
+            "repos/$REPOSITORY/actions/workflows/release.yml/runs?head_sha=$SHA&branch=main&event=push&status=success&per_page=1" \
+            --jq '.total_count')"
+          if [[ "$runs" -lt 1 ]]; then
+            echo "::error::Commit $SHA has no successful main release run"
+            exit 1
+          fi
+          echo "is-release=true" >> "$GITHUB_OUTPUT"
+          echo "image-tag=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: validate
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -32,16 +73,26 @@ jobs:
         env:
           IMAGE_REPOSITORY: ghcr.io/zon/octoba
           WORK_IMAGE_REPOSITORY: ghcr.io/zon/octoba-work
-          IMAGE_TAG: main
+          IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
           SHA_TAG: sha-${{ github.sha }}
-          VERSION: main
+          IS_RELEASE: ${{ needs.validate.outputs.is-release }}
+          VERSION: ${{ needs.validate.outputs.version }}
         run: |
+          image_tags=(--tag "$IMAGE_REPOSITORY:$IMAGE_TAG")
+          images=("$IMAGE_REPOSITORY:$IMAGE_TAG")
+          if [[ "$IS_RELEASE" == "true" ]]; then
+            image_tags+=(--tag "$IMAGE_REPOSITORY:latest")
+            images+=("$IMAGE_REPOSITORY:latest")
+          else
+            image_tags+=(--tag "$IMAGE_REPOSITORY:$SHA_TAG")
+            images+=("$IMAGE_REPOSITORY:$SHA_TAG")
+          fi
+          images+=("$WORK_IMAGE_REPOSITORY:$IMAGE_TAG")
           podman build \
             --platform linux/amd64 \
             --file Containerfile \
             --build-arg VERSION="$VERSION" \
-            --tag "$IMAGE_REPOSITORY:$IMAGE_TAG" \
-            --tag "$IMAGE_REPOSITORY:$SHA_TAG" \
+            "${image_tags[@]}" \
             .
           podman build \
             --platform linux/amd64 \
@@ -52,21 +103,19 @@ jobs:
           podman save \
             --format docker-archive \
             --output /tmp/octoba-images.tar \
-            "$IMAGE_REPOSITORY:$IMAGE_TAG" \
-            "$IMAGE_REPOSITORY:$SHA_TAG" \
-            "$WORK_IMAGE_REPOSITORY:$IMAGE_TAG"
+            "${images[@]}"
           docker load --input /tmp/octoba-images.tar
       - name: Run kind suite
         env:
           OCTOBA_E2E_IMAGE_REPOSITORY: ghcr.io/zon/octoba
-          OCTOBA_E2E_IMAGE_TAG: main
+          OCTOBA_E2E_IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
           OCTOBA_E2E_WORK_IMAGE_REPOSITORY: ghcr.io/zon/octoba-work
-          OCTOBA_E2E_WORK_IMAGE_TAG: main
+          OCTOBA_E2E_WORK_IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
         run: just test-e2e
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ghcr.io/zon/octoba:main
+          image-ref: ghcr.io/zon/octoba:${{ needs.validate.outputs.image-tag }}
           severity: HIGH,CRITICAL
           exit-code: "1"
       - name: Log in to GHCR
@@ -74,6 +123,23 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: echo "$GITHUB_TOKEN" | podman login ghcr.io --username "${{ github.actor }}" --password-stdin
       - name: Push image
+        env:
+          IMAGE_REPOSITORY: ghcr.io/zon/octoba
+          IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
+          SHA_TAG: sha-${{ github.sha }}
+          IS_RELEASE: ${{ needs.validate.outputs.is-release }}
         run: |
-          podman push ghcr.io/zon/octoba:main
-          podman push "ghcr.io/zon/octoba:sha-${{ github.sha }}"
+          podman push "$IMAGE_REPOSITORY:$IMAGE_TAG"
+          if [[ "$IS_RELEASE" == "true" ]]; then
+            podman push "$IMAGE_REPOSITORY:latest"
+          else
+            podman push "$IMAGE_REPOSITORY:$SHA_TAG"
+          fi
+      - name: Create GitHub release
+        if: needs.validate.outputs.is-release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/zon/octoba:${{ needs.validate.outputs.image-tag }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --title "$TAG" --notes "Published image: $IMAGE"
