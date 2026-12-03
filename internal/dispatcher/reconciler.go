@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -40,6 +41,9 @@ type Reconciler struct {
 	Logger         *log.Logger
 	Recorder       ErrorRecorder
 	Reconnect      <-chan struct{}
+
+	dispatchMu      sync.Mutex
+	dispatchCancels map[string]context.CancelFunc
 }
 
 // Reconcile lists every dispatcher ConfigMap and reconciles it once.
@@ -50,7 +54,7 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 
 // Run reconciles on startup, after reconnects, and on a periodic interval.
 func (r *Reconciler) Run(ctx context.Context) error {
-	resourceVersion, err := r.reconcile(ctx)
+	resourceVersion, err := r.reconcileWithDispatch(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -66,7 +70,7 @@ func (r *Reconciler) Run(ctx context.Context) error {
 			return nil
 		}
 
-		resourceVersion, err = r.reconcile(ctx)
+		resourceVersion, err = r.reconcileWithDispatch(ctx, true)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
@@ -78,6 +82,10 @@ func (r *Reconciler) Run(ctx context.Context) error {
 }
 
 func (r *Reconciler) reconcile(ctx context.Context) (string, error) {
+	return r.reconcileWithDispatch(ctx, false)
+}
+
+func (r *Reconciler) reconcileWithDispatch(ctx context.Context, dispatch bool) (string, error) {
 	if r.Kubernetes == nil {
 		return "", fmt.Errorf("list dispatcher ConfigMaps: Kubernetes client is nil")
 	}
@@ -112,6 +120,9 @@ func (r *Reconciler) reconcile(ctx context.Context) (string, error) {
 		AckWait:   r.ackWait(),
 	}
 	r.record(executor.Execute(ctx, plan))
+	if dispatch {
+		r.restartDispatch(ctx, matched)
+	}
 	return configMaps.ResourceVersion, nil
 }
 
@@ -288,7 +299,7 @@ func (r *Reconciler) watch(ctx context.Context, resourceVersion string) error {
 }
 
 func (r *Reconciler) reconcileLogged(ctx context.Context) {
-	if _, err := r.reconcile(ctx); err != nil {
+	if _, err := r.reconcileWithDispatch(ctx, true); err != nil {
 		r.logf("dispatcher: reconcile: %v", err)
 	}
 }

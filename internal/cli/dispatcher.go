@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/zon/octoba/internal/dispatcher"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
@@ -35,11 +36,17 @@ func (*DispatcherCmd) Run() error {
 		return err
 	}
 
+	dynamicClient, err := dispatcherDynamicClient()
+	if err != nil {
+		return err
+	}
+
 	configMaps := dispatcher.NewKubernetesClient(kubernetesClient.CoreV1().ConfigMaps(settings.Namespace))
 	reconciler := &dispatcher.Reconciler{
 		Kubernetes: configMaps,
 		States:     configMaps,
 		Stream:     client.JetStream,
+		Workflows:  dispatcher.NewWorkflowClient(dynamicClient),
 		Clock:      dispatcher.SystemClock{},
 		Namespace:  settings.Namespace,
 		StreamName: settings.Stream,
@@ -50,12 +57,9 @@ func (*DispatcherCmd) Run() error {
 }
 
 func dispatcherKubernetesClient() (kubernetes.Interface, error) {
-	config, err := rest.InClusterConfig()
+	config, err := dispatcherRestConfig()
 	if err != nil {
-		config, err = kubernetesConfig("")
-		if err != nil {
-			return nil, fmt.Errorf("load Kubernetes config: %w", err)
-		}
+		return nil, err
 	}
 
 	client, err := kubernetes.NewForConfig(config)
@@ -63,4 +67,28 @@ func dispatcherKubernetesClient() (kubernetes.Interface, error) {
 		return nil, fmt.Errorf("create Kubernetes client: %w", err)
 	}
 	return client, nil
+}
+
+func dispatcherDynamicClient() (dynamic.Interface, error) {
+	config, err := dispatcherRestConfig()
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := dynamic.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create Kubernetes dynamic client: %w", err)
+	}
+	return client, nil
+}
+
+func dispatcherRestConfig() (*rest.Config, error) {
+	config, err := rest.InClusterConfig()
+	if err != nil {
+		config, err = kubernetesConfig("")
+		if err != nil {
+			return nil, fmt.Errorf("load Kubernetes config: %w", err)
+		}
+	}
+	return config, nil
 }

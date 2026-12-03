@@ -33,6 +33,18 @@ type JetStream interface {
 	DeleteConsumer(stream, consumer string, options ...nats.JSOpt) error
 }
 
+// MessageStream is a JetStream client that can pull messages from a consumer.
+type MessageStream interface {
+	JetStream
+	PullSubscribe(subject, durable string, options ...nats.SubOpt) (PullSubscription, error)
+}
+
+// PullSubscription fetches messages from a durable pull consumer.
+type PullSubscription interface {
+	Fetch(batch int, options ...nats.PullOpt) ([]*nats.Msg, error)
+	Unsubscribe() error
+}
+
 // WorkflowCreator creates a Workflow from a WorkflowTemplate.
 type WorkflowCreator interface {
 	CreateWorkflow(ctx context.Context, workflow Workflow) error

@@ -83,6 +83,10 @@ func (j jetStream) DeleteConsumer(stream, consumer string, options ...nats.JSOpt
 	return j.context.DeleteConsumer(stream, consumer, options...)
 }
 
+func (j jetStream) PullSubscribe(subject, durable string, options ...nats.SubOpt) (PullSubscription, error) {
+	return j.context.PullSubscribe(subject, durable, options...)
+}
+
 // KubernetesClient reads dispatcher ConfigMaps through a typed client.
 type KubernetesClient struct {
 	ConfigMaps typedcorev1.ConfigMapInterface
