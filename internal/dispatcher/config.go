@@ -38,6 +38,11 @@ type WorkflowConfig struct {
 	DeadLetter string            `yaml:"deadLetter,omitempty"`
 }
 
+// Triggers reports whether subject at sequence activates the workflow.
+func (w WorkflowConfig) Triggers(subject string, sequence uint64) bool {
+	return subjects.Triggers(w.Patterns, subject, sequence)
+}
+
 func readConfig(configMap *corev1.ConfigMap) (Config, error) {
 	if configMap == nil {
 		return Config{}, fmt.Errorf("dispatcher ConfigMap is nil")
