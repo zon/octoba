@@ -1,9 +1,12 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -12,14 +15,24 @@ import (
 // DefaultOctobaNamespace is used when a config file does not set octobaNamespace.
 const DefaultOctobaNamespace = "octoba"
 
-const maxConfigNameLength = 63
+const (
+	maxConfigNameLength   = 63
+	maxWorkflowNameLength = 63
+	workflowHashLength    = 8
+)
 
 // Config is one parsed .octoba/*.yaml file.
 type Config struct {
-	File            string `yaml:"-"`
-	Name            string `yaml:"-"`
-	Namespace       string `yaml:"namespace"`
-	OctobaNamespace string `yaml:"octobaNamespace"`
+	File            string               `yaml:"-"`
+	Name            string               `yaml:"-"`
+	Namespace       string               `yaml:"namespace"`
+	OctobaNamespace string               `yaml:"octobaNamespace"`
+	Workflows       map[string]*Workflow `yaml:"workflows"`
+}
+
+// Workflow is one subject pattern mapped to a workflow.
+type Workflow struct {
+	Name string `yaml:"name"`
 }
 
 // Set holds every config file found under .octoba.
@@ -81,6 +94,10 @@ func Load(root string) (*Set, error) {
 		set.Configs = append(set.Configs, config)
 	}
 
+	if err := checkWorkflowNames(set); err != nil {
+		return nil, err
+	}
+
 	return set, nil
 }
 
@@ -113,6 +130,123 @@ func loadFile(dir, fileName string) (*Config, error) {
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace
 	}
+	if err := config.resolveWorkflowNames(); err != nil {
+		return nil, err
+	}
 
 	return &config, nil
+}
+
+func (c *Config) resolveWorkflowNames() error {
+	for _, pattern := range workflowPatterns(c.Workflows) {
+		workflow := c.Workflows[pattern]
+		if workflow == nil {
+			workflow = &Workflow{}
+			c.Workflows[pattern] = workflow
+		}
+
+		name, err := c.workflowName(pattern, workflow.Name)
+		if err != nil {
+			return err
+		}
+		workflow.Name = name
+	}
+	return nil
+}
+
+func (c *Config) workflowName(pattern, explicit string) (string, error) {
+	if explicit != "" {
+		return explicitWorkflowName(c.File, pattern, explicit)
+	}
+
+	raw := c.Name + ":" + pattern
+	name := normalizeWorkflowName(c.Name + "-" + pattern)
+	if len(name) > maxWorkflowNameLength {
+		name = truncateWorkflowName(name, raw)
+	}
+	if name == "" {
+		return "", workflowNameError(c.File, pattern, "workflow name is empty after normalization")
+	}
+	return name, nil
+}
+
+func explicitWorkflowName(file, pattern, explicit string) (string, error) {
+	name := normalizeWorkflowName(explicit)
+	if name == "" {
+		return "", workflowNameError(file, pattern, "workflow name is empty after normalization")
+	}
+	if len(name) > maxWorkflowNameLength {
+		return "", workflowNameError(
+			file,
+			pattern,
+			fmt.Sprintf("workflow name %q is longer than %d characters after normalization", name, maxWorkflowNameLength),
+		)
+	}
+	return name, nil
+}
+
+func normalizeWorkflowName(value string) string {
+	var normalized strings.Builder
+	normalized.Grow(len(value))
+
+	for _, char := range strings.ToLower(value) {
+		if (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') {
+			normalized.WriteRune(char)
+			continue
+		}
+		normalized.WriteByte('-')
+	}
+
+	return strings.Trim(normalized.String(), "-")
+}
+
+func truncateWorkflowName(normalized, raw string) string {
+	maxPrefixLength := maxWorkflowNameLength - 1 - workflowHashLength
+	prefix := strings.TrimRight(normalized[:maxPrefixLength], "-")
+	return prefix + "-" + shortHash(raw)
+}
+
+func shortHash(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])[:workflowHashLength]
+}
+
+func checkWorkflowNames(set *Set) error {
+	owners := make(map[string]string)
+	for _, config := range set.Configs {
+		for _, pattern := range workflowPatterns(config.Workflows) {
+			workflow := config.Workflows[pattern]
+			if workflow == nil {
+				continue
+			}
+
+			owner := fmt.Sprintf("%s (%s)", config.File, pattern)
+			if previous, ok := owners[workflow.Name]; ok {
+				return workflowNameError(
+					config.File,
+					pattern,
+					fmt.Sprintf("workflow name %q conflicts with %s; set an explicit name on one workflow", workflow.Name, previous),
+				)
+			}
+			owners[workflow.Name] = owner
+		}
+	}
+	return nil
+}
+
+func workflowPatterns(workflows map[string]*Workflow) []string {
+	patterns := make([]string, 0, len(workflows))
+	for pattern := range workflows {
+		patterns = append(patterns, pattern)
+	}
+	sort.Strings(patterns)
+	return patterns
+}
+
+func workflowNameError(file, pattern, message string) *Error {
+	return &Error{
+		File:    file,
+		Field:   fmt.Sprintf("workflows.%s.name", pattern),
+		Message: message,
+	}
 }

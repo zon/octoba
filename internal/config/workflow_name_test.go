@@ -1,0 +1,181 @@
+package config
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+func TestLoadNormalizesWorkflowName(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "lowercase and separators", raw: "Orders_Created!", want: "orders-created"},
+		{name: "leading and trailing separators", raw: "__Orders.Created__", want: "orders-created"},
+		{name: "already normalized", raw: "orders-created", want: "orders-created"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    name: "+tt.raw+"\n")
+
+			set, err := Load(root)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+
+			if got := set.Configs[0].Workflows["orders.created"].Name; got != tt.want {
+				t.Errorf("workflow name = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsWorkflowNameAtLabelLimit(t *testing.T) {
+	root := t.TempDir()
+	name := strings.Repeat("a", 63) + "!"
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    name: "+name+"\n")
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if got := len(set.Configs[0].Workflows["orders.created"].Name); got != 63 {
+		t.Errorf("workflow name length = %d, want 63", got)
+	}
+}
+
+func TestLoadRejectsWorkflowNameBeyondLabelLimit(t *testing.T) {
+	root := t.TempDir()
+	name := strings.Repeat("a", 64)
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    name: "+name+"\n")
+
+	_, err := Load(root)
+	if err == nil {
+		t.Fatal("Load() error = nil, want an error")
+	}
+
+	var configErr *Error
+	if !errors.As(err, &configErr) {
+		t.Fatalf("Load() error = %T %v, want *Error", err, err)
+	}
+	if configErr.File != ".octoba/orders.yaml" {
+		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+	}
+	if configErr.Field != "workflows.orders.created.name" {
+		t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.name")
+	}
+	if !strings.Contains(err.Error(), "63") {
+		t.Errorf("error %q does not contain %q", err, "63")
+	}
+}
+
+func TestLoadDefaultsWorkflowName(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if got := set.Configs[0].Workflows["orders.created"].Name; got != "orders-orders-created" {
+		t.Errorf("workflow name = %q, want %q", got, "orders-orders-created")
+	}
+}
+
+func TestLoadTruncatesLongDefaultWorkflowName(t *testing.T) {
+	root := t.TempDir()
+	patternA := strings.Repeat("b", 70) + "a"
+	patternB := strings.Repeat("b", 70) + "b"
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  "+patternA+": {}\n  "+patternB+": {}\n")
+
+	first, err := Load(root)
+	if err != nil {
+		t.Fatalf("first Load() error = %v", err)
+	}
+	second, err := Load(root)
+	if err != nil {
+		t.Fatalf("second Load() error = %v", err)
+	}
+
+	nameA := first.Configs[0].Workflows[patternA].Name
+	nameB := first.Configs[0].Workflows[patternB].Name
+	if len(nameA) > 63 {
+		t.Errorf("workflow name length = %d, want at most 63", len(nameA))
+	}
+	if nameA != second.Configs[0].Workflows[patternA].Name {
+		t.Errorf("workflow name is not stable across loads: %q then %q", nameA, second.Configs[0].Workflows[patternA].Name)
+	}
+	if nameA == nameB {
+		t.Errorf("different raw names produced the same workflow name %q", nameA)
+	}
+}
+
+func TestLoadRejectsWorkflowNameCollision(t *testing.T) {
+	tests := []struct {
+		name      string
+		files     map[string]string
+		wantFile  string
+		wantField string
+	}{
+		{
+			name: "explicit names in one file",
+			files: map[string]string{
+				".octoba/orders.yaml": "namespace: shop\nworkflows:\n  orders.created: {name: Shared}\n  orders.shipped: {name: SHARED}\n",
+			},
+			wantFile:  ".octoba/orders.yaml",
+			wantField: "workflows.orders.shipped.name",
+		},
+		{
+			name: "explicit name collides with a default",
+			files: map[string]string{
+				".octoba/orders.yaml": "namespace: shop\nworkflows:\n  orders.created: {command: [run]}\n",
+				".octoba/other.yaml":  "namespace: shop\nworkflows:\n  orders.created: {name: orders-orders-created}\n",
+			},
+			wantFile:  ".octoba/other.yaml",
+			wantField: "workflows.orders.created.name",
+		},
+		{
+			name: "defaults collide after normalization",
+			files: map[string]string{
+				".octoba/orders-a.yaml": "namespace: shop\nworkflows:\n  created: {}\n",
+				".octoba/orders_a.yaml": "namespace: shop\nworkflows:\n  created: {}\n",
+			},
+			wantFile:  ".octoba/orders_a.yaml",
+			wantField: "workflows.created.name",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			for name, contents := range tt.files {
+				writeFile(t, root, name, contents)
+			}
+
+			_, err := Load(root)
+			if err == nil {
+				t.Fatal("Load() error = nil, want an error")
+			}
+
+			var configErr *Error
+			if !errors.As(err, &configErr) {
+				t.Fatalf("Load() error = %T %v, want *Error", err, err)
+			}
+			if configErr.File != tt.wantFile {
+				t.Errorf("error file = %q, want %q", configErr.File, tt.wantFile)
+			}
+			if configErr.Field != tt.wantField {
+				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
+			}
+			if !strings.Contains(err.Error(), "set an explicit name") {
+				t.Errorf("error %q does not tell the user to set an explicit name", err)
+			}
+		})
+	}
+}
