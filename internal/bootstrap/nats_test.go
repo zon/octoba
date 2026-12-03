@@ -10,14 +10,19 @@ import (
 )
 
 type fakeNATS struct {
-	version string
-	stream  *nats.StreamInfo
-	err     error
-	closed  bool
+	version    string
+	maxPayload int64
+	stream     *nats.StreamInfo
+	err        error
+	closed     bool
 }
 
 func (f *fakeNATS) ServerVersion() string {
 	return f.version
+}
+
+func (f *fakeNATS) MaxPayload() int64 {
+	return f.maxPayload
 }
 
 func (f *fakeNATS) StreamInfo(string) (*nats.StreamInfo, error) {

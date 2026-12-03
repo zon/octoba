@@ -19,6 +19,10 @@ func (c *natsConnection) ServerVersion() string {
 	return c.conn.ConnectedServerVersion()
 }
 
+func (c *natsConnection) MaxPayload() int64 {
+	return c.conn.MaxPayload()
+}
+
 func (c *natsConnection) StreamInfo(name string) (*nats.StreamInfo, error) {
 	return c.jetstream.StreamInfo(name)
 }

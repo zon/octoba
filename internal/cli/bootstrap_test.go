@@ -10,6 +10,7 @@ import (
 	"github.com/alecthomas/kong"
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/bootstrap"
+	"go.yaml.in/yaml/v3"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -369,6 +370,129 @@ func TestBootstrapValidatesNATS(t *testing.T) {
 	}
 }
 
+func TestBootstrapCreatesClusterConfigMap(t *testing.T) {
+	tests := []struct {
+		name        string
+		namespace   string
+		data        map[string][]byte
+		maxPayload  int64
+		requested   *resource.Quantity
+		wantAuth    string
+		wantTLS     bool
+		wantPayload string
+	}{
+		{
+			name:        "defaults to the server payload",
+			namespace:   "octoba",
+			data:        map[string][]byte{"username": []byte("octoba"), "password": []byte("secret"), "ca.crt": []byte("ca")},
+			maxPayload:  1048576,
+			wantAuth:    "basic",
+			wantTLS:     true,
+			wantPayload: "1Mi",
+		},
+		{
+			name:        "custom namespace and requested payload",
+			namespace:   "flows",
+			data:        map[string][]byte{"token": []byte("secret")},
+			maxPayload:  1048576,
+			requested:   quantity("512k"),
+			wantAuth:    "token",
+			wantPayload: "512k",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: tt.namespace},
+				Data:       tt.data,
+			}
+			client := fake.NewSimpleClientset(secret)
+			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+				return &cliFakeNATS{version: "2.10.0", stream: validStream(), maxPayload: tt.maxPayload}, nil
+			}
+			options := bootstrapOptions{
+				Namespace:        tt.namespace,
+				NATSURL:          "nats://nats.octoba.svc:4222",
+				NATSSecret:       "nats",
+				NATSStream:       "octoba",
+				NATSMaxPayload:   tt.requested,
+				DispatchAttempts: 5,
+				DispatchTimeout:  time.Hour,
+				WorkflowTTL:      168 * time.Hour,
+			}
+
+			if err := bootstrapClusterWith(context.Background(), client, connect, options); err != nil {
+				t.Fatalf("bootstrapClusterWith() error = %v", err)
+			}
+
+			configMap, err := client.CoreV1().ConfigMaps(tt.namespace).Get(context.Background(), "cluster", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get cluster ConfigMap: %v", err)
+			}
+			var rendered struct {
+				NATS struct {
+					URL    string `yaml:"url"`
+					Secret string `yaml:"secret"`
+					Auth   string `yaml:"auth"`
+					TLS    bool   `yaml:"tls"`
+					Stream string `yaml:"stream"`
+				} `yaml:"nats"`
+				Limits struct {
+					NATSPayload      string `yaml:"natsPayload"`
+					DispatchAttempts int    `yaml:"dispatchAttempts"`
+					DispatchTimeout  string `yaml:"dispatchTimeout"`
+					WorkflowTTL      string `yaml:"workflowTTL"`
+				} `yaml:"limits"`
+			}
+			if err := yaml.Unmarshal([]byte(configMap.Data["cluster.yaml"]), &rendered); err != nil {
+				t.Fatalf("decode cluster.yaml: %v", err)
+			}
+
+			if rendered.NATS.URL != options.NATSURL {
+				t.Errorf("nats.url = %q, want %q", rendered.NATS.URL, options.NATSURL)
+			}
+			if rendered.NATS.Secret != options.NATSSecret {
+				t.Errorf("nats.secret = %q, want %q", rendered.NATS.Secret, options.NATSSecret)
+			}
+			if rendered.NATS.Stream != options.NATSStream {
+				t.Errorf("nats.stream = %q, want %q", rendered.NATS.Stream, options.NATSStream)
+			}
+			if rendered.NATS.Auth != tt.wantAuth {
+				t.Errorf("nats.auth = %q, want %q", rendered.NATS.Auth, tt.wantAuth)
+			}
+			if rendered.NATS.TLS != tt.wantTLS {
+				t.Errorf("nats.tls = %v, want %v", rendered.NATS.TLS, tt.wantTLS)
+			}
+			gotPayload, err := resource.ParseQuantity(rendered.Limits.NATSPayload)
+			if err != nil {
+				t.Fatalf("parse limits.natsPayload %q: %v", rendered.Limits.NATSPayload, err)
+			}
+			wantPayload := resource.MustParse(tt.wantPayload)
+			if gotPayload.Cmp(wantPayload) != 0 {
+				t.Errorf("limits.natsPayload = %s, want %s", gotPayload.String(), wantPayload.String())
+			}
+			if rendered.Limits.DispatchAttempts != options.DispatchAttempts {
+				t.Errorf("limits.dispatchAttempts = %d, want %d", rendered.Limits.DispatchAttempts, options.DispatchAttempts)
+			}
+			gotTimeout, err := time.ParseDuration(rendered.Limits.DispatchTimeout)
+			if err != nil {
+				t.Fatalf("parse limits.dispatchTimeout %q: %v", rendered.Limits.DispatchTimeout, err)
+			}
+			if gotTimeout != options.DispatchTimeout {
+				t.Errorf("limits.dispatchTimeout = %s, want %s", gotTimeout, options.DispatchTimeout)
+			}
+			gotTTL, err := time.ParseDuration(rendered.Limits.WorkflowTTL)
+			if err != nil {
+				t.Fatalf("parse limits.workflowTTL %q: %v", rendered.Limits.WorkflowTTL, err)
+			}
+			if gotTTL != options.WorkflowTTL {
+				t.Errorf("limits.workflowTTL = %s, want %s", gotTTL, options.WorkflowTTL)
+			}
+		})
+	}
+}
+
 func validStream() *nats.StreamInfo {
 	return &nats.StreamInfo{Config: nats.StreamConfig{
 		Name:       "octoba",
@@ -379,13 +503,18 @@ func validStream() *nats.StreamInfo {
 }
 
 type cliFakeNATS struct {
-	version string
-	stream  *nats.StreamInfo
-	err     error
+	version    string
+	maxPayload int64
+	stream     *nats.StreamInfo
+	err        error
 }
 
 func (f *cliFakeNATS) ServerVersion() string {
 	return f.version
+}
+
+func (f *cliFakeNATS) MaxPayload() int64 {
+	return f.maxPayload
 }
 
 func (f *cliFakeNATS) StreamInfo(string) (*nats.StreamInfo, error) {
