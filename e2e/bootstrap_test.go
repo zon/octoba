@@ -109,6 +109,10 @@ func TestMain(m *testing.M) {
 	e2eCluster, err = ensureCluster()
 	if err != nil {
 		e2eSetupError = err.Error()
+	} else if err := ensureImages(e2eCluster, root); err != nil {
+		fmt.Fprintf(os.Stderr, "prepare end-to-end images: %v\n", err)
+		cleanupCluster(e2eCluster)
+		os.Exit(1)
 	}
 
 	code := m.Run()
@@ -143,10 +147,10 @@ func TestBootstrapOnKind(t *testing.T) {
 			attempts:        "5",
 			dispatchTimeout: "1h",
 			workflowTTL:     "168h",
-			image:           "ghcr.io/zon/octoba:1.0.0",
+			image:           e2eReleaseImage.String(),
 		}
 
-		runBootstrap(t, bootstrapArgs(expectation, first, "ghcr.io/zon/octoba", "1.0.0"))
+		runBootstrap(t, bootstrapArgs(expectation, first, e2eReleaseImage.repository, e2eReleaseImage.tag))
 
 		assertSharedResources(t, ctx, expectation)
 		assertUnmanagedConfigMap(t, ctx, unmanaged)
@@ -173,10 +177,10 @@ func TestBootstrapOnKind(t *testing.T) {
 			attempts:        "5",
 			dispatchTimeout: "1h",
 			workflowTTL:     "168h",
-			image:           "ghcr.io/zon/octoba:1.0.0",
+			image:           e2eReleaseImage.String(),
 		}
 
-		runBootstrap(t, bootstrapArgs(initial, first, "ghcr.io/zon/octoba", "1.0.0"))
+		runBootstrap(t, bootstrapArgs(initial, first, e2eReleaseImage.repository, e2eReleaseImage.tag))
 		assertSharedResources(t, ctx, initial)
 		markResourcesStale(t, ctx, namespace)
 
@@ -185,6 +189,7 @@ func TestBootstrapOnKind(t *testing.T) {
 		createSecret(t, ctx, namespace, "nats-renewed", map[string][]byte{
 			"token": []byte("renewed-secret"),
 		})
+		renewedImage := e2eReleaseImage.withTag(e2eReleaseImage.tag + "-renewed")
 		renewed := expectedBootstrap{
 			namespace:       namespace,
 			natsURL:         second.url,
@@ -195,10 +200,10 @@ func TestBootstrapOnKind(t *testing.T) {
 			attempts:        "3",
 			dispatchTimeout: "30m",
 			workflowTTL:     "24h",
-			image:           "ghcr.io/zon/octoba:2.0.0",
+			image:           renewedImage.String(),
 		}
 
-		args := bootstrapArgs(renewed, second, "ghcr.io/zon/octoba", "2.0.0")
+		args := bootstrapArgs(renewed, second, renewedImage.repository, renewedImage.tag)
 		args = append(args, "--nats-max-payload", "512K")
 		runBootstrap(t, args)
 
@@ -220,18 +225,24 @@ func newTestNamespace(t *testing.T, ctx context.Context) string {
 }
 
 func ensureCluster() (cluster, error) {
-	existing, err := existingCluster()
-	if err == nil {
+	contextName := os.Getenv("OCTOBA_E2E_CONTEXT")
+	if contextName != "" {
+		existing, err := existingCluster()
+		if err != nil {
+			return cluster{}, fmt.Errorf("connect to Kubernetes context %q: %w", contextName, err)
+		}
 		return existing, nil
 	}
-	if os.Getenv("KUBECONFIG") != "" || os.Getenv("OCTOBA_E2E_CONTEXT") != "" {
-		return cluster{}, fmt.Errorf("connect to Kubernetes: %w", err)
+
+	if _, err := exec.LookPath("kind"); err == nil {
+		return createKindCluster()
 	}
 
-	if _, lookErr := exec.LookPath("kind"); lookErr != nil {
+	existing, err := existingCluster()
+	if err != nil {
 		return cluster{}, fmt.Errorf("connect to Kubernetes: %v; kind not found", err)
 	}
-	return createKindCluster()
+	return existing, nil
 }
 
 func existingCluster() (cluster, error) {
@@ -240,10 +251,17 @@ func existingCluster() (cluster, error) {
 	if contextName != "" {
 		overrides.CurrentContext = contextName
 	}
-	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+	clientConfig := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(),
 		overrides,
-	).ClientConfig()
+	)
+	if contextName == "" {
+		raw, err := clientConfig.RawConfig()
+		if err == nil {
+			contextName = raw.CurrentContext
+		}
+	}
+	config, err := clientConfig.ClientConfig()
 	if err != nil {
 		return cluster{}, err
 	}
@@ -261,7 +279,20 @@ func existingCluster() (cluster, error) {
 	if _, err := client.CoreV1().Namespaces().List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
 		return cluster{}, err
 	}
-	return cluster{client: client, dynamic: dynamicClient, kubeconfig: os.Getenv("KUBECONFIG"), context: contextName}, nil
+	return cluster{
+		client:     client,
+		dynamic:    dynamicClient,
+		kubeconfig: os.Getenv("KUBECONFIG"),
+		context:    contextName,
+		kindName:   kindClusterName(contextName),
+	}, nil
+}
+
+func kindClusterName(contextName string) string {
+	if !strings.HasPrefix(contextName, "kind-") {
+		return ""
+	}
+	return strings.TrimPrefix(contextName, "kind-")
 }
 
 func createKindCluster() (cluster, error) {

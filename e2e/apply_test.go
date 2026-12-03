@@ -65,9 +65,9 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 		attempts:        "5",
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
-		image:           "ghcr.io/zon/octoba:1.0.0",
+		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, "ghcr.io/zon/octoba", "1.0.0"))
+	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
 	ensureWorkflowTemplateCRD(t, ctx)
 
 	root := t.TempDir()
@@ -148,8 +148,8 @@ func writeRepositoryApplyFixture(t *testing.T, root, workflowNamespace, octobaNa
 	contents := fmt.Sprintf(`namespace: %s
 octobaNamespace: %s
 image:
-  repository: ghcr.io/zon/orders
-  tag: "1.0.0"
+  repository: %s
+  tag: %q
 workflows:
   orders.created:
     name: orders-created
@@ -157,7 +157,7 @@ workflows:
   orders.reviewed:
     name: orders-reviewed
     command: [run]
-`, workflowNamespace, octobaNamespace)
+`, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag)
 
 	dir := filepath.Join(root, ".octoba")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -240,6 +240,9 @@ func assertRepositoryApplyWorkflowTemplate(t *testing.T, template *unstructured.
 	container, ok := step["container"].(map[string]interface{})
 	if !ok {
 		t.Fatalf("WorkflowTemplate %q has no container", template.GetName())
+	}
+	if image, _ := container["image"].(string); image != e2eWorkImage.String() {
+		t.Errorf("WorkflowTemplate %q image = %q, want %q", template.GetName(), image, e2eWorkImage.String())
 	}
 	command, ok := container["command"].([]interface{})
 	if !ok || len(command) != 2 || command[0] != "octoba" || command[1] != "work" {

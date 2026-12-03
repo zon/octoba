@@ -49,9 +49,9 @@ func TestWorkOnKind(t *testing.T) {
 		attempts:        "5",
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
-		image:           "ghcr.io/zon/octoba:1.0.0",
+		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, "ghcr.io/zon/octoba", "1.0.0"))
+	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
 	ensureWorkflowTemplateCRD(t, ctx)
 
 	outputFile := filepath.Join(t.TempDir(), "orders-processed.json")
@@ -148,8 +148,8 @@ func writeWorkE2EFixture(t *testing.T, root, workflowNamespace, octobaNamespace,
 	contents := fmt.Sprintf(`namespace: %s
 octobaNamespace: %s
 image:
-  repository: ghcr.io/zon/orders
-  tag: "1.0.0"
+  repository: %s
+  tag: %q
 workflows:
   orders.created:
     name: orders-created
@@ -160,7 +160,7 @@ workflows:
     out:
       - subject: orders.processed
         file: %q
-`, workflowNamespace, octobaNamespace, outputFile)
+`, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag, outputFile)
 
 	dir := filepath.Join(root, ".octoba")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
