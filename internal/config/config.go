@@ -54,6 +54,8 @@ type Workflow struct {
 	TTL          string        `yaml:"ttl"`
 	EffectiveTTL time.Duration `yaml:"-"`
 	Out          []Output      `yaml:"out"`
+
+	deadLetterSet bool
 }
 
 // Set holds every config file found under .octoba.
@@ -220,6 +222,9 @@ func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
 	if err := validateImage(c.Image, c.File, "image"); err != nil {
 		return err
 	}
+	if err := c.validateTopLevelDeadLetter(); err != nil {
+		return err
+	}
 
 	for _, pattern := range workflowPatterns(c.Workflows) {
 		if err := c.validateWorkflow(pattern, c.Workflows[pattern], workflowTTL); err != nil {
@@ -253,6 +258,10 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 		return &Error{File: c.File, Field: field("ttl"), Message: err.Error()}
 	}
 	workflow.EffectiveTTL = ttl
+
+	if err := c.validateWorkflowDeadLetter(pattern, workflow); err != nil {
+		return err
+	}
 
 	return c.validateOutputs(pattern, workflow)
 }

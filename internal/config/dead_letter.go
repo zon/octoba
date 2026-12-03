@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/zon/octoba/internal/subjects"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -21,10 +23,11 @@ func (d *DeadLetter) UnmarshalYAML(value *yaml.Node) error {
 			return err
 		}
 		d.Subject = subject
+		d.Attempts = 1
 		return nil
 	case yaml.MappingNode:
 		type deadLetter DeadLetter
-		var parsed deadLetter
+		parsed := deadLetter{Attempts: 1}
 		if err := value.Decode(&parsed); err != nil {
 			return err
 		}
@@ -33,4 +36,90 @@ func (d *DeadLetter) UnmarshalYAML(value *yaml.Node) error {
 	default:
 		return fmt.Errorf("deadLetter must be a subject string or an object")
 	}
+}
+
+// UnmarshalYAML records whether a workflow sets deadLetter, so an explicit null
+// can disable the top-level default while an omitted value inherits it.
+func (w *Workflow) UnmarshalYAML(value *yaml.Node) error {
+	type workflow Workflow
+	var parsed workflow
+	if err := value.Decode(&parsed); err != nil {
+		return err
+	}
+	*w = Workflow(parsed)
+	w.deadLetterSet = hasMappingKey(value, "deadLetter")
+	return nil
+}
+
+func hasMappingKey(value *yaml.Node, key string) bool {
+	if value.Kind != yaml.MappingNode {
+		return false
+	}
+	for index := 0; index+1 < len(value.Content); index += 2 {
+		if value.Content[index].Value == key {
+			return true
+		}
+	}
+	return false
+}
+
+func (c *Config) validateTopLevelDeadLetter() error {
+	if c.DeadLetter == nil {
+		return nil
+	}
+	return validateDeadLetter(c.DeadLetter, c.File, "deadLetter")
+}
+
+func (c *Config) validateWorkflowDeadLetter(pattern string, workflow *Workflow) error {
+	if !workflow.deadLetterSet && workflow.DeadLetter == nil {
+		workflow.DeadLetter = c.DeadLetter
+	}
+	if workflow.DeadLetter == nil {
+		return nil
+	}
+
+	field := fmt.Sprintf("workflows.%s.deadLetter", pattern)
+	if err := validateDeadLetter(workflow.DeadLetter, c.File, field); err != nil {
+		return err
+	}
+
+	for _, trigger := range workflow.Subjects {
+		if !subjects.Match(trigger, workflow.DeadLetter.Subject) {
+			continue
+		}
+		return &Error{
+			File:  c.File,
+			Field: field + ".subject",
+			Message: fmt.Sprintf(
+				"dead-letter subject %q matches workflow trigger %q",
+				workflow.DeadLetter.Subject,
+				trigger,
+			),
+		}
+	}
+	return nil
+}
+
+func validateDeadLetter(deadLetter *DeadLetter, file, field string) error {
+	if deadLetter.Subject == "" {
+		return &Error{File: file, Field: field + ".subject", Message: "required"}
+	}
+	if strings.ContainsAny(deadLetter.Subject, "*>") {
+		return &Error{
+			File:    file,
+			Field:   field + ".subject",
+			Message: fmt.Sprintf("dead-letter subject %q must be literal", deadLetter.Subject),
+		}
+	}
+	if err := subjects.ValidatePattern(deadLetter.Subject); err != nil {
+		return &Error{File: file, Field: field + ".subject", Message: err.Error()}
+	}
+	if deadLetter.Attempts < 1 {
+		return &Error{
+			File:    file,
+			Field:   field + ".attempts",
+			Message: fmt.Sprintf("attempts must be 1 or more, got %d", deadLetter.Attempts),
+		}
+	}
+	return nil
 }
