@@ -1,0 +1,90 @@
+package work
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestLoadConfig(t *testing.T) {
+	path := writeConfig(t, `
+command: [run, "{{body.order}}"]
+args: ["{{header.tenant}}"]
+attempts: 3
+deadLetter:
+  subject: orders.failed
+  attempts: 3
+out:
+  - subject: review.created
+    default: "{{subject}}"
+`)
+
+	work, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+
+	if strings.Join(work.Command, ",") != `run,{{body.order}}` {
+		t.Errorf("Command = %v", work.Command)
+	}
+	if strings.Join(work.Args, ",") != "{{header.tenant}}" {
+		t.Errorf("Args = %v", work.Args)
+	}
+	if work.Attempts != 3 {
+		t.Errorf("Attempts = %d, want 3", work.Attempts)
+	}
+	if work.DeadLetter == nil || work.DeadLetter.Subject != "orders.failed" {
+		t.Errorf("DeadLetter = %+v", work.DeadLetter)
+	}
+	if len(work.Out) != 1 || work.Out[0].Subject != "review.created" {
+		t.Fatalf("Out = %+v", work.Out)
+	}
+	if work.Out[0].Default != "{{subject}}" {
+		t.Errorf("Out[0].Default = %q", work.Out[0].Default)
+	}
+}
+
+func TestLoadConfigErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		content string
+		want    string
+	}{
+		{
+			name: "missing file",
+			path: filepath.Join(t.TempDir(), "missing.yaml"),
+			want: "read work ConfigMap",
+		},
+		{
+			name:    "invalid YAML",
+			content: "[",
+			want:    "parse work ConfigMap",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := tt.path
+			if path == "" {
+				path = writeConfig(t, tt.content)
+			}
+
+			_, err := LoadConfig(path)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("LoadConfig() error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func writeConfig(t *testing.T, content string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "work.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write work config: %v", err)
+	}
+	return path
+}

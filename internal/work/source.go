@@ -1,0 +1,169 @@
+package work
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/nats-io/nats.go"
+)
+
+// Args are the source message values the Workflow passes to a work step.
+type Args struct {
+	Stream    string
+	Epoch     string
+	Sequence  uint64
+	Subject   string
+	Namespace string
+	Name      string
+	Retry     int
+}
+
+// Source is the fetched source message and its stream epoch.
+type Source struct {
+	Stream   string
+	Epoch    string
+	Subject  string
+	Sequence uint64
+	Headers  nats.Header
+	Body     []byte
+	Created  time.Time
+}
+
+// Input is one file a work step writes before it runs.
+type Input struct {
+	Path string
+	Data []byte
+}
+
+// Plan is the input a work step writes before it runs.
+type Plan struct {
+	Args     Args
+	Config   Config
+	Settings Settings
+	Source   Source
+	Inputs   []Input
+}
+
+// InputFailure reports that the source message could not be used.
+type InputFailure struct {
+	Err error
+}
+
+// Error returns the input failure text.
+func (e *InputFailure) Error() string {
+	if e == nil || e.Err == nil {
+		return "work input failed"
+	}
+	return e.Err.Error()
+}
+
+// Unwrap returns the underlying input failure.
+func (e *InputFailure) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+// ExitCode is 3 because Argo does not retry a missing or stale source message.
+func (e *InputFailure) ExitCode() int {
+	return 3
+}
+
+func inputFailure(format string, values ...any) error {
+	return &InputFailure{Err: fmt.Errorf(format, values...)}
+}
+
+// FetchSource reads the source message and the live stream creation time.
+func FetchSource(ctx context.Context, jetstream JetStream, args Args) (Source, error) {
+	if jetstream == nil {
+		return Source{}, inputFailure("fetch message %d from stream %q: JetStream client is nil", args.Sequence, args.Stream)
+	}
+
+	message, err := jetstream.GetMsg(args.Stream, args.Sequence, nats.Context(ctx))
+	if err != nil {
+		return Source{}, inputFailure("fetch message %d from stream %q: %w", args.Sequence, args.Stream, err)
+	}
+	if message == nil {
+		return Source{}, inputFailure("fetch message %d from stream %q: message not found", args.Sequence, args.Stream)
+	}
+
+	info, err := jetstream.StreamInfo(args.Stream, nats.Context(ctx))
+	if err != nil {
+		return Source{}, inputFailure("read stream %q: %w", args.Stream, err)
+	}
+	if info == nil {
+		return Source{}, inputFailure("read stream %q: no stream info", args.Stream)
+	}
+
+	return Source{
+		Stream:   args.Stream,
+		Epoch:    args.Epoch,
+		Subject:  args.Subject,
+		Sequence: args.Sequence,
+		Headers:  sourceHeaders(message.Header),
+		Body:     append([]byte(nil), message.Data...),
+		Created:  info.Created,
+	}, nil
+}
+
+func sourceHeaders(headers nats.Header) nats.Header {
+	source := make(nats.Header, len(headers))
+	for key, values := range headers {
+		if strings.HasPrefix(strings.ToLower(key), "nats-") {
+			continue
+		}
+		source[key] = append([]string(nil), values...)
+	}
+	return source
+}
+
+// BuildPlan checks the stream epoch and prepares the input files.
+func BuildPlan(args Args, work Config, settings Settings, source Source, inputDir string) (*Plan, error) {
+	if !sameStreamEpoch(args.Epoch, source.Created) {
+		return nil, inputFailure(
+			"stream %q epoch %q does not match the live stream creation time %q",
+			args.Stream,
+			args.Epoch,
+			source.Created.UTC().Format(time.RFC3339),
+		)
+	}
+
+	if inputDir == "" {
+		inputDir = InputDir
+	}
+	headers, err := json.Marshal(sourceHeaders(source.Headers))
+	if err != nil {
+		return nil, fmt.Errorf("encode message headers: %w", err)
+	}
+
+	return &Plan{
+		Args:     args,
+		Config:   work,
+		Settings: settings,
+		Source:   source,
+		Inputs: []Input{
+			{Path: filepath.Join(inputDir, bodyFileName), Data: append([]byte(nil), source.Body...)},
+			{Path: filepath.Join(inputDir, headersFileName), Data: headers},
+		},
+	}, nil
+}
+
+func sameStreamEpoch(recorded string, created time.Time) bool {
+	parsed, err := time.Parse(time.RFC3339, recorded)
+	if err != nil {
+		return false
+	}
+	return parsed.UTC().Format(time.RFC3339) == created.UTC().Format(time.RFC3339)
+}
+
+// InputExitCode reports whether an error is a source input failure.
+func InputExitCode(err error) bool {
+	var failure *InputFailure
+	return errors.As(err, &failure)
+}
