@@ -57,9 +57,9 @@ func TestWebhooksOnKind(t *testing.T) {
 		attempts:        "5",
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
-		image:           "ghcr.io/zon/octoba:1.0.0",
+		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, "ghcr.io/zon/octoba", "1.0.0"))
+	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
 
 	createWebhooksTLSSecret(t, ctx, namespace, webhooksE2ETLSSecret)
 	createSecret(t, ctx, namespace, webhooksE2ERepoSecret, map[string][]byte{
@@ -75,8 +75,8 @@ func TestWebhooksOnKind(t *testing.T) {
 	args := []string{
 		"webhooks", configPath,
 		"--namespace", namespace,
-		"--image-repository", "ghcr.io/zon/octoba",
-		"--image-tag", "1.0.0",
+		"--image-repository", e2eReleaseImage.repository,
+		"--image-tag", e2eReleaseImage.tag,
 	}
 	if e2eCluster.context != "" {
 		args = append(args, "--context", e2eCluster.context)

@@ -35,29 +35,18 @@ func TestApplyFlags(t *testing.T) {
 		want applyOptions
 	}{
 		{
-			name: "required flags",
-			args: []string{
-				"--image-repository", "ghcr.io/zon/octoba",
-				"--image-tag", "1.0.0",
-			},
-			want: applyOptions{
-				ImageRepository: "ghcr.io/zon/octoba",
-				ImageTag:        "1.0.0",
-			},
+			name: "no flags",
+			want: applyOptions{},
 		},
 		{
 			name: "every flag",
 			args: []string{
 				"--context", "kind-test",
 				"--repo", "github.com/zon/octoba",
-				"--image-repository", "ghcr.io/zon/octoba",
-				"--image-tag", "2.0.0",
 			},
 			want: applyOptions{
-				Context:         "kind-test",
-				Repo:            "github.com/zon/octoba",
-				ImageRepository: "ghcr.io/zon/octoba",
-				ImageTag:        "2.0.0",
+				Context: "kind-test",
+				Repo:    "github.com/zon/octoba",
 			},
 		},
 	}
@@ -75,10 +64,7 @@ func TestApplyFlags(t *testing.T) {
 				t.Fatalf("Parse(%v) error = %v", args, err)
 			}
 
-			got, err := app.Apply.options()
-			if err != nil {
-				t.Fatalf("options() error = %v", err)
-			}
+			got := app.Apply.options()
 			if got != tt.want {
 				t.Errorf("options() = %+v, want %+v", got, tt.want)
 			}
@@ -97,11 +83,17 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 	for _, flag := range []string{
 		"--context",
 		"--repo",
-		"--image-repository",
-		"--image-tag",
 	} {
 		if !strings.Contains(stdout.String(), flag) {
 			t.Errorf("apply help does not list %q:\n%s", flag, stdout.String())
+		}
+	}
+	for _, flag := range []string{
+		"--image-repository",
+		"--image-tag",
+	} {
+		if strings.Contains(stdout.String(), flag) {
+			t.Errorf("apply help lists removed flag %q:\n%s", flag, stdout.String())
 		}
 	}
 	if stderr.Len() != 0 {
@@ -109,30 +101,20 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 	}
 }
 
-func TestApplyFlagErrors(t *testing.T) {
+func TestApplyRejectsRemovedImageFlags(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
 		flag string
 	}{
 		{
-			name: "missing image repository",
-			args: []string{"--image-tag", "1.0.0"},
-			flag: "--image-repository",
-		},
-		{
-			name: "missing image tag",
+			name: "image repository",
 			args: []string{"--image-repository", "ghcr.io/zon/octoba"},
-			flag: "--image-tag",
-		},
-		{
-			name: "blank image repository",
-			args: []string{"--image-repository=", "--image-tag", "1.0.0"},
 			flag: "--image-repository",
 		},
 		{
-			name: "blank image tag",
-			args: []string{"--image-repository", "ghcr.io/zon/octoba", "--image-tag="},
+			name: "image tag",
+			args: []string{"--image-tag", "1.0.0"},
 			flag: "--image-tag",
 		},
 	}
@@ -153,42 +135,6 @@ func TestApplyFlagErrors(t *testing.T) {
 	}
 }
 
-func TestApplyMissingImageFlagChangesNothing(t *testing.T) {
-	tests := []struct {
-		name    string
-		options applyOptions
-		flag    string
-	}{
-		{
-			name:    "missing repository",
-			options: applyOptions{ImageTag: "1.0.0"},
-			flag:    "--image-repository",
-		},
-		{
-			name:    "missing tag",
-			options: applyOptions{ImageRepository: "ghcr.io/zon/octoba"},
-			flag:    "--image-tag",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			command := ApplyCmd{
-				Context:         tt.options.Context,
-				Repo:            tt.options.Repo,
-				ImageRepository: tt.options.ImageRepository,
-				ImageTag:        tt.options.ImageTag,
-			}
-
-			_, err := command.options()
-
-			if err == nil || !strings.Contains(err.Error(), tt.flag) {
-				t.Fatalf("options() error = %v, want it to name %q", err, tt.flag)
-			}
-		})
-	}
-}
-
 func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
@@ -200,11 +146,7 @@ func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
 		return stream, nil
 	}
-	options := applyOptions{
-		Repo:            "github.com/zon/orders",
-		ImageRepository: "ghcr.io/zon/octoba",
-		ImageTag:        "1.0.0",
-	}
+	options := applyOptions{Repo: "github.com/zon/orders"}
 
 	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
 	if err != nil {
@@ -270,7 +212,7 @@ func TestApplyMissingClusterConfig(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nworkflows:\n  orders.created:\n    command: [run]\n")
 	client := fake.NewSimpleClientset()
-	options := applyOptions{ImageRepository: "ghcr.io/zon/octoba", ImageTag: "1.0.0"}
+	options := applyOptions{}
 
 	err := applyRepositoryAt(context.Background(), client, root, options)
 
@@ -290,7 +232,7 @@ func TestApplyInvalidConfigChangesNothing(t *testing.T) {
 	writeApplyFile(t, root, ".octoba/broken.yaml", "namespace: orders\nworkflows:\n  orders.created:\n    args: [run]\n")
 
 	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"))
-	options := applyOptions{ImageRepository: "ghcr.io/zon/octoba", ImageTag: "1.0.0"}
+	options := applyOptions{}
 
 	err := applyRepositoryAt(context.Background(), client, root, options)
 
@@ -321,7 +263,7 @@ func TestApplyInvalidClusterConfigChangesNothing(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: bootstrap.ConfigMapName, Namespace: "octoba"},
 		Data:       map[string]string{bootstrap.ConfigMapKey: "nats: [unclosed\n"},
 	})
-	options := applyOptions{ImageRepository: "ghcr.io/zon/octoba", ImageTag: "1.0.0"}
+	options := applyOptions{}
 
 	err := applyRepositoryAt(context.Background(), client, root, options)
 

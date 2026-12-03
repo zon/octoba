@@ -32,14 +32,48 @@ var (
 	applyIntegrationNames   atomic.Uint64
 )
 
+const workflowTemplateCRD = `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: workflowtemplates.argoproj.io
+spec:
+  group: argoproj.io
+  names:
+    kind: WorkflowTemplate
+    listKind: WorkflowTemplateList
+    plural: workflowtemplates
+    singular: workflowtemplate
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          x-kubernetes-preserve-unknown-fields: true
+`
+
 func TestMain(m *testing.M) {
+	crdDir, err := os.MkdirTemp("", "octoba-apply-crds-")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "create CRD directory: %v\n", err)
+		os.Exit(1)
+	}
+	if err := os.WriteFile(filepath.Join(crdDir, "workflowtemplates.argoproj.io.yaml"), []byte(workflowTemplateCRD), 0o600); err != nil {
+		fmt.Fprintf(os.Stderr, "write WorkflowTemplate CRD: %v\n", err)
+		_ = os.RemoveAll(crdDir)
+		os.Exit(1)
+	}
+
 	testEnv := &envtest.Environment{
-		CRDDirectoryPaths:     []string{filepath.Join("testdata", "crds")},
+		CRDDirectoryPaths:     []string{crdDir},
 		ErrorIfCRDPathMissing: true,
 	}
 	config, err := testEnv.Start()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "start envtest: %v\nSet KUBEBUILDER_ASSETS to the envtest binaries.\n", err)
+		_ = os.RemoveAll(crdDir)
 		os.Exit(1)
 	}
 
@@ -47,12 +81,14 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create Kubernetes client: %v\n", err)
 		_ = testEnv.Stop()
+		_ = os.RemoveAll(crdDir)
 		os.Exit(1)
 	}
 	applyIntegrationDynamic, err = dynamic.NewForConfig(config)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "create dynamic Kubernetes client: %v\n", err)
 		_ = testEnv.Stop()
+		_ = os.RemoveAll(crdDir)
 		os.Exit(1)
 	}
 
@@ -61,6 +97,7 @@ func TestMain(m *testing.M) {
 	if err := testEnv.Stop(); err != nil {
 		fmt.Fprintf(os.Stderr, "stop envtest: %v\n", err)
 	}
+	_ = os.RemoveAll(crdDir)
 	os.Exit(code)
 }
 
@@ -95,6 +132,7 @@ func TestApplyIntegration(t *testing.T) {
 
 		existing := env.existing(t)
 		assertApplyIntegrationLabels(t, existing, env.identity, "orders")
+		assertApplyIntegrationWorkflowTemplate(t, existing, "orders-created")
 		assertApplyIntegrationKeys(t, existing, []string{
 			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
@@ -343,12 +381,10 @@ func (e *applyIntegrationEnv) loadSet(t *testing.T) *config.Set {
 
 func (e *applyIntegrationEnv) inputs(set *config.Set) ApplyInputs {
 	return ApplyInputs{
-		Set:             set,
-		Identity:        e.identity,
-		Cluster:         e.cluster,
-		Secret:          e.secret,
-		ImageRepository: "ghcr.io/zon/octoba",
-		ImageTag:        "1.0.0",
+		Set:      set,
+		Identity: e.identity,
+		Cluster:  e.cluster,
+		Secret:   e.secret,
 	}
 }
 
@@ -757,6 +793,31 @@ func assertApplyIntegrationSubjects(t *testing.T, got, want []string) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("stream subjects = %v, want %v", got, want)
 	}
+}
+
+func assertApplyIntegrationWorkflowTemplate(t *testing.T, existing ExistingResources, name string) {
+	t.Helper()
+
+	for _, template := range existing.WorkflowTemplates {
+		if template.Name != name {
+			continue
+		}
+		if len(template.Spec.Templates) != 1 {
+			t.Fatalf("WorkflowTemplate %q has %d templates, want 1", name, len(template.Spec.Templates))
+		}
+		step := template.Spec.Templates[0]
+		if step.Container == nil {
+			t.Fatalf("WorkflowTemplate %q has no container", name)
+		}
+		if got := step.Container.Image; got != "ghcr.io/zon/work:1.0.0" {
+			t.Errorf("WorkflowTemplate %q image = %q, want ghcr.io/zon/work:1.0.0", name, got)
+		}
+		if got := strings.Join(step.Container.Command, " "); got != "octoba work" {
+			t.Errorf("WorkflowTemplate %q command = %q, want octoba work", name, got)
+		}
+		return
+	}
+	t.Errorf("WorkflowTemplate %q not found", name)
 }
 
 func assertApplyIntegrationWorkCommand(t *testing.T, namespace, name string, want []string) {

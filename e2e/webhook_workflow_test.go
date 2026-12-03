@@ -61,10 +61,9 @@ func TestWebhookWorkflowOnKind(t *testing.T) {
 		attempts:        "5",
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
-		image:           "ghcr.io/zon/octoba:1.0.0",
+		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, "ghcr.io/zon/octoba", "1.0.0"))
-	ensureWorkflowTemplateCRD(t, ctx)
+	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
 
 	outputFile := filepath.Join(t.TempDir(), "processed.json")
 	root := t.TempDir()
@@ -77,8 +76,6 @@ func TestWebhookWorkflowOnKind(t *testing.T) {
 	runOctoba(t, root, repositoryApplyTimeout, withContext(
 		"apply",
 		"--repo", webhooksE2ERepo,
-		"--image-repository", "ghcr.io/zon/octoba",
-		"--image-tag", "1.0.0",
 	)...)
 
 	dir := t.TempDir()
@@ -155,8 +152,8 @@ func writeWebhookWorkE2EFixture(t *testing.T, root, workflowNamespace, octobaNam
 	contents := fmt.Sprintf(`namespace: %s
 octobaNamespace: %s
 image:
-  repository: ghcr.io/zon/orders
-  tag: "1.0.0"
+  repository: %s
+  tag: %q
 workflows:
   %s:
     name: %s
@@ -168,7 +165,7 @@ workflows:
     out:
       - subject: %s
         file: %q
-`, workflowNamespace, octobaNamespace, webhookWorkE2ESubject, webhookWorkE2EName, webhookWorkE2EOutput, outputFile)
+`, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag, webhookWorkE2ESubject, webhookWorkE2EName, webhookWorkE2EOutput, outputFile)
 
 	dir := filepath.Join(root, ".octoba")
 	if err := os.MkdirAll(dir, 0o755); err != nil {

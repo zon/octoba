@@ -81,12 +81,11 @@ type TTLStrategy struct {
 
 // Template is one Argo workflow template.
 type Template struct {
-	Name           string             `json:"name,omitempty"`
-	Inputs         Inputs             `json:"inputs,omitempty"`
-	RetryStrategy  *RetryStrategy     `json:"retryStrategy,omitempty"`
-	InitContainers []corev1.Container `json:"initContainers,omitempty"`
-	Container      *corev1.Container  `json:"container,omitempty"`
-	Volumes        []corev1.Volume    `json:"volumes,omitempty"`
+	Name          string            `json:"name,omitempty"`
+	Inputs        Inputs            `json:"inputs,omitempty"`
+	RetryStrategy *RetryStrategy    `json:"retryStrategy,omitempty"`
+	Container     *corev1.Container `json:"container,omitempty"`
+	Volumes       []corev1.Volume   `json:"volumes,omitempty"`
 }
 
 // Inputs holds the parameters a template accepts.
@@ -124,8 +123,6 @@ func RenderWorkflowResources(
 	identity repository.Identity,
 	cluster *ClusterConfig,
 	source *corev1.Secret,
-	imageRepository string,
-	imageTag string,
 ) (*WorkflowResources, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("render workflow resources: config is nil")
@@ -143,7 +140,7 @@ func RenderWorkflowResources(
 	}
 
 	for _, workflow := range sortedWorkflows(cfg) {
-		template, err := RenderWorkflowTemplate(cfg.Namespace, workflow, identity, cfg.Name, cluster, imageRepository, imageTag)
+		template, err := RenderWorkflowTemplate(cfg.Namespace, workflow, identity, cfg.Name, cluster)
 		if err != nil {
 			return nil, fmt.Errorf("%s: workflow %q: %w", cfg.File, workflow.Name, err)
 		}
@@ -161,8 +158,6 @@ func RenderWorkflowTemplate(
 	identity repository.Identity,
 	configName string,
 	cluster *ClusterConfig,
-	imageRepository string,
-	imageTag string,
 ) (*WorkflowTemplate, error) {
 	if workflow == nil {
 		return nil, fmt.Errorf("workflow is nil")
@@ -201,9 +196,8 @@ func RenderWorkflowTemplate(
 					RetryPolicy: "OnFailure",
 					Expression:  "asInt(lastRetry.exitCode) != 3",
 				},
-				InitContainers: []corev1.Container{initContainer(imageRepository, imageTag)},
-				Container:      workContainer(workflow, cluster, workName, secretName),
-				Volumes:        workVolumes(workName, secretName),
+				Container: workContainer(workflow, cluster, workName, secretName),
+				Volumes:   workVolumes(workName, secretName),
 			}},
 		},
 	}
@@ -387,24 +381,11 @@ func retryLimit(deadLetter *config.DeadLetter) *intstr.IntOrString {
 	return &value
 }
 
-func initContainer(imageRepository, imageTag string) corev1.Container {
-	return corev1.Container{
-		Name:    "octoba",
-		Image:   imageReference(imageRepository, imageTag),
-		Command: []string{"sh", "-c"},
-		Args:    []string{"mkdir -p /octoba/bin && cp /octoba /octoba/bin/octoba"},
-		VolumeMounts: []corev1.VolumeMount{{
-			Name:      "octoba",
-			MountPath: "/octoba",
-		}},
-	}
-}
-
 func workContainer(workflow *config.Workflow, cluster *ClusterConfig, workName, secretName string) *corev1.Container {
 	container := &corev1.Container{
 		Name:    "main",
 		Image:   workflowImage(workflow.Image),
-		Command: []string{"/octoba/bin/octoba", "work"},
+		Command: []string{"octoba", "work"},
 		Args:    workArguments(),
 		Env:     workEnvironment(cluster, secretName),
 		VolumeMounts: []corev1.VolumeMount{
@@ -412,7 +393,6 @@ func workContainer(workflow *config.Workflow, cluster *ClusterConfig, workName, 
 			{Name: "nats", MountPath: "/etc/octoba/nats", ReadOnly: true},
 			{Name: "inputs", MountPath: "/inputs"},
 			{Name: "outputs", MountPath: "/outputs"},
-			{Name: "octoba", MountPath: "/octoba"},
 		},
 	}
 	return container
@@ -420,12 +400,6 @@ func workContainer(workflow *config.Workflow, cluster *ClusterConfig, workName, 
 
 func workVolumes(workName, secretName string) []corev1.Volume {
 	return []corev1.Volume{
-		{
-			Name: "octoba",
-			VolumeSource: corev1.VolumeSource{
-				EmptyDir: &corev1.EmptyDirVolumeSource{},
-			},
-		},
 		{
 			Name: "work",
 			VolumeSource: corev1.VolumeSource{

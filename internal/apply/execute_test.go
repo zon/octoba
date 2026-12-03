@@ -87,12 +87,10 @@ workflows:
 	err := ApplyConfigSet(
 		context.Background(),
 		ApplyInputs{
-			Set:             set,
-			Identity:        renderTestIdentity(),
-			Cluster:         renderTestClusterConfig(),
-			Secret:          &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: cfg.OctobaNamespace}},
-			ImageRepository: "ghcr.io/zon/octoba",
-			ImageTag:        "1.0.0",
+			Set:      set,
+			Identity: renderTestIdentity(),
+			Cluster:  renderTestClusterConfig(),
+			Secret:   &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: cfg.OctobaNamespace}},
 		},
 		ApplyRuntime{
 			Resources:    store,
@@ -126,12 +124,10 @@ workflows:
 		config: nats.StreamConfig{Name: "octoba"},
 	}
 	inputs := ApplyInputs{
-		Set:             set,
-		Identity:        renderTestIdentity(),
-		Cluster:         renderTestClusterConfig(),
-		Secret:          &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: cfg.OctobaNamespace}},
-		ImageRepository: "ghcr.io/zon/octoba",
-		ImageTag:        "1.0.0",
+		Set:      set,
+		Identity: renderTestIdentity(),
+		Cluster:  renderTestClusterConfig(),
+		Secret:   &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: cfg.OctobaNamespace}},
 	}
 	runtime := ApplyRuntime{
 		Resources:    store,
@@ -204,11 +200,9 @@ workflows:
 		LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
 	}
 	inputs := ApplyInputs{
-		Identity:        renderTestIdentity(),
-		Cluster:         renderTestClusterConfig(),
-		Secret:          &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: oldConfig.OctobaNamespace}},
-		ImageRepository: "ghcr.io/zon/octoba",
-		ImageTag:        "1.0.0",
+		Identity: renderTestIdentity(),
+		Cluster:  renderTestClusterConfig(),
+		Secret:   &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: oldConfig.OctobaNamespace}},
 	}
 
 	inputs.Set = &config.Set{Configs: []*config.Config{oldConfig}, OctobaNamespace: oldConfig.OctobaNamespace}

@@ -70,12 +70,10 @@ func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {
 
 // ApplyInputs are the validated inputs for applying a config set.
 type ApplyInputs struct {
-	Set             *config.Set
-	Identity        repository.Identity
-	Cluster         *ClusterConfig
-	Secret          *corev1.Secret
-	ImageRepository string
-	ImageTag        string
+	Set      *config.Set
+	Identity repository.Identity
+	Cluster  *ClusterConfig
+	Secret   *corev1.Secret
 }
 
 // ApplyRuntime holds the clients apply uses.
@@ -154,8 +152,6 @@ func renderConfigSet(inputs ApplyInputs) ([]*ConfigResources, error) {
 			inputs.Identity,
 			inputs.Cluster,
 			inputs.Secret,
-			inputs.ImageRepository,
-			inputs.ImageTag,
 		)
 		if err != nil {
 			return nil, err

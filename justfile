@@ -10,8 +10,22 @@ test-seam:
 test-integration:
     go test -tags=seam,integration -race ./...
 
-# Run end-to-end tests. Needs a cluster.
+# Run end-to-end tests. Builds the release and work images, loads them into kind, and runs the suite.
 test-e2e:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    repository="${OCTOBA_E2E_IMAGE_REPOSITORY:-ghcr.io/zon/octoba}"
+    tag="${OCTOBA_E2E_IMAGE_TAG:-e2e}"
+    work_repository="${OCTOBA_E2E_WORK_IMAGE_REPOSITORY:-${repository}-work}"
+    work_tag="${OCTOBA_E2E_WORK_IMAGE_TAG:-${tag}}"
+    if [[ -z "${OCTOBA_E2E_IMAGE_REPOSITORY:-}" || -z "${OCTOBA_E2E_IMAGE_TAG:-}" ]]; then
+        podman build --platform linux/amd64 --file Containerfile --build-arg VERSION="${VERSION:-dev}" --tag "${repository}:${tag}" .
+    fi
+    if [[ -z "${OCTOBA_E2E_WORK_IMAGE_REPOSITORY:-}" || -z "${OCTOBA_E2E_WORK_IMAGE_TAG:-}" ]]; then
+        podman build --platform linux/amd64 --file e2e/Containerfile.work --build-arg RELEASE_IMAGE="${repository}:${tag}" --tag "${work_repository}:${work_tag}" e2e
+    fi
+    OCTOBA_E2E_IMAGE_REPOSITORY="${repository}" OCTOBA_E2E_IMAGE_TAG="${tag}" \
+    OCTOBA_E2E_WORK_IMAGE_REPOSITORY="${work_repository}" OCTOBA_E2E_WORK_IMAGE_TAG="${work_tag}" \
     go test -tags=e2e -race ./e2e/...
 
 # Run the fast test layers.
@@ -19,3 +33,9 @@ test: test-seam
 
 # Run every test layer.
 test-all: test-integration test-e2e
+
+# Build the release image and check the CLI runs.
+image version=env_var_or_default("VERSION", "dev") build=replace_regex(version, "^VERSION=", "") tag=replace_regex(build, "^v", ""):
+    podman build --platform linux/amd64 --file Containerfile --build-arg VERSION={{build}} --tag ghcr.io/zon/octoba:{{tag}} --tag ghcr.io/zon/octoba:latest .
+    podman run --rm ghcr.io/zon/octoba:{{tag}} --version
+    podman run --rm ghcr.io/zon/octoba:{{tag}} --help > /dev/null

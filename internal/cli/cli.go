@@ -6,18 +6,20 @@ import (
 	"io"
 
 	"github.com/alecthomas/kong"
+	"github.com/zon/octoba/internal/version"
 )
 
 // App is the root of the octoba command tree.
 type App struct {
-	Apply      ApplyCmd      `cmd:"" help:"Create or update a repository's resources."`
-	Delete     DeleteCmd     `cmd:"" help:"Remove a repository's resources."`
-	Bootstrap  BootstrapCmd  `cmd:"" help:"Create the cluster-wide Octoba resources."`
-	Validate   ValidateCmd   `cmd:"" help:"Validate an output before publishing it."`
-	Dispatcher DispatcherCmd `cmd:"" help:"Run the cluster-wide dispatcher."`
-	Work       WorkCmd       `cmd:"" help:"Run one workflow step."`
-	Webhooks   WebhooksCmd   `cmd:"" help:"Deploy the webhook gateway."`
-	Gateway    GatewayCmd    `cmd:"" help:"Run the webhook gateway."`
+	Version    kong.VersionFlag `name:"version" help:"Print version information and quit."`
+	Apply      ApplyCmd         `cmd:"" help:"Create or update a repository's resources."`
+	Delete     DeleteCmd        `cmd:"" help:"Remove a repository's resources."`
+	Bootstrap  BootstrapCmd     `cmd:"" help:"Create the cluster-wide Octoba resources."`
+	Validate   ValidateCmd      `cmd:"" help:"Validate an output before publishing it."`
+	Dispatcher DispatcherCmd    `cmd:"" help:"Run the cluster-wide dispatcher."`
+	Work       WorkCmd          `cmd:"" help:"Run one workflow step."`
+	Webhooks   WebhooksCmd      `cmd:"" help:"Deploy the webhook gateway."`
+	Gateway    GatewayCmd       `cmd:"" help:"Run the webhook gateway."`
 }
 
 // Run executes the command line and returns its exit code.
@@ -30,6 +32,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		&app,
 		kong.Name("octoba"),
 		kong.Description("Create container event flows with Argo Workflows and NATS."),
+		kong.Vars{"version": version.Get()},
 		kong.Writers(stdout, stderr),
 		kong.Exit(func(code int) {
 			exited = true

@@ -421,12 +421,10 @@ func (e *streamIntegrationEnv) apply(set *config.Set) error {
 	return ApplyConfigSet(
 		context.Background(),
 		ApplyInputs{
-			Set:             set,
-			Identity:        e.identity,
-			Cluster:         e.cluster,
-			Secret:          e.secret,
-			ImageRepository: "ghcr.io/zon/octoba",
-			ImageTag:        "1.0.0",
+			Set:      set,
+			Identity: e.identity,
+			Cluster:  e.cluster,
+			Secret:   e.secret,
 		},
 		ApplyRuntime{
 			Resources:    e.store,

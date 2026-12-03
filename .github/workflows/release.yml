@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - v*
+  schedule:
+    - cron: "0 0 * * *"
+
+permissions:
+  actions: read
+  contents: write
+  packages: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      is-release: ${{ steps.tag.outputs.is-release }}
+      image-tag: ${{ steps.tag.outputs.image-tag }}
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - name: Validate tag
+        id: tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REF_TYPE: ${{ github.ref_type }}
+          REPOSITORY: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ "$REF_TYPE" != "tag" ]]; then
+            echo "is-release=false" >> "$GITHUB_OUTPUT"
+            echo "image-tag=main" >> "$GITHUB_OUTPUT"
+            echo "version=main" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Tag $TAG does not match v<major>.<minor>.<patch>"
+            exit 1
+          fi
+          runs="$(gh api \
+            "repos/$REPOSITORY/actions/workflows/release.yml/runs?head_sha=$SHA&branch=main&event=push&status=success&per_page=1" \
+            --jq '.total_count')"
+          if [[ "$runs" -lt 1 ]]; then
+            echo "::error::Commit $SHA has no successful main release run"
+            exit 1
+          fi
+          echo "is-release=true" >> "$GITHUB_OUTPUT"
+          echo "image-tag=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Set up just
+        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+        with:
+          just-version: 1.59.0
+      - name: Install kind
+        run: |
+          go install sigs.k8s.io/kind@v0.33.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: Build images
+        env:
+          IMAGE_REPOSITORY: ghcr.io/zon/octoba
+          WORK_IMAGE_REPOSITORY: ghcr.io/zon/octoba-work
+          IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
+          SHA_TAG: sha-${{ github.sha }}
+          IS_RELEASE: ${{ needs.validate.outputs.is-release }}
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          image_tags=(--tag "$IMAGE_REPOSITORY:$IMAGE_TAG")
+          images=("$IMAGE_REPOSITORY:$IMAGE_TAG")
+          if [[ "$IS_RELEASE" == "true" ]]; then
+            image_tags+=(--tag "$IMAGE_REPOSITORY:latest")
+            images+=("$IMAGE_REPOSITORY:latest")
+          else
+            image_tags+=(--tag "$IMAGE_REPOSITORY:$SHA_TAG")
+            images+=("$IMAGE_REPOSITORY:$SHA_TAG")
+          fi
+          images+=("$WORK_IMAGE_REPOSITORY:$IMAGE_TAG")
+          podman build \
+            --platform linux/amd64 \
+            --file Containerfile \
+            --build-arg VERSION="$VERSION" \
+            "${image_tags[@]}" \
+            .
+          podman build \
+            --platform linux/amd64 \
+            --file e2e/Containerfile.work \
+            --build-arg RELEASE_IMAGE="$IMAGE_REPOSITORY:$IMAGE_TAG" \
+            --tag "$WORK_IMAGE_REPOSITORY:$IMAGE_TAG" \
+            e2e
+          podman save \
+            --format docker-archive \
+            --output /tmp/octoba-images.tar \
+            "${images[@]}"
+          docker load --input /tmp/octoba-images.tar
+      - name: Run kind suite
+        env:
+          OCTOBA_E2E_IMAGE_REPOSITORY: ghcr.io/zon/octoba
+          OCTOBA_E2E_IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
+          OCTOBA_E2E_WORK_IMAGE_REPOSITORY: ghcr.io/zon/octoba-work
+          OCTOBA_E2E_WORK_IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
+        run: just test-e2e
+      - name: Scan image with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ghcr.io/zon/octoba:${{ needs.validate.outputs.image-tag }}
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+      - name: Log in to GHCR
+        if: github.event_name != 'schedule'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | podman login ghcr.io --username "${{ github.actor }}" --password-stdin
+      - name: Push image
+        if: github.event_name != 'schedule'
+        env:
+          IMAGE_REPOSITORY: ghcr.io/zon/octoba
+          IMAGE_TAG: ${{ needs.validate.outputs.image-tag }}
+          SHA_TAG: sha-${{ github.sha }}
+          IS_RELEASE: ${{ needs.validate.outputs.is-release }}
+        run: |
+          podman push "$IMAGE_REPOSITORY:$IMAGE_TAG"
+          if [[ "$IS_RELEASE" == "true" ]]; then
+            podman push "$IMAGE_REPOSITORY:latest"
+          else
+            podman push "$IMAGE_REPOSITORY:$SHA_TAG"
+          fi
+      - name: Create GitHub release
+        if: needs.validate.outputs.is-release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ghcr.io/zon/octoba:${{ needs.validate.outputs.image-tag }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --title "$TAG" --notes "Published image: $IMAGE"

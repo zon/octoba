@@ -18,7 +18,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 const (
@@ -28,11 +27,6 @@ const (
 )
 
 var (
-	customResourceDefinitionResource = schema.GroupVersionResource{
-		Group:    "apiextensions.k8s.io",
-		Version:  "v1",
-		Resource: "customresourcedefinitions",
-	}
 	workflowTemplateResource = schema.GroupVersionResource{
 		Group:    "argoproj.io",
 		Version:  "v1alpha1",
@@ -65,10 +59,9 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 		attempts:        "5",
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
-		image:           "ghcr.io/zon/octoba:1.0.0",
+		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, "ghcr.io/zon/octoba", "1.0.0"))
-	ensureWorkflowTemplateCRD(t, ctx)
+	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
 
 	root := t.TempDir()
 	writeRepositoryApplyFixture(t, root, workflowNamespace, octobaNamespace)
@@ -80,8 +73,6 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 	runOctoba(t, root, repositoryApplyTimeout, withContext(
 		"apply",
 		"--repo", repositoryApplyRepo,
-		"--image-repository", "ghcr.io/zon/octoba",
-		"--image-tag", "1.0.0",
 	)...)
 
 	dispatcherName := apply.RenderDispatcherConfigMapName(identity.Identifier, repositoryApplyConfig)
@@ -150,8 +141,8 @@ func writeRepositoryApplyFixture(t *testing.T, root, workflowNamespace, octobaNa
 	contents := fmt.Sprintf(`namespace: %s
 octobaNamespace: %s
 image:
-  repository: ghcr.io/zon/orders
-  tag: "1.0.0"
+  repository: %s
+  tag: %q
 workflows:
   orders.created:
     name: orders-created
@@ -159,7 +150,7 @@ workflows:
   orders.reviewed:
     name: orders-reviewed
     command: [run]
-`, workflowNamespace, octobaNamespace)
+`, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag)
 
 	dir := filepath.Join(root, ".octoba")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -230,6 +221,25 @@ func assertRepositoryApplyWorkflowTemplate(t *testing.T, template *unstructured.
 	templates, found, err := unstructured.NestedSlice(template.Object, "spec", "templates")
 	if err != nil || !found || len(templates) == 0 {
 		t.Errorf("WorkflowTemplate %q has no templates", template.GetName())
+		return
+	}
+	step, ok := templates[0].(map[string]interface{})
+	if !ok {
+		t.Fatalf("WorkflowTemplate %q template is not an object", template.GetName())
+	}
+	if _, found := step["initContainers"]; found {
+		t.Errorf("WorkflowTemplate %q has an init container, want none", template.GetName())
+	}
+	container, ok := step["container"].(map[string]interface{})
+	if !ok {
+		t.Fatalf("WorkflowTemplate %q has no container", template.GetName())
+	}
+	if image, _ := container["image"].(string); image != e2eWorkImage.String() {
+		t.Errorf("WorkflowTemplate %q image = %q, want %q", template.GetName(), image, e2eWorkImage.String())
+	}
+	command, ok := container["command"].([]interface{})
+	if !ok || len(command) != 2 || command[0] != "octoba" || command[1] != "work" {
+		t.Errorf("WorkflowTemplate %q command = %v, want [octoba work]", template.GetName(), container["command"])
 	}
 }
 
@@ -295,72 +305,6 @@ func getWorkflowTemplate(t *testing.T, ctx context.Context, namespace, name stri
 		t.Fatalf("get WorkflowTemplate %q: %v", name, err)
 	}
 	return template
-}
-
-func ensureWorkflowTemplateCRD(t *testing.T, ctx context.Context) {
-	t.Helper()
-
-	const name = "workflowtemplates.argoproj.io"
-	_, err := e2eCluster.dynamic.Resource(customResourceDefinitionResource).Get(ctx, name, metav1.GetOptions{})
-	if apierrors.IsNotFound(err) {
-		root, rootErr := repositoryRoot()
-		if rootErr != nil {
-			t.Fatalf("find repository root: %v", rootErr)
-		}
-		path := filepath.Join(root, "internal", "apply", "testdata", "crds", name+".yaml")
-		data, readErr := os.ReadFile(path)
-		if readErr != nil {
-			t.Fatalf("read WorkflowTemplate CRD fixture: %v", readErr)
-		}
-		var object map[string]interface{}
-		if decodeErr := yaml.Unmarshal(data, &object); decodeErr != nil {
-			t.Fatalf("decode WorkflowTemplate CRD fixture: %v", decodeErr)
-		}
-		if _, createErr := e2eCluster.dynamic.Resource(customResourceDefinitionResource).Create(
-			ctx,
-			&unstructured.Unstructured{Object: object},
-			metav1.CreateOptions{},
-		); createErr != nil {
-			t.Fatalf("create WorkflowTemplate CRD: %v", createErr)
-		}
-		t.Cleanup(func() {
-			_ = e2eCluster.dynamic.Resource(customResourceDefinitionResource).Delete(
-				context.Background(),
-				name,
-				metav1.DeleteOptions{},
-			)
-		})
-	} else if err != nil {
-		t.Fatalf("get WorkflowTemplate CRD: %v", err)
-	}
-
-	err = wait.PollUntilContextTimeout(ctx, 100*time.Millisecond, 30*time.Second, true, func(ctx context.Context) (bool, error) {
-		crd, err := e2eCluster.dynamic.Resource(customResourceDefinitionResource).Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return false, err
-		}
-		return workflowTemplateCRDEstablished(crd), nil
-	})
-	if err != nil {
-		t.Fatalf("wait for WorkflowTemplate CRD: %v", err)
-	}
-}
-
-func workflowTemplateCRDEstablished(crd *unstructured.Unstructured) bool {
-	conditions, found, err := unstructured.NestedSlice(crd.Object, "status", "conditions")
-	if err != nil || !found {
-		return false
-	}
-	for _, condition := range conditions {
-		values, ok := condition.(map[string]interface{})
-		if !ok {
-			continue
-		}
-		if values["type"] == "Established" && values["status"] == "True" {
-			return true
-		}
-	}
-	return false
 }
 
 func withContext(args ...string) []string {

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/zon/octoba/internal/version"
 )
 
 func TestHelpShowsCommandUsage(t *testing.T) {
@@ -36,5 +38,24 @@ func TestHelpShowsCommandUsage(t *testing.T) {
 				t.Errorf("help wrote to stderr:\n%s", stderr.String())
 			}
 		})
+	}
+}
+
+func TestVersionShowsBuildVersion(t *testing.T) {
+	originalVersion := version.Version
+	t.Cleanup(func() { version.Version = originalVersion })
+	version.Version = "v1.2.3"
+
+	var stdout, stderr bytes.Buffer
+	code := Run([]string{"--version"}, &stdout, &stderr)
+
+	if code != 0 {
+		t.Fatalf("Run() = %d, want 0; stderr: %s", code, stderr.String())
+	}
+	if got := strings.TrimSpace(stdout.String()); got != "v1.2.3" {
+		t.Errorf("version output = %q, want %q", got, "v1.2.3")
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("version wrote to stderr:\n%s", stderr.String())
 	}
 }

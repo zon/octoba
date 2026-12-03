@@ -322,8 +322,6 @@ func renderApplyConfigResources(t *testing.T, cfg *config.Config) *ConfigResourc
 		renderTestIdentity(),
 		renderTestClusterConfig(),
 		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"}},
-		"ghcr.io/zon/octoba",
-		"1.0.0",
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowResources() error = %v", err)
