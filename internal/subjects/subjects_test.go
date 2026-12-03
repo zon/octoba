@@ -82,6 +82,30 @@ func TestMatch(t *testing.T) {
 	}
 }
 
+func FuzzMatch(f *testing.F) {
+	f.Add("orders.created", "orders.created")
+	f.Add("orders.*", "orders.created")
+	f.Add("orders.>", "orders.created.us")
+	f.Add("", "")
+	f.Add("orders.*", "orders.")
+
+	f.Fuzz(func(t *testing.T, pattern, subject string) {
+		matched := Match(pattern, subject)
+		if !matched {
+			return
+		}
+		if err := ValidatePattern(pattern); err != nil {
+			t.Errorf("Match(%q, %q) = true for an invalid pattern: %v", pattern, subject, err)
+		}
+		if !validSubject(subject) {
+			t.Errorf("Match(%q, %q) = true for an invalid subject", pattern, subject)
+		}
+		if !strings.ContainsAny(pattern, "*>") && pattern != subject {
+			t.Errorf("Match(%q, %q) = true for a different literal subject", pattern, subject)
+		}
+	})
+}
+
 func TestAddPattern(t *testing.T) {
 	tests := []struct {
 		name     string

@@ -147,6 +147,16 @@ func TestLoadRejectsDuplicateOutputs(t *testing.T) {
 			wantValues: []string{"review.created", "order.created"},
 		},
 		{
+			name: "derived file path",
+			outputs: `      - subject: review.created
+        env: REVIEW_A
+      - subject: REVIEW.CREATED
+        env: REVIEW_B
+`,
+			wantField:  "workflows.orders.created.out[1].file",
+			wantValues: []string{"review.created", "REVIEW.CREATED"},
+		},
+		{
 			name: "overridden file path",
 			outputs: `      - subject: review.created
       - subject: order.created
@@ -229,6 +239,28 @@ workflows:
 				t.Errorf("error %q does not name trigger %q", err, tt.contains)
 			}
 		})
+	}
+}
+
+func TestLoadValidatesAllOutputsTogether(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+workflows:
+  orders.created:
+    command: [run]
+    out:
+      - review.created
+      - subject: ""
+      - shipment.created
+`)
+
+	_, err := Load(root)
+	configErr := requireConfigError(t, err)
+	if configErr.File != ".octoba/orders.yaml" {
+		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+	}
+	if configErr.Field != "workflows.orders.created.out[1].subject" {
+		t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.out[1].subject")
 	}
 }
 

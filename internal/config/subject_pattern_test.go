@@ -48,6 +48,24 @@ func TestLoadAddsMappedSubjectPattern(t *testing.T) {
 	}
 }
 
+func TestLoadSharesSubjectPatternAcrossWorkflows(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeFile(t, root, ".octoba/billing.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	for _, config := range set.Configs {
+		got := config.Workflows["orders.created"].Subjects
+		if !slices.Equal(got, []string{"orders.created"}) {
+			t.Errorf("%s workflow subjects = %v, want %v", config.File, got, []string{"orders.created"})
+		}
+	}
+}
+
 func TestLoadRejectsInvalidSubjectPatterns(t *testing.T) {
 	tests := []struct {
 		name      string

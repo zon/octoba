@@ -49,28 +49,40 @@ func TestLoadAcceptsWorkflowNameAtLabelLimit(t *testing.T) {
 	}
 }
 
-func TestLoadRejectsWorkflowNameBeyondLabelLimit(t *testing.T) {
-	root := t.TempDir()
-	name := strings.Repeat("a", 64)
-	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    name: "+name+"\n")
-
-	_, err := Load(root)
-	if err == nil {
-		t.Fatal("Load() error = nil, want an error")
+func TestLoadRejectsInvalidWorkflowName(t *testing.T) {
+	tests := []struct {
+		name     string
+		value    string
+		contains string
+	}{
+		{name: "beyond the label limit", value: strings.Repeat("a", 64), contains: "63"},
+		{name: "empty after normalization", value: "___", contains: "empty"},
 	}
 
-	var configErr *Error
-	if !errors.As(err, &configErr) {
-		t.Fatalf("Load() error = %T %v, want *Error", err, err)
-	}
-	if configErr.File != ".octoba/orders.yaml" {
-		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
-	}
-	if configErr.Field != "workflows.orders.created.name" {
-		t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.name")
-	}
-	if !strings.Contains(err.Error(), "63") {
-		t.Errorf("error %q does not contain %q", err, "63")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    name: "+tt.value+"\n")
+
+			_, err := Load(root)
+			if err == nil {
+				t.Fatal("Load() error = nil, want an error")
+			}
+
+			var configErr *Error
+			if !errors.As(err, &configErr) {
+				t.Fatalf("Load() error = %T %v, want *Error", err, err)
+			}
+			if configErr.File != ".octoba/orders.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			}
+			if configErr.Field != "workflows.orders.created.name" {
+				t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.name")
+			}
+			if !strings.Contains(err.Error(), tt.contains) {
+				t.Errorf("error %q does not contain %q", err, tt.contains)
+			}
+		})
 	}
 }
 
@@ -178,4 +190,45 @@ func TestLoadRejectsWorkflowNameCollision(t *testing.T) {
 			}
 		})
 	}
+}
+
+func FuzzNormalizeWorkflowName(f *testing.F) {
+	f.Add("Orders_Created!")
+	f.Add("")
+	f.Add("___")
+	f.Add("orders.created")
+	f.Add(strings.Repeat("a", 70))
+
+	f.Fuzz(func(t *testing.T, value string) {
+		name := normalizeWorkflowName(value)
+
+		if normalized := normalizeWorkflowName(name); normalized != name {
+			t.Errorf("normalizeWorkflowName(%q) = %q is not stable, got %q", name, name, normalized)
+		}
+		if name != strings.Trim(name, "-") {
+			t.Errorf("normalizeWorkflowName(%q) = %q has a leading or trailing -", value, name)
+		}
+		for _, char := range name {
+			if (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || char == '-' {
+				continue
+			}
+			t.Errorf("normalizeWorkflowName(%q) = %q contains %q", value, name, char)
+		}
+
+		explicit, err := explicitWorkflowName(".octoba/fuzz.yaml", "subject", value)
+		invalid := name == "" || len(name) > maxWorkflowNameLength
+		if invalid {
+			if err == nil {
+				t.Errorf("explicitWorkflowName(%q) error = nil, want an error for %q", value, name)
+			}
+			return
+		}
+		if err != nil {
+			t.Errorf("explicitWorkflowName(%q) error = %v, want nil for %q", value, err, name)
+			return
+		}
+		if explicit != name {
+			t.Errorf("explicitWorkflowName(%q) = %q, want %q", value, explicit, name)
+		}
+	})
 }
