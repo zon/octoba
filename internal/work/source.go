@@ -144,7 +144,7 @@ func BuildPlan(args Args, work Config, settings Settings, source Source, inputDi
 
 	return &Plan{
 		Args:     args,
-		Config:   work,
+		Config:   resolveConfig(work, source),
 		Settings: settings,
 		Source:   source,
 		Inputs: []Input{
