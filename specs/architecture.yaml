@@ -22,5 +22,11 @@
 - path: internal/subjects
   description: Validates and matches NATS subject patterns and tracks their activation sequences.
 
+- path: internal/validate
+  description: Checks an output subject and payload before publishing.
+
+- path: internal/work
+  description: Runs a workflow work step from its source message.
+
 - path: e2e
   description: Verifies the deployed system against a real Kubernetes cluster.
