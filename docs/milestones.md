@@ -1,11 +1,5 @@
 # Milestones
 
-## Message Dispatch
-
-The dispatcher turns stream messages into Argo Workflows. It owns consumer and state lifecycle, start positions, idempotent Workflow names, dispatch retries and deadlines, and dead letters.
-
-Done when seam tests cover every startup and replace case in [Consumers](design/consumers.md) and an integration test dispatches a message to a Workflow.
-
 ## Work Steps
 
 `octoba work` runs a workflow step and publishes its output. `octoba validate` checks an output before publish. This milestone covers input fetch, mapping, command execution, output defaults, dedupe, and dead letters.

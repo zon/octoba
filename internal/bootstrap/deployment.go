@@ -18,6 +18,10 @@ const (
 	DeploymentName = "dispatcher"
 	// ContainerName is the name of the dispatcher container.
 	ContainerName = "dispatcher"
+	// NATSSecretVolumeName is the name of the mounted NATS Secret volume.
+	NATSSecretVolumeName = "nats"
+	// NATSSecretMountPath is where the dispatcher reads its NATS credentials.
+	NATSSecretMountPath = "/etc/octoba/nats"
 )
 
 const (
@@ -64,11 +68,22 @@ func RenderDeployment(namespace string, connection Connection, stream string, li
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
 					ServiceAccountName: ServiceAccountName,
+					Volumes: []corev1.Volume{{
+						Name: NATSSecretVolumeName,
+						VolumeSource: corev1.VolumeSource{
+							Secret: &corev1.SecretVolumeSource{SecretName: connection.Secret},
+						},
+					}},
 					Containers: []corev1.Container{{
 						Name:    ContainerName,
 						Image:   containerImage,
 						Command: []string{"octoba", "dispatcher"},
 						Env:     deploymentEnvironment(connection, stream, limits),
+						VolumeMounts: []corev1.VolumeMount{{
+							Name:      NATSSecretVolumeName,
+							MountPath: NATSSecretMountPath,
+							ReadOnly:  true,
+						}},
 					}},
 				},
 			},

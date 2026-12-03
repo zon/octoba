@@ -23,10 +23,6 @@ type ValidateCmd struct{}
 
 func (*ValidateCmd) Run() error { return notImplemented("validate") }
 
-type DispatcherCmd struct{}
-
-func (*DispatcherCmd) Run() error { return notImplemented("dispatcher") }
-
 type WorkCmd struct{}
 
 func (*WorkCmd) Run() error { return notImplemented("work") }

@@ -983,6 +983,7 @@ func TestBootstrapCreatesDispatcherDeployment(t *testing.T) {
 			if strings.Join(container.Command, " ") != "octoba dispatcher" {
 				t.Errorf("container command = %v, want octoba dispatcher", container.Command)
 			}
+			assertDispatcherNATSMount(t, &deployment, options.NATSSecret)
 
 			env := make(map[string]string, len(container.Env))
 			for _, variable := range container.Env {
@@ -1189,6 +1190,7 @@ func TestBootstrapCreatesSharedResources(t *testing.T) {
 			if strings.Join(container.Command, " ") != "octoba dispatcher" {
 				t.Errorf("container command = %v, want octoba dispatcher", container.Command)
 			}
+			assertDispatcherNATSMount(t, deployment, options.NATSSecret)
 			env := make(map[string]string, len(container.Env))
 			for _, variable := range container.Env {
 				env[variable.Name] = variable.Value
@@ -1409,6 +1411,41 @@ func assertBootstrapLimits(t *testing.T, config bootstrapClusterConfig, options 
 	if gotTTL != options.WorkflowTTL {
 		t.Errorf("limits.workflowTTL = %s, want %s", gotTTL, options.WorkflowTTL)
 	}
+}
+
+func assertDispatcherNATSMount(t *testing.T, deployment *appsv1.Deployment, secretName string) {
+	t.Helper()
+
+	podSpec := deployment.Spec.Template.Spec
+	var volume *corev1.Volume
+	for index := range podSpec.Volumes {
+		if podSpec.Volumes[index].Name == bootstrap.NATSSecretVolumeName {
+			volume = &podSpec.Volumes[index]
+			break
+		}
+	}
+	if volume == nil {
+		t.Fatalf("Deployment has no %q volume", bootstrap.NATSSecretVolumeName)
+	}
+	if volume.Secret == nil || volume.Secret.SecretName != secretName {
+		t.Errorf("volume %s = %+v, want Secret %q", bootstrap.NATSSecretVolumeName, volume.VolumeSource, secretName)
+	}
+
+	for _, container := range podSpec.Containers {
+		for _, mount := range container.VolumeMounts {
+			if mount.Name != bootstrap.NATSSecretVolumeName {
+				continue
+			}
+			if mount.MountPath != bootstrap.NATSSecretMountPath {
+				t.Errorf("mount path = %q, want %q", mount.MountPath, bootstrap.NATSSecretMountPath)
+			}
+			if !mount.ReadOnly {
+				t.Error("NATS Secret mount is not read-only")
+			}
+			return
+		}
+	}
+	t.Fatalf("container has no %q volume mount", bootstrap.NATSSecretVolumeName)
 }
 
 func assertBootstrapLabels(t *testing.T, labels map[string]string) {

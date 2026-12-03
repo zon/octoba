@@ -124,6 +124,7 @@ func TestRenderDeployment(t *testing.T) {
 			if len(container.Command) != 2 || container.Command[0] != "octoba" || container.Command[1] != "dispatcher" {
 				t.Errorf("container command = %v, want [octoba dispatcher]", container.Command)
 			}
+			assertNATSSecretMount(t, deployment, tt.connection.Secret)
 
 			wantEnv := map[string]string{
 				EnvNATSURL:          tt.connection.URL,
@@ -249,6 +250,43 @@ func TestApplyDeployment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func assertNATSSecretMount(t *testing.T, deployment *appsv1.Deployment, secretName string) {
+	t.Helper()
+
+	podSpec := deployment.Spec.Template.Spec
+	var volume *corev1.Volume
+	for index := range podSpec.Volumes {
+		if podSpec.Volumes[index].Name == NATSSecretVolumeName {
+			volume = &podSpec.Volumes[index]
+			break
+		}
+	}
+	if volume == nil {
+		t.Fatalf("Deployment has no %q volume", NATSSecretVolumeName)
+	}
+	if volume.Secret == nil || volume.Secret.SecretName != secretName {
+		t.Errorf("volume %s = %+v, want Secret %q", NATSSecretVolumeName, volume.VolumeSource, secretName)
+	}
+
+	if len(podSpec.Containers) == 0 {
+		t.Fatal("Deployment has no containers")
+	}
+	container := podSpec.Containers[0]
+	for _, mount := range container.VolumeMounts {
+		if mount.Name != NATSSecretVolumeName {
+			continue
+		}
+		if mount.MountPath != NATSSecretMountPath {
+			t.Errorf("mount path = %q, want %q", mount.MountPath, NATSSecretMountPath)
+		}
+		if !mount.ReadOnly {
+			t.Error("NATS Secret mount is not read-only")
+		}
+		return
+	}
+	t.Fatalf("container has no %q volume mount", NATSSecretVolumeName)
 }
 
 func assertSharedLabels(t *testing.T, labels map[string]string) {

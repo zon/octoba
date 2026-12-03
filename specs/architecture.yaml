@@ -10,6 +10,9 @@
 - path: internal/apply
   description: Plans, applies, and deletes a repository's Kubernetes and NATS resources.
 
+- path: internal/dispatcher
+  description: Turns stream messages into Argo Workflows as the cluster-wide service.
+
 - path: internal/config
   description: Loads and validates repository config files.
 
