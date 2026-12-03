@@ -1,11 +1,5 @@
 # Milestones
 
-## Cluster Bootstrap
-
-`octoba bootstrap` creates the cluster config, the dispatcher Deployment, and its RBAC. It validates the NATS Secret, stream settings, and server version.
-
-Done when bootstrap succeeds on a kind cluster and rejects each invalid Secret, stream, and limit case.
-
 ## Repository Apply
 
 `octoba apply` and `octoba delete` manage a repository's resources. They render WorkflowTemplates, work ConfigMaps, dispatcher ConfigMaps, RoleBindings, and Secret copies. They update stream subjects under the lease and record activation sequences.
