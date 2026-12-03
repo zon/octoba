@@ -2,11 +2,13 @@ package work
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/zon/octoba/internal/config"
 )
@@ -43,7 +45,7 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 
 	command, err := e.command(plan)
 	if err != nil {
-		return err
+		return e.fail(ctx, plan, err)
 	}
 
 	runner := e.Runner
@@ -51,14 +53,14 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 		runner = OSRunner{}
 	}
 	if err := runner.Run(ctx, command); err != nil {
-		return fmt.Errorf("run command %q: %w", command.Name, err)
+		return e.fail(ctx, plan, fmt.Errorf("run command %q: %w", command.Name, err))
 	}
 
 	plan.Outputs = make([]Output, 0, len(plan.Config.Out))
 	for _, configured := range plan.Config.Out {
 		data, ok, err := readOutput(filesystem, configured)
 		if err != nil {
-			return err
+			return e.fail(ctx, plan, err)
 		}
 		if !ok {
 			continue
@@ -66,14 +68,28 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 
 		output := Output{Subject: configured.Subject, Data: data}
 		if err := validateOutput(output, plan.Settings.PayloadLimit); err != nil {
-			return err
+			return e.fail(ctx, plan, err)
 		}
 		if err := publishOutput(ctx, e.Publisher, plan, output); err != nil {
-			return err
+			return e.fail(ctx, plan, err)
 		}
 		plan.Outputs = append(plan.Outputs, output)
 	}
 	return nil
+}
+
+func (e *Executor) fail(ctx context.Context, plan *Plan, failure error) error {
+	if err := publishWorkDeadLetter(ctx, e.Publisher, plan, failure, e.now()); err != nil {
+		return errors.Join(failure, err)
+	}
+	return failure
+}
+
+func (e *Executor) now() time.Time {
+	if e.Clock == nil {
+		return time.Now()
+	}
+	return e.Clock.Now()
 }
 
 func (e *Executor) command(plan *Plan) (Command, error) {

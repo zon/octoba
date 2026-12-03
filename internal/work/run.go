@@ -98,11 +98,11 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 
 	source, err := FetchSource(ctx, jetstream, args)
 	if err != nil {
-		return err
+		return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, err)
 	}
 	plan, err := BuildPlan(args, work, settings, source, runtime.InputDir)
 	if err != nil {
-		return err
+		return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, err)
 	}
 
 	executor := &Executor{
@@ -118,6 +118,13 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 		Signals:    runtime.Signals,
 	}
 	return executor.Execute(ctx, plan)
+}
+
+func finishInputFailure(ctx context.Context, publisher MessagePublisher, clock Clock, work Config, args Args, source Source, failure error) error {
+	if err := publishInputDeadLetter(ctx, publisher, clock, work, args, source, failure); err != nil {
+		return errors.Join(failure, err)
+	}
+	return failure
 }
 
 // ExitCode returns the process exit code for a work error.

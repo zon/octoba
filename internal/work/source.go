@@ -83,35 +83,37 @@ func inputFailure(format string, values ...any) error {
 
 // FetchSource reads the source message and the live stream creation time.
 func FetchSource(ctx context.Context, jetstream JetStream, args Args) (Source, error) {
-	if jetstream == nil {
-		return Source{}, inputFailure("fetch message %d from stream %q: JetStream client is nil", args.Sequence, args.Stream)
-	}
-
-	message, err := jetstream.GetMsg(args.Stream, args.Sequence, nats.Context(ctx))
-	if err != nil {
-		return Source{}, inputFailure("fetch message %d from stream %q: %w", args.Sequence, args.Stream, err)
-	}
-	if message == nil {
-		return Source{}, inputFailure("fetch message %d from stream %q: message not found", args.Sequence, args.Stream)
-	}
-
-	info, err := jetstream.StreamInfo(args.Stream, nats.Context(ctx))
-	if err != nil {
-		return Source{}, inputFailure("read stream %q: %w", args.Stream, err)
-	}
-	if info == nil {
-		return Source{}, inputFailure("read stream %q: no stream info", args.Stream)
-	}
-
-	return Source{
+	source := Source{
 		Stream:   args.Stream,
 		Epoch:    args.Epoch,
 		Subject:  args.Subject,
 		Sequence: args.Sequence,
-		Headers:  sourceHeaders(message.Header),
-		Body:     append([]byte(nil), message.Data...),
-		Created:  info.Created,
-	}, nil
+	}
+	if jetstream == nil {
+		return source, inputFailure("fetch message %d from stream %q: JetStream client is nil", args.Sequence, args.Stream)
+	}
+
+	message, err := jetstream.GetMsg(args.Stream, args.Sequence, nats.Context(ctx))
+	if err != nil {
+		return source, inputFailure("fetch message %d from stream %q: %w", args.Sequence, args.Stream, err)
+	}
+	if message == nil {
+		return source, inputFailure("fetch message %d from stream %q: message not found", args.Sequence, args.Stream)
+	}
+
+	source.Headers = sourceHeaders(message.Header)
+	source.Body = append([]byte(nil), message.Data...)
+
+	info, err := jetstream.StreamInfo(args.Stream, nats.Context(ctx))
+	if err != nil {
+		return source, inputFailure("read stream %q: %w", args.Stream, err)
+	}
+	if info == nil {
+		return source, inputFailure("read stream %q: no stream info", args.Stream)
+	}
+
+	source.Created = info.Created
+	return source, nil
 }
 
 func sourceHeaders(headers nats.Header) nats.Header {
