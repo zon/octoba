@@ -50,8 +50,7 @@ The nightly schedule also runs the kind suite. A version tag must point at a com
 Prerequisites:
 
 * A Kubernetes cluster with Argo Workflows
-* NATS 2.10 or later with JetStream
-* The stream described in [Cluster Config](cluster-config.md#stream)
+* NATS with JetStream and the stream described in [Cluster Config](cluster-config.md#stream)
 * The NATS Secret described in [Cluster Config](cluster-config.md#secret)
 
 Steps:
@@ -72,7 +71,7 @@ Steps:
 3. Rebuild work images with the new binary when moving to a new major version.
 4. Delete nothing. The commands replace resources in place.
 
-Workflows already created keep the image they started with. Messages already in the stream are processed by the new dispatcher. Do not leave the dispatcher and webhook gateway on different versions after the upgrade.
+Workflows already created keep the image they started with. The new dispatcher processes messages already in the stream. Do not leave the dispatcher and webhook gateway on different versions after the upgrade.
 
 `docs/upgrade.md` gives the commands and names any flag changes.
 

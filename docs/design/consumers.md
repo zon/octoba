@@ -36,7 +36,7 @@ workflows:
       orders.shipped: 101
 ```
 
-* `epoch` is the stream creation time the consumer was built against
+* `epoch` is the stream creation time the dispatcher used to build the consumer
 * `resume` is the next stream sequence. The dispatcher creates a missing consumer at this sequence
 * `workflows` holds each applied workflow name and its subject patterns with their activation sequences
 
@@ -93,7 +93,7 @@ A message triggers a workflow when it matches a pattern whose activation sequenc
 
 ## Startup
 
-The dispatcher reconciles the state ConfigMap, the dispatcher ConfigMap, and the consumer on startup:
+The dispatcher checks the state ConfigMap, the dispatcher ConfigMap, and the consumer on startup:
 
 * The epoch differs. The dispatcher treats every pattern as new and replaces the consumer
 * The consumer exists and the state matches the dispatcher ConfigMap. The dispatcher attaches at the saved position
@@ -126,9 +126,9 @@ The dispatcher processes one message at a time for each consumer. This keeps str
 
 ## Dispatch
 
-The dispatcher processes only the workflows in the ConfigMap that owns the consumer. It creates one Workflow for each matching workflow. The [cluster dispatch attempts](cluster-config.md#limits) bound the number of deliveries. It acknowledges the message when no workflow matches. Otherwise, it acknowledges when every matching workflow has a Workflow or a dead letter, or when it has abandoned the workflow. See [Dead Letter](dead-letter.md#dispatch) for retry, deadline, and metrics.
+The dispatcher processes only the workflows in the ConfigMap that owns the consumer. It creates one Workflow for each matching workflow. The [cluster dispatch attempts](cluster-config.md#limits) bound the number of deliveries. It acknowledges the message when no workflow matches. Otherwise, it acknowledges when every matching workflow has a Workflow or a dead letter. It also acknowledges when it has abandoned the workflow. See [Dead Letter](dead-letter.md#dispatch) for retry, deadline, and metrics.
 
-Dispatch is idempotent. The Workflow name includes the stream epoch and the message sequence. A message delivered again finds the existing Workflow and counts it as created. When the workflow TTL deletes the Workflow, the dispatcher creates a new one. See [Argo Workflows](argo.md#workflows).
+Dispatch is safe to repeat. A message delivered again finds the existing Workflow and counts it as created. See [Argo Workflows](argo.md#workflows) for the Workflow name. When the workflow TTL deletes the Workflow, the dispatcher creates a new one.
 
 ## Active Dispatcher
 

@@ -28,7 +28,7 @@ The [repository config](config.md) sets a top-level `deadLetter` as the default 
 
 ## Subject
 
-`octoba apply` adds each dead-letter subject to the stream. It does not remove dead-letter subjects from the stream. The shared credential must allow publish access to the dead-letter subjects. See [Trust](cluster-config.md#trust).
+`octoba apply` adds each dead-letter subject to the stream. The shared credential must allow publish access to the dead-letter subjects. See [Cluster Config](cluster-config.md#stream) for the stream update and [Trust](cluster-config.md#trust) for the credential.
 
 Several workflows may share a dead-letter subject. A dead-letter subject may also trigger another workflow. This is how a retry or alert workflow attaches to failures. `octoba apply` rejects a workflow whose dead-letter subject matches one of its own subject patterns.
 
@@ -62,7 +62,7 @@ A dead letter carries a JSON envelope:
 * `phase` — `dispatch` or `work`
 * `workflow` — The configured workflow name
 * `namespace` — The namespace the workflow runs in
-* `attempt` — The failed attempt, starting at 1. For dispatch, it is the delivery count, capped at the dispatch attempt limit
+* `attempt` — The failed attempt, starting at 1. For dispatch, it is the delivery count, limited to the dispatch attempt limit
 * `error` — The failure text
 * `time` — The failure time in RFC 3339
 
@@ -86,13 +86,13 @@ Once the dispatch attempts run out or the deadline passes, the dispatcher stops 
 
 It acknowledges the message once every matching workflow resolves.
 
-A Workflow that already exists counts as created. A message delivered again does not create a second Workflow. A consumer replacement resets the delivery count. See [Consumers](consumers.md#replace).
+A Workflow that already exists counts as created. A consumer replacement resets the delivery count. See [Consumers](consumers.md#replace).
 
 If the dead-letter publish fails, the dispatcher does not acknowledge the message. The stream delivers it again. At the dispatch deadline, it acknowledges the message and increments `octoba_dead_letter_failed_total` with the workflow name. The stream keeps the source message.
 
 ## Work
 
-The WorkflowTemplate sets its retry limit from `attempts`. The limit is one less than `attempts`, because Argo counts retries. It passes the retry number and attempt limit to `octoba work`. The retry number starts at 0. A workflow without a dead letter runs the step once.
+The WorkflowTemplate sets its retry limit from `attempts`. The limit is one less than `attempts`, because Argo counts retries. It passes the retry number and attempt limit to `octoba work`. A workflow without a dead letter runs the step once.
 
 On a failure after it fetches the message, `octoba work` publishes the dead letter only on the last attempt. It then exits with 1, so the Workflow shows the failure. Earlier attempts exit without publishing, and Argo retries the step.
 

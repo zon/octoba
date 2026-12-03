@@ -4,7 +4,7 @@ How [`octoba work`](commands.md#octoba-work) runs a work step.
 
 ## Step
 
-The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md). By convention, the image includes the `octoba` binary. The container runs `octoba work`, mounts the work ConfigMap at `/etc/octoba/work.yaml`, the copied NATS Secret, and emptyDirs at `/inputs` and `/outputs`. The work ConfigMap holds the generated command, args, output mapping, and dead-letter settings from the [repository config](config.md). See [Release](release.md#image) for the binary.
+The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. It mounts the work ConfigMap at `/etc/octoba/work.yaml`, the copied NATS Secret, and emptyDirs at `/inputs` and `/outputs`. The work ConfigMap holds the generated command, args, output mapping, and dead-letter settings from the [repository config](config.md). See [Release](release.md#image) for the binary.
 
 The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The copied Secret contains the shared NATS credentials. See [Trust](cluster-config.md#trust).
 

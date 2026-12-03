@@ -24,7 +24,9 @@ When the dispatcher ConfigMap is too large, the error names the config file and 
 
 `<config>` is the config file name minus its extension. It must be at most 63 characters, because it is a label value. `<repo>` is the repository identifier: `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
-`<normalized-path>` is the lowercased path of the repository, for example `zon/octoba`, with every non-alphanumeric character replaced by `-` and leading or trailing `-` trimmed. `<hash>` is 8 characters of a hash of the full host and path. Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
+`<normalized-path>` is the lowercased repository path, for example `zon/octoba`. Octoba replaces every non-alphanumeric character with `-` and trims leading or trailing `-`. `<hash>` is 8 characters of a hash of the full host and path.
+
+Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
 
 `octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. On a name conflict it errors and leaves the existing resource unchanged.
 
@@ -36,7 +38,7 @@ The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-stat
 
 The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the repository config. `octoba apply` searches both namespaces for existing resources.
 
-`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream in the [cluster config](cluster-config.md). It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules. It holds the stream update lease while it updates the stream. See [Cluster Config](cluster-config.md#stream).
+`octoba apply` adds the missing subjects to the stream. See [Cluster Config](cluster-config.md#stream) for the stream update rules. It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules.
 
 It records the stream creation time and each subject pattern's activation sequence in the dispatcher ConfigMap. When the stream creation time differs from the recorded value, it resets every pattern's sequence. See [Config](config.md#workflows) for the sequence rules and [Consumers](consumers.md#start-position) for the start position.
 
@@ -81,7 +83,7 @@ Creates the [cluster config](cluster-config.md) ConfigMap and the shared resourc
 * The cluster-wide dispatcher Deployment. See [Consumers](consumers.md#active-dispatcher) for its replica and update strategy
 * The dispatcher ServiceAccount, ClusterRole, and RoleBinding in the Octoba namespace
 
-The referenced NATS Secret and `--nats-stream` stream must exist. The stream must meet the [cluster config](cluster-config.md#stream) requirements. The NATS server must be 2.10 or later. The command errors when a requirement fails.
+The referenced NATS Secret and `--nats-stream` stream must exist. The stream must meet the [cluster config](cluster-config.md#stream) requirements. The command errors when a requirement fails.
 
 * `--context` — Target this Kubernetes context
 * `--namespace | -n` — Target this Kubernetes namespace. Defaults to `octoba`
@@ -90,7 +92,7 @@ The referenced NATS Secret and `--nats-stream` stream must exist. The stream mus
 * `--nats-stream` — Name of the JetStream stream carrying application messages. Defaults to `octoba`
 * `--nats-max-payload` — NATS maximum message payload. Defaults to the server value
 * `--dispatch-attempts` — Dispatch attempt limit. Defaults to `5`
-* `--dispatch-timeout` — Terminal deadline for dispatch. Defaults to `1h`
+* `--dispatch-timeout` — Deadline for dispatch. Defaults to `1h`
 * `--workflow-ttl` — Workflow retention after completion. Defaults to `168h`
 * `--image-repository` — Dispatcher image repository
 * `--image-tag` — Dispatcher image tag
@@ -107,7 +109,7 @@ Runs the cluster-wide dispatcher service. It uses `nats.stream` from the [cluste
 
 ## `octoba gateway`
 
-Runs the webhook gateway. [`octoba webhooks`](#octoba-webhooks-config) deploys it. It reads the config at `/etc/octoba/webhooks.yaml`, the NATS files at `/etc/octoba/nats`, the TLS files at `/etc/octoba/tls`, and the repo Secrets at `/etc/octoba/repos/<secret>`. It reads the NATS connection and payload limit from the environment. See [Webhooks](webhooks.md).
+Runs the webhook gateway. [`octoba webhooks`](#octoba-webhooks-config) deploys it. See [Webhooks](webhooks.md#command) for its config, secret, and environment inputs.
 
 Users do not normally run it by hand.
 
@@ -123,7 +125,7 @@ Deploys the webhook gateway from a [webhooks config](webhooks-config.md) file. I
 
 The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The repo Secrets must exist and contain the `secret` key.
 
-The command adds missing webhook subjects to the stream in the [cluster config](cluster-config.md) before it deploys the gateway. It holds the stream update lease while it updates the stream. See [Cluster Config](cluster-config.md#stream).
+The command adds the missing webhook subjects to the stream before it deploys the gateway. See [Cluster Config](cluster-config.md#stream) for the lease and subject rules.
 
 * `--context` — Target this Kubernetes context
 * `--namespace | -n` — Target this Kubernetes namespace. Defaults to `octoba`

@@ -26,13 +26,13 @@ The gateway accepts `POST` only. It returns 405 for another method.
 
 The gateway rejects a body larger than `limits.natsPayload` with a 413 response before it parses it.
 
-It matches the payload's `repository.html_url` against each repo `uri`. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. The match selects only the repo entry and its HMAC secret. A request with no repository or no matching entry returns 202 and is not published.
+It matches the payload's `repository.html_url` against each repo `uri`. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. The match selects only the repo entry and its HMAC secret. It returns 202 for a request with no repository or no matching entry. It does not publish the request.
 
-It verifies the `X-Hub-Signature-256` header with HMAC-SHA256 over the raw request body. It compares signatures in constant time. It reloads the repo secrets when the mounted files change. A request with a missing or invalid signature returns 401 and is not published.
+It verifies the `X-Hub-Signature-256` header with HMAC-SHA256 over the raw request body. It compares signatures in constant time. It reloads the repo secrets when the mounted files change. It returns 401 for a missing or invalid signature and does not publish the request.
 
-It filters events by `X-GitHub-Event` and the repo `events` list. An empty list matches every event. A request without `X-GitHub-Event` returns 202 and is not published. A filtered event returns 202 and is not published.
+It filters events by `X-GitHub-Event` and the repo `events` list. An empty list matches every event. It returns 202 for a request without `X-GitHub-Event` and for a filtered event. It does not publish either.
 
-It publishes the payload to the subject for the repo and event. It writes the payload as the NATS body. It copies only `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-ID`, `X-GitHub-Hook-Installation-Target-Type`, `Content-Type`, and `User-Agent` as NATS headers. It drops all other headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message. A request without `X-GitHub-Delivery` publishes without `Nats-Msg-Id`.
+It publishes the payload to the subject for the repo and event. It writes the payload as the NATS body. It copies five `X-GitHub-*` headers: `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-ID`, and `X-GitHub-Hook-Installation-Target-Type`. It also copies `Content-Type` and `User-Agent`. It drops all other headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message. A request without `X-GitHub-Delivery` publishes without `Nats-Msg-Id`.
 
 It waits for the stream to store the message, then returns 202. It returns 503 when the stream does not store it.
 

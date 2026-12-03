@@ -42,13 +42,13 @@ A publisher waits only for the stream to store the message. It does not wait for
 
 `octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The shared credential must allow stream updates.
 
-`octoba apply` and `octoba webhooks` hold a Kubernetes Lease for the stream in the Octoba namespace while they update it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. They read the stream config under the lease, add their subjects, write the config, and release the lease. The lease serializes commands that update the same stream, so they cannot overwrite each other's subjects. A command waits for the lease and fails when it cannot acquire it in time. The lease expires when a command stops without releasing it. The command needs `create`, `get`, `update`, and `delete` on the lease.
+`octoba apply` and `octoba webhooks` hold a Kubernetes Lease for the stream in the Octoba namespace while they update it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. They read the stream config under the lease, add their subjects, write the config, and release the lease. The lease makes commands that update the same stream run one at a time, so they cannot overwrite each other's subjects. A command waits for the lease and fails when it cannot acquire it in time. The lease expires when a command stops without releasing it. The command needs `create`, `get`, `update`, and `delete` on the lease.
 
 The dispatcher uses the shared credential and needs consumer management. `octoba apply` and `octoba webhooks` need stream update. See [Consumers](consumers.md#permissions) and [Trust](#trust).
 
 The stream must use `limits` retention. The dispatcher acknowledges a message before `octoba work` fetches it by sequence.
 
-Octoba uses the stream creation time as the stream epoch. The dispatcher names Workflows with a hash of the epoch and `octoba work` checks the epoch. A recreated stream has a new epoch.
+Octoba uses the stream creation time as the stream epoch. A recreated stream has a new epoch. See [Argo Workflows](argo.md#workflows) for the Workflow name and [Work](work.md) for the epoch check.
 
 `max_age` must cover `limits.dispatchTimeout`, the longest Workflow start delay, the Workflow retries, and the longest consumer replay. `max_bytes` can remove messages before `max_age`. Size it for the dispatch deadline and the Workflow queue. `octoba bootstrap` checks the retention setting.
 
@@ -62,7 +62,7 @@ Set `duplicate_window` to cover the dispatch deadline, Workflow retries, and web
 
 `limits.dispatchAttempts` is the number of message deliveries the dispatcher tries before it gives up on creating a Workflow. It defaults to 5. `octoba bootstrap` writes it from `--dispatch-attempts`. See [Dead Letter](dead-letter.md#dispatch).
 
-`limits.dispatchTimeout` is the terminal deadline for dispatch. It defaults to 1 hour. `octoba bootstrap` writes it from `--dispatch-timeout`. It must be less than the stream `max_age`. The dispatcher stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
+`limits.dispatchTimeout` is the deadline for dispatch. It defaults to 1 hour. `octoba bootstrap` writes it from `--dispatch-timeout`. It must be less than the stream `max_age`. The dispatcher stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
 
 `limits.workflowTTL` is how long Octoba keeps a finished Workflow. It defaults to 168 hours. `octoba bootstrap` writes it from `--workflow-ttl`. A workflow `ttl` overrides it. See [Argo Workflows](argo.md#workflows).
 
@@ -96,7 +96,7 @@ stringData:
     ...
 ```
 
-A Secret belongs to one namespace. `octoba apply` copies it into the namespace set by the repository config. The copy name uses the [repository identifier](commands.md#octoba-apply) and the config name.
+A Secret belongs to one namespace. `octoba apply` copies it into the namespace from the repository config. The copy name uses the [repository identifier](commands.md#octoba-apply) and the config name.
 
 ## Trust
 

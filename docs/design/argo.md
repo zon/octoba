@@ -12,7 +12,7 @@ The ConfigMap must fit the Kubernetes 1 MiB limit. [`octoba apply`](commands.md#
 
 The dispatcher watches the dispatcher ConfigMaps and creates their consumers. It replaces a consumer when its ConfigMap changes. See [Consumers](consumers.md).
 
-For each workflow in the ConfigMap with a subject pattern that matches the message subject, it creates a Workflow from the workflow's WorkflowTemplate. It does not copy the message or resolve input mapping for the Workflow. It acknowledges the source message only after it resolves each matching workflow.
+It creates a Workflow from the workflow's WorkflowTemplate for each matching workflow. It does not copy the message or resolve input mapping for the Workflow. See [Consumers](consumers.md#dispatch) for dispatch and acknowledgment.
 
 It derives the Workflow name from the configured workflow name, the stream name, the stream epoch, and the sequence. It truncates the configured name and appends a short hash of those values, so the Workflow name is at most 63 characters. A message delivered again does not create a second Workflow. See [Work](work.md) for the step inputs and [Dead Letter](dead-letter.md#dispatch) for retry and give-up behavior.
 

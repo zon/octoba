@@ -37,7 +37,7 @@ stringData:
 
 An empty `events` list matches every event. See [Webhooks](webhooks.md#request). Each event name must be a NATS subject token: non-empty, with no `.`, `*`, `>`, or whitespace. Octoba lowercases event names and removes repeats.
 
-`secret` names an existing Secret in the Octoba namespace. The Secret holds the GitHub webhook secret under the `secret` key. The cluster administrator creates this Secret and the TLS Secret. Octoba never stores either in a repository.
+`secret` names an existing Secret in the Octoba namespace. The Secret holds the GitHub webhook secret under the `secret` key. The cluster administrator creates this Secret and the TLS Secret. See [Cluster Config](cluster-config.md#secret) for the secret handling rule.
 
 ```yaml
 apiVersion: v1

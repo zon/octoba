@@ -13,7 +13,7 @@ workflows:
 
 * `namespace` — Sets the namespace the workflows run in
 * `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. Defaults to `octoba`. All config files must use the same value.
-* `<image>` — Defines the default container [image](#image) used by each workflow
+* `<image>` — Defines the default container [image](#image) for each workflow
 * `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](dead-letter.md)
 * `<workflows>` — Maps a NATS subject pattern to a [workflow](#workflows)
 
@@ -26,7 +26,7 @@ repository: string # required
 tag: string
 ```
 
-By convention, the image includes the `octoba` binary. Copy it from the Octoba release image in a build stage. See [Release](release.md#image).
+See [Release](release.md#image) for the image convention and build steps.
 
 ## Dead Letter
 
@@ -89,4 +89,4 @@ default: string
 
 `octoba apply` errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the workflow.
 
-`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. `octoba work` uses `default` when the output file is missing. Without a default, a missing output fails the step. `octoba apply` validates all workflow output together. It errors if a single output is invalid.
+`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. See [Work](work.md#output) for default handling. `octoba apply` validates all workflow output together. It errors if a single output is invalid.
