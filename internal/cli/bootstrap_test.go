@@ -2,12 +2,17 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alecthomas/kong"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestBootstrapFlags(t *testing.T) {
@@ -247,6 +252,55 @@ func TestBootstrapFlagErrors(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), tt.flag) {
 				t.Errorf("error does not name %q:\n%s", tt.flag, stderr.String())
+			}
+		})
+	}
+}
+
+func TestBootstrapReadsNATSSecret(t *testing.T) {
+	tests := []struct {
+		name    string
+		secrets []runtime.Object
+		secret  string
+		wantErr []string
+	}{
+		{
+			name:    "missing secret",
+			secret:  "missing",
+			wantErr: []string{"missing"},
+		},
+		{
+			name: "conflicting auth methods",
+			secrets: []runtime.Object{&corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"},
+				Data: map[string][]byte{
+					"username": []byte("octoba"),
+					"token":    []byte("secret"),
+				},
+			}},
+			secret:  "nats",
+			wantErr: []string{"basic", "token"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(tt.secrets...)
+			options := bootstrapOptions{
+				Namespace:  "octoba",
+				NATSURL:    "nats://nats.octoba.svc:4222",
+				NATSSecret: tt.secret,
+			}
+
+			err := bootstrapCluster(context.Background(), client, options)
+
+			if err == nil {
+				t.Fatalf("bootstrapCluster() error = nil, want error containing %v", tt.wantErr)
+			}
+			for _, part := range tt.wantErr {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
 			}
 		})
 	}

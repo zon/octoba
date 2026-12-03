@@ -1,12 +1,16 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/zon/octoba/internal/bootstrap"
 	"k8s.io/apimachinery/pkg/api/resource"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
 )
 
 // BootstrapCmd creates the cluster-wide Octoba resources.
@@ -25,10 +29,40 @@ type BootstrapCmd struct {
 }
 
 func (c *BootstrapCmd) Run() error {
-	if _, err := c.options(); err != nil {
+	options, err := c.options()
+	if err != nil {
+		return err
+	}
+
+	client, err := kubernetesClient(options.Context)
+	if err != nil {
+		return err
+	}
+	return bootstrapCluster(context.Background(), client, options)
+}
+
+func bootstrapCluster(ctx context.Context, client kubernetes.Interface, options bootstrapOptions) error {
+	if _, err := bootstrap.LoadConnection(ctx, client.CoreV1().Secrets(options.Namespace), options.NATSURL, options.NATSSecret); err != nil {
 		return err
 	}
 	return notImplemented("bootstrap")
+}
+
+func kubernetesClient(contextName string) (kubernetes.Interface, error) {
+	overrides := &clientcmd.ConfigOverrides{CurrentContext: contextName}
+	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
+		clientcmd.NewDefaultClientConfigLoadingRules(),
+		overrides,
+	).ClientConfig()
+	if err != nil {
+		return nil, fmt.Errorf("load Kubernetes config: %w", err)
+	}
+
+	client, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create Kubernetes client: %w", err)
+	}
+	return client, nil
 }
 
 type bootstrapOptions struct {

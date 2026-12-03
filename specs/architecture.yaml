@@ -4,6 +4,9 @@
 - path: internal/cli
   description: Defines the octoba command tree and runs commands.
 
+- path: internal/bootstrap
+  description: Derives and applies the cluster-wide Octoba resources.
+
 - path: internal/config
   description: Loads and validates repository config files.
 
