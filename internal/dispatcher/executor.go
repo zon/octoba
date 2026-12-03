@@ -9,9 +9,15 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
+const (
+	minNakDelay = time.Second
+	maxNakDelay = time.Minute
+)
+
 // PlanExecutor performs the client calls for a reconciliation plan.
 type PlanExecutor struct {
 	JetStream JetStream
+	States    StateStore
 	Stream    string
 	AckWait   time.Duration
 }
@@ -30,17 +36,21 @@ func (e *PlanExecutor) Execute(ctx context.Context, plan *Plan) []Failure {
 			failures = append(failures, Failure{ConfigMap: operation.ConfigMap, Err: err})
 			continue
 		}
-		if err := e.execute(operation); err != nil {
+		if err := e.execute(ctx, operation); err != nil {
 			failures = append(failures, Failure{ConfigMap: operation.ConfigMap, Err: err})
 		}
 	}
 	return failures
 }
 
-func (e *PlanExecutor) execute(operation Operation) error {
+func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {
 	switch operation.Action {
 	case ActionEnsureConsumer:
 		return e.ensureConsumer(operation.Consumer)
+	case ActionDeleteConsumer:
+		return e.deleteConsumer(operation.Consumer.Name)
+	case ActionWriteState:
+		return e.writeState(ctx, operation)
 	default:
 		return fmt.Errorf("unknown action %q", operation.Action)
 	}
@@ -82,4 +92,49 @@ func (e *PlanExecutor) ensureConsumer(spec ConsumerSpec) error {
 		return fmt.Errorf("create consumer %q on stream %q: %w", spec.Name, e.Stream, err)
 	}
 	return nil
+}
+
+func (e *PlanExecutor) deleteConsumer(name string) error {
+	if e.JetStream == nil {
+		return fmt.Errorf("delete consumer %q: JetStream client is nil", name)
+	}
+	if err := e.JetStream.DeleteConsumer(e.Stream, name); err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {
+		return fmt.Errorf("delete consumer %q on stream %q: %w", name, e.Stream, err)
+	}
+	return nil
+}
+
+func (e *PlanExecutor) writeState(ctx context.Context, operation Operation) error {
+	if operation.StateConfigMap == nil {
+		return fmt.Errorf("write state: state ConfigMap is nil")
+	}
+	if e.States == nil {
+		return fmt.Errorf("write state %q: state store is nil", operation.StateConfigMap.Name)
+	}
+
+	var err error
+	if operation.CreateState {
+		_, err = e.States.CreateConfigMap(ctx, operation.StateConfigMap)
+	} else {
+		_, err = e.States.UpdateConfigMap(ctx, operation.StateConfigMap)
+	}
+	if err != nil {
+		return fmt.Errorf("write state ConfigMap %q: %w", operation.StateConfigMap.Name, err)
+	}
+	return nil
+}
+
+// NakDelay returns the bounded backoff for a retryable dispatch failure.
+func NakDelay(attempt int) time.Duration {
+	if attempt < 1 {
+		attempt = 1
+	}
+	delay := minNakDelay
+	for step := 1; step < attempt && delay < maxNakDelay; step++ {
+		delay *= 2
+	}
+	if delay > maxNakDelay {
+		return maxNakDelay
+	}
+	return delay
 }

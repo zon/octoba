@@ -35,8 +35,10 @@ func (*DispatcherCmd) Run() error {
 		return err
 	}
 
+	configMaps := dispatcher.NewKubernetesClient(kubernetesClient.CoreV1().ConfigMaps(settings.Namespace))
 	reconciler := &dispatcher.Reconciler{
-		Kubernetes: dispatcher.NewKubernetesClient(kubernetesClient.CoreV1().ConfigMaps(settings.Namespace)),
+		Kubernetes: configMaps,
+		States:     configMaps,
 		Stream:     client.JetStream,
 		Clock:      dispatcher.SystemClock{},
 		Namespace:  settings.Namespace,

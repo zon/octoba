@@ -104,3 +104,27 @@ func (c *KubernetesClient) WatchConfigMaps(ctx context.Context, options metav1.L
 	}
 	return c.ConfigMaps.Watch(ctx, options)
 }
+
+// GetConfigMap reads one state ConfigMap.
+func (c *KubernetesClient) GetConfigMap(ctx context.Context, namespace, name string) (*corev1.ConfigMap, error) {
+	if c == nil || c.ConfigMaps == nil {
+		return nil, fmt.Errorf("get ConfigMap: Kubernetes client is nil")
+	}
+	return c.ConfigMaps.Get(ctx, name, metav1.GetOptions{})
+}
+
+// CreateConfigMap creates one state ConfigMap.
+func (c *KubernetesClient) CreateConfigMap(ctx context.Context, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error) {
+	if c == nil || c.ConfigMaps == nil {
+		return nil, fmt.Errorf("create ConfigMap: Kubernetes client is nil")
+	}
+	return c.ConfigMaps.Create(ctx, configMap, metav1.CreateOptions{})
+}
+
+// UpdateConfigMap updates one state ConfigMap.
+func (c *KubernetesClient) UpdateConfigMap(ctx context.Context, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error) {
+	if c == nil || c.ConfigMaps == nil {
+		return nil, fmt.Errorf("update ConfigMap: Kubernetes client is nil")
+	}
+	return c.ConfigMaps.Update(ctx, configMap, metav1.UpdateOptions{})
+}

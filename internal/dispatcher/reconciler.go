@@ -2,11 +2,14 @@ package dispatcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/watch"
 )
@@ -23,6 +26,7 @@ const (
 // Reconciler drives the dispatcher reconciliation loop.
 type Reconciler struct {
 	Kubernetes     Kubernetes
+	States         StateStore
 	Stream         JetStream
 	Workflows      WorkflowCreator
 	Clock          Clock
@@ -85,14 +89,71 @@ func (r *Reconciler) reconcile(ctx context.Context) (string, error) {
 	for index := range configMaps.Items {
 		items = append(items, &configMaps.Items[index])
 	}
+	store := r.stateStore()
 	plan := BuildPlan(items)
+	if store != nil {
+		plan = BuildStartupPlan(r.startupInputs(ctx, items))
+	}
 	executor := &PlanExecutor{
 		JetStream: r.Stream,
+		States:    store,
 		Stream:    r.StreamName,
 		AckWait:   r.ackWait(),
 	}
 	r.record(executor.Execute(ctx, plan))
 	return configMaps.ResourceVersion, nil
+}
+
+func (r *Reconciler) startupInputs(ctx context.Context, configMaps []*corev1.ConfigMap) []StartupInput {
+	inputs := make([]StartupInput, 0, len(configMaps))
+	for _, configMap := range configMaps {
+		inputs = append(inputs, r.startupInput(ctx, configMap))
+	}
+	return inputs
+}
+
+func (r *Reconciler) startupInput(ctx context.Context, configMap *corev1.ConfigMap) StartupInput {
+	input := StartupInput{ConfigMap: configMap}
+	if store := r.stateStore(); store != nil {
+		stateName, err := StateConfigMapName(configMap)
+		if err != nil {
+			input.StateErr = err
+			return input
+		}
+		state, err := store.GetConfigMap(ctx, configMap.Namespace, stateName)
+		switch {
+		case err == nil:
+			input.State = state
+		case !apierrors.IsNotFound(err):
+			input.StateErr = fmt.Errorf("read state ConfigMap %q: %w", stateName, err)
+		}
+	}
+
+	consumerName, err := ConsumerName(configMap)
+	if err != nil {
+		input.ConsumerErr = err
+		return input
+	}
+	if r.Stream == nil {
+		input.ConsumerErr = fmt.Errorf("inspect consumer %q: JetStream client is nil", consumerName)
+		return input
+	}
+	consumer, err := r.Stream.ConsumerInfo(r.StreamName, consumerName)
+	switch {
+	case err == nil:
+		input.Consumer = consumer
+	case !errors.Is(err, nats.ErrConsumerNotFound):
+		input.ConsumerErr = fmt.Errorf("inspect consumer %q on stream %q: %w", consumerName, r.StreamName, err)
+	}
+	return input
+}
+
+func (r *Reconciler) stateStore() StateStore {
+	if r.States != nil {
+		return r.States
+	}
+	store, _ := r.Kubernetes.(StateStore)
+	return store
 }
 
 func (r *Reconciler) watch(ctx context.Context, resourceVersion string) error {

@@ -16,6 +16,13 @@ type Kubernetes interface {
 	WatchConfigMaps(ctx context.Context, options metav1.ListOptions) (watch.Interface, error)
 }
 
+// StateStore reads and writes dispatcher state ConfigMaps.
+type StateStore interface {
+	GetConfigMap(ctx context.Context, namespace, name string) (*corev1.ConfigMap, error)
+	CreateConfigMap(ctx context.Context, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error)
+	UpdateConfigMap(ctx context.Context, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error)
+}
+
 // JetStream is the subset of the NATS JetStream client the dispatcher uses.
 type JetStream interface {
 	StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error)

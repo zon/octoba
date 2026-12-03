@@ -249,6 +249,9 @@ func testConfigMap(namespace, name, data string) *corev1.ConfigMap {
 				instanceLabel:  name,
 				componentLabel: DispatcherComponent,
 			},
+			Annotations: map[string]string{
+				repositoryAnnotation: "github.com/zon/orders",
+			},
 		},
 	}
 	if data != "" {

@@ -12,7 +12,9 @@ import (
 
 	"github.com/nats-io/nats.go"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/watch"
 )
 
@@ -317,6 +319,7 @@ type fakeJetStream struct {
 	addErrors      map[string]error
 	consumerErrors map[string]error
 	addCounts      map[string]int
+	deleteCounts   map[string]int
 }
 
 func newFakeJetStream(stream string) *fakeJetStream {
@@ -327,6 +330,7 @@ func newFakeJetStream(stream string) *fakeJetStream {
 		addErrors:      make(map[string]error),
 		consumerErrors: make(map[string]error),
 		addCounts:      make(map[string]int),
+		deleteCounts:   make(map[string]int),
 	}
 }
 
@@ -364,6 +368,7 @@ func (f *fakeJetStream) AddConsumer(stream string, config *nats.ConsumerConfig, 
 func (f *fakeJetStream) DeleteConsumer(stream, consumer string, options ...nats.JSOpt) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.deleteCounts[consumer]++
 	delete(f.consumers, consumer)
 	delete(f.configs, consumer)
 	return nil
@@ -388,9 +393,16 @@ func (f *fakeJetStream) added(name string) int {
 	return f.addCounts[name]
 }
 
+func (f *fakeJetStream) deleted(name string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.deleteCounts[name]
+}
+
 type fakeKubernetes struct {
 	mu         sync.Mutex
 	configMaps []*corev1.ConfigMap
+	states     map[string]*corev1.ConfigMap
 	listErr    error
 	watchErr   error
 	watchFunc  func() watch.Interface
@@ -398,7 +410,10 @@ type fakeKubernetes struct {
 }
 
 func newFakeKubernetes(configMaps []*corev1.ConfigMap) *fakeKubernetes {
-	return &fakeKubernetes{configMaps: configMaps}
+	return &fakeKubernetes{
+		configMaps: configMaps,
+		states:     make(map[string]*corev1.ConfigMap),
+	}
 }
 
 func (f *fakeKubernetes) ListConfigMaps(ctx context.Context, options metav1.ListOptions) (*corev1.ConfigMapList, error) {
@@ -425,6 +440,44 @@ func (f *fakeKubernetes) WatchConfigMaps(ctx context.Context, options metav1.Lis
 		return f.watchFunc(), nil
 	}
 	return watch.NewFake(), nil
+}
+
+func (f *fakeKubernetes) GetConfigMap(ctx context.Context, namespace, name string) (*corev1.ConfigMap, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	state, ok := f.states[name]
+	if !ok {
+		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "configmaps"}, name)
+	}
+	return state.DeepCopy(), nil
+}
+
+func (f *fakeKubernetes) CreateConfigMap(ctx context.Context, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	stored := configMap.DeepCopy()
+	f.states[stored.Name] = stored
+	return stored.DeepCopy(), nil
+}
+
+func (f *fakeKubernetes) UpdateConfigMap(ctx context.Context, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	stored := configMap.DeepCopy()
+	f.states[stored.Name] = stored
+	return stored.DeepCopy(), nil
+}
+
+func (f *fakeKubernetes) setState(configMap *corev1.ConfigMap) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.states[configMap.Name] = configMap.DeepCopy()
+}
+
+func (f *fakeKubernetes) state(name string) *corev1.ConfigMap {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.states[name]
 }
 
 func (f *fakeKubernetes) setConfigMaps(configMaps []*corev1.ConfigMap) {
