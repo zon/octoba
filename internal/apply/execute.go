@@ -1,0 +1,235 @@
+package apply
+
+import (
+	"context"
+	"fmt"
+	"sort"
+
+	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/config"
+	"github.com/zon/octoba/internal/repository"
+	corev1 "k8s.io/api/core/v1"
+	typedcoordv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
+)
+
+// PlanExecutor performs the client calls for an apply plan.
+type PlanExecutor struct {
+	Resources       ResourceStore
+	Stream          StreamClient
+	Leases          typedcoordv1.LeaseInterface
+	StreamNamespace string
+	StreamName      string
+	LeaseOptions    StreamLeaseOptions
+}
+
+// Execute runs every operation in plan order.
+func (e *PlanExecutor) Execute(ctx context.Context, plan *Plan) error {
+	if plan == nil {
+		return nil
+	}
+	for _, operation := range plan.Operations {
+		if err := e.execute(ctx, operation); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {
+	switch operation.Action {
+	case ActionAddStreamSubjects:
+		_, err := AddStreamSubjects(
+			ctx,
+			e.Stream,
+			e.Leases,
+			e.StreamNamespace,
+			e.StreamName,
+			operation.Subjects,
+			e.LeaseOptions,
+		)
+		return err
+	case ActionCreate:
+		if e.Resources == nil {
+			return fmt.Errorf("create %s %q: resource store is nil", operation.Resource.Kind, operation.Resource.Name)
+		}
+		return e.Resources.Create(ctx, operation.Resource)
+	case ActionUpdate:
+		if e.Resources == nil {
+			return fmt.Errorf("update %s %q: resource store is nil", operation.Resource.Kind, operation.Resource.Name)
+		}
+		return e.Resources.Update(ctx, operation.Resource)
+	case ActionDelete:
+		if e.Resources == nil {
+			return fmt.Errorf("delete %s %q: resource store is nil", operation.Resource.Kind, operation.Resource.Name)
+		}
+		return e.Resources.Delete(ctx, operation.Resource)
+	default:
+		return fmt.Errorf("apply: unknown action %q", operation.Action)
+	}
+}
+
+// ApplyInputs are the validated inputs for applying a config set.
+type ApplyInputs struct {
+	Set             *config.Set
+	Identity        repository.Identity
+	Cluster         *ClusterConfig
+	Secret          *corev1.Secret
+	ImageRepository string
+	ImageTag        string
+}
+
+// ApplyRuntime holds the clients apply uses.
+type ApplyRuntime struct {
+	Resources    ResourceStore
+	Stream       StreamClient
+	Leases       typedcoordv1.LeaseInterface
+	LeaseOptions StreamLeaseOptions
+}
+
+// ApplyConfigSet renders the complete resource set, builds the apply plan, and
+// executes it. It reads the stream and every existing resource before the plan
+// changes anything.
+func ApplyConfigSet(ctx context.Context, inputs ApplyInputs, runtime ApplyRuntime) error {
+	if inputs.Set == nil || len(inputs.Set.Configs) == 0 {
+		return nil
+	}
+	if inputs.Cluster == nil {
+		return fmt.Errorf("apply: cluster config is nil")
+	}
+	if runtime.Resources == nil {
+		return fmt.Errorf("apply: resource store is nil")
+	}
+
+	rendered, err := renderConfigSet(inputs)
+	if err != nil {
+		return err
+	}
+
+	namespaces := resourceNamespaces(inputs.Set)
+	existing, err := runtime.Resources.ListExisting(ctx, namespaces)
+	if err != nil {
+		return err
+	}
+
+	stream, err := ReadStream(
+		ctx,
+		runtime.Stream,
+		runtime.Leases,
+		inputs.Set.OctobaNamespace,
+		inputs.Cluster.NATS.Stream,
+		runtime.LeaseOptions,
+	)
+	if err != nil {
+		return err
+	}
+
+	if err := setDispatcherStates(rendered, existing, inputs, stream); err != nil {
+		return err
+	}
+
+	plan, err := BuildPlan(inputs.Identity, rendered, existing)
+	if err != nil {
+		return err
+	}
+
+	executor := &PlanExecutor{
+		Resources:       runtime.Resources,
+		Stream:          runtime.Stream,
+		Leases:          runtime.Leases,
+		StreamNamespace: inputs.Set.OctobaNamespace,
+		StreamName:      inputs.Cluster.NATS.Stream,
+		LeaseOptions:    runtime.LeaseOptions,
+	}
+	return executor.Execute(ctx, plan)
+}
+
+func renderConfigSet(inputs ApplyInputs) ([]*ConfigResources, error) {
+	rendered := make([]*ConfigResources, 0, len(inputs.Set.Configs))
+	for _, cfg := range inputs.Set.Configs {
+		if cfg == nil {
+			return nil, fmt.Errorf("apply: config is nil")
+		}
+		workflows, err := RenderWorkflowResources(
+			cfg,
+			inputs.Identity,
+			inputs.Cluster,
+			inputs.Secret,
+			inputs.ImageRepository,
+			inputs.ImageTag,
+		)
+		if err != nil {
+			return nil, err
+		}
+		rendered = append(rendered, &ConfigResources{Config: cfg, Workflows: workflows})
+	}
+	return rendered, nil
+}
+
+func setDispatcherStates(
+	rendered []*ConfigResources,
+	existing ExistingResources,
+	inputs ApplyInputs,
+	stream *nats.StreamInfo,
+) error {
+	for _, item := range rendered {
+		previous, found, err := previousDispatcherState(existing, inputs.Identity, item.Config)
+		if err != nil {
+			return err
+		}
+		if !found {
+			previous = DispatcherState{}
+		}
+
+		state, err := UpdateDispatcherState(previous, stream, item.Config)
+		if err != nil {
+			return err
+		}
+		dispatcher, err := RenderDispatcherConfigMap(item.Config, inputs.Identity, state)
+		if err != nil {
+			return err
+		}
+		item.Dispatcher = dispatcher
+	}
+	return nil
+}
+
+func previousDispatcherState(
+	existing ExistingResources,
+	identity repository.Identity,
+	cfg *config.Config,
+) (DispatcherState, bool, error) {
+	name := RenderDispatcherConfigMapName(identity.Identifier, cfg.Name)
+	for _, configMap := range existing.ConfigMaps {
+		if configMap == nil || configMap.Namespace != cfg.OctobaNamespace || configMap.Name != name {
+			continue
+		}
+		if configMap.Labels[ManagedByLabel] != managedByValue ||
+			configMap.Labels[PartOfLabel] != identity.Identifier ||
+			configMap.Labels[InstanceLabel] != cfg.Name {
+			return DispatcherState{}, false, nil
+		}
+		state, err := ReadDispatcherState(configMap)
+		return state, true, err
+	}
+	return DispatcherState{}, false, nil
+}
+
+func resourceNamespaces(set *config.Set) []string {
+	seen := make(map[string]struct{}, len(set.Configs)+1)
+	for _, cfg := range set.Configs {
+		if cfg == nil || cfg.Namespace == "" {
+			continue
+		}
+		seen[cfg.Namespace] = struct{}{}
+	}
+	if set.OctobaNamespace != "" {
+		seen[set.OctobaNamespace] = struct{}{}
+	}
+
+	namespaces := make([]string, 0, len(seen))
+	for namespace := range seen {
+		namespaces = append(namespaces, namespace)
+	}
+	sort.Strings(namespaces)
+	return namespaces
+}

@@ -23,6 +23,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -38,6 +39,7 @@ var (
 
 type cluster struct {
 	client     kubernetes.Interface
+	dynamic    dynamic.Interface
 	kubeconfig string
 	context    string
 	kindName   string
@@ -250,12 +252,16 @@ func existingCluster() (cluster, error) {
 	if err != nil {
 		return cluster{}, err
 	}
+	dynamicClient, err := dynamic.NewForConfig(config)
+	if err != nil {
+		return cluster{}, err
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if _, err := client.CoreV1().Namespaces().List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
 		return cluster{}, err
 	}
-	return cluster{client: client, kubeconfig: os.Getenv("KUBECONFIG"), context: contextName}, nil
+	return cluster{client: client, dynamic: dynamicClient, kubeconfig: os.Getenv("KUBECONFIG"), context: contextName}, nil
 }
 
 func createKindCluster() (cluster, error) {
@@ -291,9 +297,16 @@ func createKindCluster() (cluster, error) {
 		_ = os.RemoveAll(dir)
 		return cluster{}, err
 	}
+	dynamicClient, err := dynamic.NewForConfig(config)
+	if err != nil {
+		_, _ = run("kind", "delete", "cluster", "--name", name)
+		_ = os.RemoveAll(dir)
+		return cluster{}, err
+	}
 
 	return cluster{
 		client:     client,
+		dynamic:    dynamicClient,
 		kubeconfig: kubeconfig,
 		context:    "kind-" + name,
 		kindName:   name,
@@ -420,13 +433,20 @@ func bootstrapArgs(expectation expectedBootstrap, server *natsServer, repository
 func runBootstrap(t *testing.T, args []string) {
 	t.Helper()
 
-	ctx, cancel := context.WithTimeout(context.Background(), bootstrapTimeout)
+	runOctoba(t, "", bootstrapTimeout, append([]string{"bootstrap"}, args...)...)
+}
+
+func runOctoba(t *testing.T, dir string, timeout time.Duration, args ...string) {
+	t.Helper()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, e2eBinary, append([]string{"bootstrap"}, args...)...)
+	cmd := exec.CommandContext(ctx, e2eBinary, args...)
+	cmd.Dir = dir
 	cmd.Env = commandEnvironment()
 	output, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("octoba bootstrap %v: %v\n%s", args, err, output)
+		t.Fatalf("octoba %v: %v\n%s", args, err, output)
 	}
 }
 

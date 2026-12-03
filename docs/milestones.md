@@ -1,11 +1,5 @@
 # Milestones
 
-## Repository Apply
-
-`octoba apply` and `octoba delete` manage a repository's resources. They render WorkflowTemplates, work ConfigMaps, dispatcher ConfigMaps, RoleBindings, and Secret copies. They update stream subjects under the lease and record activation sequences.
-
-Done when a fixture applies, updates, and deletes cleanly, and the integration path test passes.
-
 ## Message Dispatch
 
 The dispatcher turns stream messages into Argo Workflows. It owns consumer and state lifecycle, start positions, idempotent Workflow names, dispatch retries and deadlines, and dead letters.

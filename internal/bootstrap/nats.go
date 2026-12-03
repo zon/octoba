@@ -14,10 +14,11 @@ const (
 	minimumNATSMinor = 10
 )
 
-// NATSClient is the subset of a NATS connection that bootstrap needs.
+// NATSClient is the subset of a NATS connection that Octoba needs.
 type NATSClient interface {
 	ServerVersion() string
 	StreamInfo(name string) (*nats.StreamInfo, error)
+	UpdateStream(config *nats.StreamConfig, options ...nats.JSOpt) (*nats.StreamInfo, error)
 	Close()
 }
 

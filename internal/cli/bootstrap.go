@@ -13,6 +13,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -126,6 +127,19 @@ func applyBootstrap(ctx context.Context, client kubernetes.Interface, namespace 
 }
 
 func kubernetesClient(contextName string) (kubernetes.Interface, error) {
+	config, err := kubernetesConfig(contextName)
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := kubernetes.NewForConfig(config)
+	if err != nil {
+		return nil, fmt.Errorf("create Kubernetes client: %w", err)
+	}
+	return client, nil
+}
+
+func kubernetesConfig(contextName string) (*rest.Config, error) {
 	overrides := &clientcmd.ConfigOverrides{CurrentContext: contextName}
 	config, err := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(
 		clientcmd.NewDefaultClientConfigLoadingRules(),
@@ -134,12 +148,7 @@ func kubernetesClient(contextName string) (kubernetes.Interface, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load Kubernetes config: %w", err)
 	}
-
-	client, err := kubernetes.NewForConfig(config)
-	if err != nil {
-		return nil, fmt.Errorf("create Kubernetes client: %w", err)
-	}
-	return client, nil
+	return config, nil
 }
 
 type bootstrapOptions struct {
