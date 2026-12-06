@@ -95,7 +95,7 @@ go vet ./...
 staticcheck ./...
 ```
 
-Run `just test-e2e` and longer fuzz targets on main and nightly. Use short fuzz runs on pull requests.
+Run `just test-e2e` and longer fuzz targets on main, dev, and nightly. Use short fuzz runs on pull requests.
 
 Treat coverage as a signal for the dispatcher and apply planning. Do not set a global coverage target.
 

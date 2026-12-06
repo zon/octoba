@@ -34,6 +34,36 @@ test: test-seam
 # Run every test layer.
 test-all: test-integration test-e2e
 
+# Promote the dev release to prod by fast-forwarding main to dev. The push to main publishes the prod release.
+release:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [[ -n "$(git status --porcelain)" ]]; then
+        echo "error: working tree is not clean" >&2
+        exit 1
+    fi
+    git fetch --quiet origin dev main
+    bump="$(git show origin/dev:bump | tr -d '[:space:]')"
+    case "$bump" in
+        major|minor|patch) ;;
+        *)
+            echo "error: bump on dev must be major, minor, or patch, got '$bump'" >&2
+            exit 1
+            ;;
+    esac
+    if ! git tag --points-at origin/dev | grep -qE '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev$'; then
+        echo "error: dev tip has no dev release; wait for its push to finish" >&2
+        exit 1
+    fi
+    git switch main
+    git pull --ff-only --quiet
+    if ! git merge-base --is-ancestor origin/main origin/dev; then
+        echo "error: dev does not contain main; merge main into dev first" >&2
+        exit 1
+    fi
+    git merge --ff-only origin/dev
+    git push origin main
+
 # Build the release image and check the CLI runs.
 image version=env_var_or_default("VERSION", "dev") build=replace_regex(version, "^VERSION=", "") tag=replace_regex(build, "^v", ""):
     podman build --platform linux/amd64 --file Containerfile --build-arg VERSION={{build}} --tag ghcr.io/zon/octoba:{{tag}} --tag ghcr.io/zon/octoba:latest .

@@ -26,7 +26,7 @@ repository: string # required
 tag: string
 ```
 
-See [Release](release.md#image) for the image convention and build steps.
+See [Work Image](release.md#work-image) for the image convention and build steps.
 
 ## Dead Letter
 

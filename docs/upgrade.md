@@ -48,7 +48,7 @@ When moving to a new major version, rebuild each workflow image with the new bin
 COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 ```
 
-Workflows already created keep the image they started with. See [Release Image](design/release.md#image) and [Work](design/work.md#step).
+Workflows already created keep the image they started with. See [Work Image](design/release.md#work-image) and [Work](design/work.md#step).
 
 ### 4. Delete nothing
 

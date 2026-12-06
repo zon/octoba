@@ -11,8 +11,6 @@ Octoba SHALL publish the container image `ghcr.io/zon/octoba`. The image SHALL h
 
 The first release SHALL target linux/amd64 only. The image SHALL use a multi-stage build and a minimal base. See [Containers](../docs/zpecs/containers.md).
 
-Octoba SHALL NOT check a work image for the binary. A workflow whose image lacks it SHALL fail when the container starts. See [Work](../docs/design/work.md#step).
-
 #### Scenario: Image runs the CLI
 - GIVEN the published image
 - WHEN a container runs `octoba --version`
@@ -23,6 +21,10 @@ Octoba SHALL NOT check a work image for the binary. A workflow whose image lacks
 - WHEN a process connects to a public TLS endpoint
 - THEN the CA certificates verify the server
 
+### Requirement: Work Image
+
+A work image SHALL include the `octoba` binary from a release image. It SHALL keep its own base and tools. Octoba SHALL NOT check the image for the binary. A workflow whose image lacks it SHALL fail when the container starts. See [Work](../docs/design/work.md#step).
+
 #### Scenario: Work image copies the binary
 - GIVEN a work image that copies `/usr/local/bin/octoba` from a release image
 - WHEN the workflow step runs
@@ -30,12 +32,20 @@ Octoba SHALL NOT check a work image for the binary. A workflow whose image lacks
 
 ### Requirement: Version
 
-A release SHALL be a Git tag `v<major>.<minor>.<patch>`. The image tag SHALL be the version without `v`. Each release SHALL publish the version tag and `latest`.
+A prod release SHALL be a Git tag `v<major>.<minor>.<patch>`. A dev release SHALL be a Git tag `v<major>.<minor>.<patch>-dev`. The image tag SHALL be the version without `v`. A prod release SHALL publish the version tag and `latest`. A dev release SHALL publish the version tag and `dev`, and its GitHub release SHALL be a prerelease.
 
-`octoba --version` SHALL print `v<major>.<minor>.<patch>` for the running build. A `go install` build SHALL read the module version. An image build SHALL set the version from the tag.
+A dev release version SHALL be `bump` applied to the newest tag on `dev`, whether that tag is a prod tag or a dev tag. Every dev push SHALL produce a new dev version. Each dev release SHALL create its own tag; dev tags SHALL NOT move.
+
+A prod release SHALL use the dev tag at the pushed `main` commit, with `-dev` removed. A push to `main` without a dev tag at its commit SHALL fail. A prod release MAY skip dev versions that were never promoted.
+
+A release SHALL count only tags on its branch. Tags on other branches SHALL NOT count.
+
+A prod tag SHALL be immutable.
+
+`octoba --version` SHALL print the release version for the running build. A `go install` build SHALL read the module version. An image build SHALL set the version from the computed release version.
 
 #### Scenario: Version output
-- GIVEN a binary built from tag `v1.2.3`
+- GIVEN a binary built for release `v1.2.3`
 - WHEN the user runs `octoba --version`
 - THEN it prints `v1.2.3`
 
@@ -44,34 +54,143 @@ A release SHALL be a Git tag `v<major>.<minor>.<patch>`. The image tag SHALL be 
 - WHEN the user runs `octoba --version`
 - THEN it prints `v1.2.3`
 
-#### Scenario: Invalid tag
-- GIVEN a tag that is not `v<major>.<minor>.<patch>`
-- WHEN the release pipeline runs
-- THEN it does not publish an image or a GitHub release
+#### Scenario: Dev version output
+- GIVEN an image built for dev release `v1.3.0-dev`
+- WHEN a container runs `octoba --version`
+- THEN it prints `v1.3.0-dev`
+
+#### Scenario: Tag outside the branch does not count
+- GIVEN a tag `v9.9.9-dev` on a commit that `dev` does not contain
+- WHEN the pipeline computes the dev version
+- THEN the tag does not affect the version
+
+### Requirement: Bump
+
+The repository SHALL hold a `bump` file at its root. The file SHALL contain one of `major`, `minor`, `patch`, or `none`. The pipeline SHALL fail on any other value.
+
+`bump` SHALL set the dev release version. A push to `main` SHALL validate the value and otherwise ignore it.
+
+Given the newest tag on `dev` is `v<major>.<minor>.<patch>` or `v<major>.<minor>.<patch>-dev`:
+
+* `major` SHALL produce `v<major+1>.0.0-dev`
+* `minor` SHALL produce `v<major>.<minor+1>.0-dev`
+* `patch` SHALL produce `v<major>.<minor>.<patch+1>-dev`
+* `none` SHALL publish no dev release
+
+With no tag on `dev`, the base SHALL be `v0.0.0`.
+
+#### Scenario: Patch bump
+- GIVEN the newest tag on `dev` is `v1.2.3` and `bump` is `patch`
+- WHEN the pipeline computes the version
+- THEN the dev release version is `v1.2.4-dev`
+
+#### Scenario: Minor bump
+- GIVEN the newest tag on `dev` is `v1.2.3` and `bump` is `minor`
+- WHEN the pipeline computes the version
+- THEN the dev release version is `v1.3.0-dev`
+
+#### Scenario: Major bump
+- GIVEN the newest tag on `dev` is `v1.2.3` and `bump` is `major`
+- WHEN the pipeline computes the version
+- THEN the dev release version is `v2.0.0-dev`
+
+#### Scenario: Bump from a dev tag
+- GIVEN the newest tag on `dev` is `v1.3.0-dev` and `bump` is `patch`
+- WHEN the pipeline computes the version
+- THEN the dev release version is `v1.3.1-dev`
+
+#### Scenario: Every dev push bumps
+- GIVEN dev releases `v1.3.0-dev` and `v1.3.1-dev`
+- WHEN a later push to `dev` runs with `bump` set to `patch`
+- THEN the dev release version is `v1.3.2-dev`
+
+#### Scenario: No tag on the branch
+- GIVEN no tag on `dev` and `bump` is `minor`
+- WHEN the pipeline computes the version
+- THEN the dev release version is `v0.1.0-dev`
+
+#### Scenario: No bump
+- GIVEN `bump` is `none`
+- WHEN a push to `dev` completes the pipeline
+- THEN it does not push an image or create a release
+
+#### Scenario: Main ignores bump
+- GIVEN a dev tag at the `main` commit of `v1.3.0-dev` and `bump` is `none`
+- WHEN a push to `main` completes the pipeline
+- THEN it publishes prod release `v1.3.0`
+
+#### Scenario: Invalid bump
+- GIVEN `bump` holds a value other than `major`, `minor`, `patch`, or `none`
+- WHEN the pipeline runs
+- THEN it fails before building an image
+
+### Requirement: Tag Protection
+
+The repository SHALL protect prod tags with a tag ruleset. The ruleset SHALL include `v*` and exclude `v*-dev`. It SHALL restrict updates, restrict deletions, and block force pushes. It SHALL allow creations so the pipeline can create tags. Dev tags SHALL stay unprotected so dev releases can create them.
+
+#### Scenario: Prod tag is immutable
+- GIVEN the tag ruleset
+- WHEN a user moves or deletes prod tag `v1.3.0`
+- THEN GitHub rejects the push
+
+#### Scenario: Dev tag is created
+- GIVEN the tag ruleset
+- WHEN a dev release creates `v1.3.1-dev`
+- THEN GitHub accepts the push
 
 ### Requirement: Release Pipeline
 
-A push to main and a version tag SHALL build and publish the image. The pipeline SHALL:
+The repository SHALL have a `dev` branch and a `main` branch. A push to `dev` SHALL publish a dev release. A push to `main` SHALL publish a prod release. The pipeline SHALL:
 
+* On `dev`, apply `bump` to the newest tag on `dev`
+* On `main`, take the dev tag at the pushed commit
 * Build the image for linux/amd64
 * Run the kind suite against the built image
 * Scan the image with Trivy and stop on a high or critical vulnerability
 * Push the image to GHCR
+* Create the Git tag and GitHub release for the pushed commit after the push succeeds
 
-A push to main SHALL publish the `main` tag and a `sha-<commit>` tag. A version tag SHALL publish the version tag, update `latest`, and create a GitHub release after the push succeeds. The release SHALL name the published image.
+The release SHALL name the published image. The pipeline SHALL authenticate to GHCR with the repository `GITHUB_TOKEN` and pin every action by commit SHA. The nightly schedule SHALL run the kind suite and publish nothing. See [Testing](../docs/testing.md).
 
-The pipeline SHALL authenticate to GHCR with the repository `GITHUB_TOKEN` and pin every action by commit SHA. The nightly schedule SHALL also run the kind suite. A version tag MUST point at a commit that passed the main suite. See [Testing](../docs/testing.md).
-
-#### Scenario: Main push publishes main tags
-- GIVEN a push to main that passes the kind suite and the scan
+#### Scenario: Dev push publishes a dev release
+- GIVEN a push to `dev` with `bump` set to `minor` and the newest tag on `dev` set to `v1.2.3`, that passes the kind suite and the scan
 - WHEN the pipeline completes
-- THEN GHCR holds the `main` tag and the `sha-<commit>` tag
+- THEN GHCR holds the `1.3.0-dev` and `dev` tags
+- AND a prerelease `v1.3.0-dev` names the published image
 
-#### Scenario: Version tag publishes a release
-- GIVEN a version tag `v1.2.3` on a commit that passed the main suite
+#### Scenario: Each dev push publishes a new version
+- GIVEN a dev release `v1.3.0-dev`
+- WHEN a later push to `dev` runs with `bump` set to `patch`
+- THEN GHCR holds the `1.3.1-dev` and `dev` tags
+- AND a prerelease `v1.3.1-dev` names the published image
+- AND `v1.3.0-dev` keeps its commit
+
+#### Scenario: Dev rerun publishes nothing
+- GIVEN the pushed `dev` commit already has a dev tag
+- WHEN the pipeline runs again
+- THEN it does not push an image or create a release
+
+#### Scenario: Main push publishes a prod release
+- GIVEN a dev tag `v1.3.0-dev` at the pushed `main` commit, that passes the kind suite and the scan
 - WHEN the pipeline completes
-- THEN GHCR holds the `1.2.3` and `latest` tags
-- AND a GitHub release names the published image
+- THEN GHCR holds the `1.3.0` and `latest` tags
+- AND a GitHub release `v1.3.0` names the published image
+
+#### Scenario: Prod skips unpromoted versions
+- GIVEN dev releases `v1.3.1-dev` and `v1.3.2-dev`, and `main` is promoted to the commit of `v1.3.2-dev`
+- WHEN the pipeline completes
+- THEN it publishes prod release `v1.3.2`
+- AND no prod release `v1.3.1` exists
+
+#### Scenario: Main without a dev release at the commit
+- GIVEN no dev tag at the pushed `main` commit
+- WHEN a push to `main` runs the pipeline
+- THEN it fails without publishing a release
+
+#### Scenario: Main when the prod version exists
+- GIVEN a dev tag `v1.3.0-dev` at the pushed `main` commit and a prod tag `v1.3.0`
+- WHEN a push to `main` runs the pipeline
+- THEN it fails without publishing a release
 
 #### Scenario: High vulnerability stops the push
 - GIVEN an image with a high or critical vulnerability
@@ -88,11 +207,49 @@ The pipeline SHALL authenticate to GHCR with the repository `GITHUB_TOKEN` and p
 - GIVEN the nightly schedule
 - WHEN it runs
 - THEN it runs the kind suite
+- AND it does not push an image or create a release
 
-#### Scenario: Tag without a passing main commit
-- GIVEN a version tag on a commit that did not pass the main suite
-- WHEN the release pipeline runs
-- THEN it does not publish the release
+### Requirement: Promotion
+
+A prod release SHALL be promoted from a dev release by merging `dev` into `main`. The `just release` recipe SHALL perform the merge.
+
+The recipe SHALL refuse to merge when the working tree is dirty, when `dev` does not contain `main`, when `bump` on `dev` is not `major`, `minor`, or `patch`, or when the `dev` tip has no dev release tag.
+
+#### Scenario: Promote a dev release
+- GIVEN `dev` holds the commit for dev release `v1.3.0-dev`
+- WHEN the maintainer runs `just release`
+- THEN `main` fast-forwards to `dev`
+- AND the push to `main` publishes prod release `v1.3.0`
+
+#### Scenario: Promotion skips versions
+- GIVEN dev releases `v1.3.1-dev` and `v1.3.2-dev`
+- WHEN the maintainer runs `just release`
+- THEN `main` fast-forwards to the `v1.3.2-dev` commit
+- AND the push to `main` publishes prod release `v1.3.2`
+
+#### Scenario: Nothing to promote
+- GIVEN `bump` on `dev` is `none`
+- WHEN the maintainer runs `just release`
+- THEN it exits non-zero without merging
+
+#### Scenario: Dev is behind main
+- GIVEN `main` holds a commit that `dev` does not contain
+- WHEN the maintainer runs `just release`
+- THEN it exits non-zero without merging
+
+#### Scenario: Dev tip is not released
+- GIVEN the `dev` tip has no dev release tag
+- WHEN the maintainer runs `just release`
+- THEN it exits non-zero without merging
+
+### Requirement: Bump Before Pull Request
+
+`AGENTS.md` SHALL instruct agents to write `bump` before posting each pull request. The agent SHALL review what the pull request changes and set the matching value.
+
+#### Scenario: Agent sets bump
+- GIVEN an agent about to post a pull request
+- WHEN it follows `AGENTS.md`
+- THEN it reviews the changes and writes the matching value to `bump`
 
 ### Requirement: Install
 

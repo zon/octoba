@@ -63,7 +63,7 @@ Add this line to each workflow image build:
 COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 ```
 
-Use an image from the same major version as the cluster. See [Release Image](design/release.md#image) and [Work](design/work.md#step). Octoba does not check the image for the binary. A missing binary fails when the container starts.
+Use an image from the same major version as the cluster. See [Work Image](design/release.md#work-image) and [Work](design/work.md#step). Octoba does not check the image for the binary. A missing binary fails when the container starts.
 
 ### 5. Add `.octoba/*.yaml` to each repository and run `octoba apply`
 
