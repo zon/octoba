@@ -165,11 +165,14 @@ jobs:
             --build-arg RELEASE_IMAGE="$IMAGE_REPOSITORY:$IMAGE_TAG" \
             --tag "$WORK_IMAGE_REPOSITORY:$IMAGE_TAG" \
             e2e
-          podman save \
-            --format docker-archive \
-            --output /tmp/octoba-images.tar \
-            "${images[@]}"
-          docker load --input /tmp/octoba-images.tar
+          # Podman saves only the first image when given several. Save each one
+          # so the work image tag does not point at the release image.
+          mkdir -p /tmp/octoba-images
+          for image in "${images[@]}"; do
+            archive="/tmp/octoba-images/${image//[\/:]/_}.tar"
+            podman save --format docker-archive --output "$archive" "$image"
+            docker load --input "$archive"
+          done
       - name: Run kind suite
         env:
           OCTOBA_E2E_IMAGE_REPOSITORY: ghcr.io/zon/octoba
