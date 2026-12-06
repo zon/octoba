@@ -62,6 +62,8 @@ func TestBuildDeletePlanOrdersEveryResourceType(t *testing.T) {
 		ActionDeleteResource,
 		ActionDeleteResource,
 		ActionDeleteResource,
+		ActionDeleteResource,
+		ActionDeleteResource,
 	}
 	if len(plan.Operations) != len(wantActions) {
 		t.Fatalf("operations = %v, want %d", deletePlanCalls(plan), len(wantActions))
@@ -118,8 +120,8 @@ func TestBuildDeletePlanSelectsOneConfig(t *testing.T) {
 			t.Errorf("delete plan includes billing resource %q", operation.Resource.Name)
 		}
 	}
-	if len(plan.Operations) != 7 {
-		t.Errorf("operations = %v, want 7 for one config", deletePlanCalls(plan))
+	if len(plan.Operations) != 8 {
+		t.Errorf("operations = %v, want 8 for one config", deletePlanCalls(plan))
 	}
 }
 
@@ -233,13 +235,22 @@ func deleteTestExisting(identity repository.Identity, configs ...*config.Config)
 				Labels:    labels,
 			},
 		})
-		existing.RoleBindings = append(existing.RoleBindings, &rbacv1.RoleBinding{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      RenderRoleBindingName(identity.Identifier, cfg.Name),
-				Namespace: cfg.Namespace,
-				Labels:    labels,
+		existing.RoleBindings = append(existing.RoleBindings,
+			&rbacv1.RoleBinding{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      RenderRoleBindingName(identity.Identifier, cfg.Name),
+					Namespace: cfg.Namespace,
+					Labels:    labels,
+				},
 			},
-		})
+			&rbacv1.RoleBinding{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      RenderWorkflowExecutorRoleBindingName(identity.Identifier, cfg.Name),
+					Namespace: cfg.Namespace,
+					Labels:    labels,
+				},
+			},
+		)
 		existing.Secrets = append(existing.Secrets, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      RenderSecretCopyName(identity.Identifier, cfg.Name),

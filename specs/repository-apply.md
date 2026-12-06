@@ -83,18 +83,19 @@ For each config file, apply SHALL generate:
 * one dispatcher ConfigMap in the Octoba namespace with `app.kubernetes.io/component: dispatcher`
 * one WorkflowTemplate and one work ConfigMap for each workflow in the config file's namespace
 * one RoleBinding in each workflow namespace that binds the dispatcher ServiceAccount to the dispatcher ClusterRole
+* one RoleBinding in each workflow namespace that binds the default ServiceAccount to the workflow ClusterRole
 * one copy of the cluster config NATS Secret in each workflow namespace
 
 The WorkflowTemplate name MUST be the workflow name. The work ConfigMap name MUST be `<workflow-name>-work` and carry `app.kubernetes.io/component: work`.
 
-The dispatcher ConfigMap, RoleBinding, and Secret copy names MUST include the repository identifier and the config name, MUST be deterministic, and MUST be at most 63 characters. Two config files MUST produce distinct names.
+The dispatcher ConfigMap, RoleBindings, and Secret copy names MUST include the repository identifier and the config name, MUST be deterministic, and MUST be at most 63 characters. Two config files MUST produce distinct names.
 
 #### Scenario: Complete resource set
 
 - GIVEN `.octoba/orders.yaml` with two workflows in namespace `orders`
 - WHEN the user runs `octoba apply`
 - THEN the Octoba namespace holds one dispatcher ConfigMap
-- AND namespace `orders` holds two WorkflowTemplates, two work ConfigMaps, one RoleBinding, and one Secret copy
+- AND namespace `orders` holds two WorkflowTemplates, two work ConfigMaps, two RoleBindings, and one Secret copy
 
 #### Scenario: Workflow resource names
 
@@ -102,6 +103,12 @@ The dispatcher ConfigMap, RoleBinding, and Secret copy names MUST include the re
 - WHEN the user runs `octoba apply`
 - THEN its WorkflowTemplate is named `orders-created`
 - AND its work ConfigMap is named `orders-created-work`
+
+#### Scenario: Workflow executor permissions
+
+- GIVEN `.octoba/orders.yaml` with a workflow in namespace `orders`
+- WHEN the user runs `octoba apply`
+- THEN namespace `orders` holds a RoleBinding that binds the default ServiceAccount to the workflow ClusterRole
 
 #### Scenario: Several workflow namespaces
 

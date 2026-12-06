@@ -56,6 +56,24 @@ func TestRenderClusterRole(t *testing.T) {
 	assertVerbs(t, workflows.Verbs, []string{"create", "get"})
 }
 
+func TestRenderWorkflowClusterRole(t *testing.T) {
+	role := RenderWorkflowClusterRole()
+
+	if role.Name != WorkflowClusterRoleName {
+		t.Errorf("Name = %q, want %q", role.Name, WorkflowClusterRoleName)
+	}
+	if role.Namespace != "" {
+		t.Errorf("Namespace = %q, want empty for a cluster-scoped role", role.Namespace)
+	}
+	assertSharedLabels(t, role.Labels)
+
+	if len(role.Rules) != 1 {
+		t.Fatalf("got %d rules, want 1: %v", len(role.Rules), role.Rules)
+	}
+	results := policyRule(t, role.Rules, "argoproj.io", "workflowtaskresults")
+	assertVerbs(t, results.Verbs, []string{"create", "patch"})
+}
+
 func TestRenderRoleBinding(t *testing.T) {
 	tests := []struct {
 		name      string

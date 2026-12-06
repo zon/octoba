@@ -574,6 +574,12 @@ func sentinelBootstrapResources(namespace string) []runtime.Object {
 				Labels: map[string]string{"sentinel": "clusterrole"},
 			},
 		},
+		&rbacv1.ClusterRole{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:   bootstrap.WorkflowClusterRoleName,
+				Labels: map[string]string{"sentinel": "workflow-clusterrole"},
+			},
+		},
 		&rbacv1.RoleBinding{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      bootstrap.RoleBindingName,
@@ -628,6 +634,14 @@ func assertSentinelBootstrapResources(t *testing.T, client *fake.Clientset, name
 	}
 	if got := clusterRole.Labels["sentinel"]; got != "clusterrole" {
 		t.Errorf("ClusterRole sentinel label = %q, want unchanged", got)
+	}
+
+	workflowClusterRole, err := client.RbacV1().ClusterRoles().Get(context.Background(), bootstrap.WorkflowClusterRoleName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get workflow ClusterRole: %v", err)
+	}
+	if got := workflowClusterRole.Labels["sentinel"]; got != "workflow-clusterrole" {
+		t.Errorf("workflow ClusterRole sentinel label = %q, want unchanged", got)
 	}
 
 	roleBinding, err := client.RbacV1().RoleBindings(namespace).Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{})
@@ -1064,6 +1078,15 @@ func TestBootstrapCreatesDispatcherPermissions(t *testing.T) {
 			}
 			assertPolicyRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
 			assertPolicyRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
+
+			workflowClusterRole, err := client.RbacV1().ClusterRoles().Get(context.Background(), bootstrap.WorkflowClusterRoleName, metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get workflow ClusterRole: %v", err)
+			}
+			if workflowClusterRole.Labels["app.kubernetes.io/component"] != "common" {
+				t.Errorf("workflow ClusterRole component label = %q, want %q", workflowClusterRole.Labels["app.kubernetes.io/component"], "common")
+			}
+			assertPolicyRule(t, workflowClusterRole.Rules, "argoproj.io", "workflowtaskresults", []string{"create", "patch"})
 
 			roleBinding, err := client.RbacV1().RoleBindings(tt.namespace).Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{})
 			if err != nil {

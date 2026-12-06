@@ -17,6 +17,8 @@ const (
 	ServiceAccountName = "dispatcher"
 	// ClusterRoleName is the name of the dispatcher ClusterRole.
 	ClusterRoleName = "dispatcher"
+	// WorkflowClusterRoleName is the name of the workflow ClusterRole.
+	WorkflowClusterRoleName = "workflow"
 	// RoleBindingName is the name of the dispatcher RoleBinding.
 	RoleBindingName = "dispatcher"
 )
@@ -40,6 +42,22 @@ func RenderClusterRole() *rbacv1.ClusterRole {
 			Labels: sharedLabels(),
 		},
 		Rules: dispatcherPolicyRules(),
+	}
+}
+
+// RenderWorkflowClusterRole builds the ClusterRole that lets Argo's executor
+// record workflow task results.
+func RenderWorkflowClusterRole() *rbacv1.ClusterRole {
+	return &rbacv1.ClusterRole{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   WorkflowClusterRoleName,
+			Labels: sharedLabels(),
+		},
+		Rules: []rbacv1.PolicyRule{{
+			APIGroups: []string{"argoproj.io"},
+			Resources: []string{"workflowtaskresults"},
+			Verbs:     []string{"create", "patch"},
+		}},
 	}
 }
 

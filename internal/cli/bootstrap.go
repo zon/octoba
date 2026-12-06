@@ -51,11 +51,12 @@ func bootstrapCluster(ctx context.Context, client kubernetes.Interface, options 
 type natsConnector func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error)
 
 type bootstrapResources struct {
-	serviceAccount *corev1.ServiceAccount
-	clusterRole    *rbacv1.ClusterRole
-	roleBinding    *rbacv1.RoleBinding
-	configMap      *corev1.ConfigMap
-	deployment     *appsv1.Deployment
+	serviceAccount      *corev1.ServiceAccount
+	clusterRole         *rbacv1.ClusterRole
+	workflowClusterRole *rbacv1.ClusterRole
+	roleBinding         *rbacv1.RoleBinding
+	configMap           *corev1.ConfigMap
+	deployment          *appsv1.Deployment
 }
 
 func bootstrapClusterWith(ctx context.Context, client kubernetes.Interface, connect natsConnector, options bootstrapOptions) error {
@@ -101,11 +102,12 @@ func planBootstrap(ctx context.Context, client kubernetes.Interface, connect nat
 	}
 
 	return &bootstrapResources{
-		serviceAccount: bootstrap.RenderServiceAccount(options.Namespace),
-		clusterRole:    bootstrap.RenderClusterRole(),
-		roleBinding:    bootstrap.RenderRoleBinding(options.Namespace),
-		configMap:      configMap,
-		deployment:     deployment,
+		serviceAccount:      bootstrap.RenderServiceAccount(options.Namespace),
+		clusterRole:         bootstrap.RenderClusterRole(),
+		workflowClusterRole: bootstrap.RenderWorkflowClusterRole(),
+		roleBinding:         bootstrap.RenderRoleBinding(options.Namespace),
+		configMap:           configMap,
+		deployment:          deployment,
 	}, nil
 }
 
@@ -114,6 +116,9 @@ func applyBootstrap(ctx context.Context, client kubernetes.Interface, namespace 
 		return err
 	}
 	if err := bootstrap.ApplyClusterRole(ctx, client.RbacV1().ClusterRoles(), resources.clusterRole); err != nil {
+		return err
+	}
+	if err := bootstrap.ApplyClusterRole(ctx, client.RbacV1().ClusterRoles(), resources.workflowClusterRole); err != nil {
 		return err
 	}
 	if err := bootstrap.ApplyRoleBinding(ctx, client.RbacV1().RoleBindings(namespace), resources.roleBinding); err != nil {

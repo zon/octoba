@@ -126,6 +126,7 @@ func TestApplyIntegration(t *testing.T) {
 			"create/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
 			"create/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-removed-work",
 			"create/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
+			"create/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
 			"create/" + SecretKind + "/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 			"create/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
 		})
@@ -138,6 +139,7 @@ func TestApplyIntegration(t *testing.T) {
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
 			"ConfigMap/" + env.workflowNamespace + "/orders-removed-work",
 			"RoleBinding/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
+			"RoleBinding/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
 			"Secret/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-created",
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-removed",
@@ -165,6 +167,7 @@ func TestApplyIntegration(t *testing.T) {
 			"update/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-created",
 			"update/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
 			"update/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
+			"update/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
 			"update/" + SecretKind + "/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 			"update/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
 			"delete/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-removed",
@@ -177,6 +180,7 @@ func TestApplyIntegration(t *testing.T) {
 			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
 			"RoleBinding/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
+			"RoleBinding/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
 			"Secret/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-created",
 		})
@@ -209,6 +213,7 @@ func TestApplyIntegration(t *testing.T) {
 			"delete/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-created",
 			"delete/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
 			"delete/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
+			"delete/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
 			"delete/" + SecretKind + "/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 		})
 

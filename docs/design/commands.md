@@ -56,11 +56,11 @@ Removes the resources that [`octoba apply`](#octoba-apply) created for a reposit
 
 * The dispatcher ConfigMap and the dispatcher state ConfigMap in `octobaNamespace`
 * The consumer in the [cluster config](cluster-config.md) stream
-* The WorkflowTemplates, work ConfigMaps, RoleBinding, and NATS Secret copy in each workflow namespace
+* The WorkflowTemplates, work ConfigMaps, RoleBindings, and NATS Secret copy in each workflow namespace
 
 It does not delete:
 
-* The dispatcher Deployment, dispatcher ServiceAccount, ClusterRole, or Octoba RoleBinding
+* The dispatcher Deployment, dispatcher ServiceAccount, dispatcher ClusterRole, workflow ClusterRole, or Octoba RoleBinding
 * The webhook gateway
 * The cluster ConfigMap
 * The stream update lease
@@ -84,6 +84,7 @@ Creates the [cluster config](cluster-config.md) ConfigMap and the shared resourc
 
 * The cluster-wide dispatcher Deployment. See [Consumers](consumers.md#active-dispatcher) for its replica and update strategy
 * The dispatcher ServiceAccount, ClusterRole, and RoleBinding in the Octoba namespace
+* The workflow ClusterRole
 
 The referenced NATS Secret and `--nats-stream` stream must exist. The stream must meet the [cluster config](cluster-config.md#stream) requirements. The command errors when a requirement fails.
 

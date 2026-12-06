@@ -244,6 +244,30 @@ func TestRenderRoleBinding(t *testing.T) {
 	}
 }
 
+func TestRenderWorkflowExecutorRoleBinding(t *testing.T) {
+	identity := renderTestIdentity()
+	binding := RenderWorkflowExecutorRoleBinding("orders", identity, "orders")
+
+	if got := binding.Name; got != "zon-orders-1a2b3c4d-orders-executor" {
+		t.Errorf("Name = %q", got)
+	}
+	if binding.Namespace != "orders" {
+		t.Errorf("Namespace = %q, want orders", binding.Namespace)
+	}
+	assertApplyIdentity(t, binding.Labels, binding.Annotations, "orders")
+
+	if binding.RoleRef.Name != "workflow" || binding.RoleRef.Kind != "ClusterRole" {
+		t.Errorf("RoleRef = %+v", binding.RoleRef)
+	}
+	if len(binding.Subjects) != 1 {
+		t.Fatalf("got %d subjects, want 1", len(binding.Subjects))
+	}
+	subject := binding.Subjects[0]
+	if subject.Name != "default" || subject.Namespace != "orders" {
+		t.Errorf("subject = %+v, want the default ServiceAccount in orders", subject)
+	}
+}
+
 func TestRenderSecretCopy(t *testing.T) {
 	source := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"},
@@ -310,8 +334,8 @@ workflows:
 	if len(resources.WorkConfigMaps) != 2 {
 		t.Errorf("got %d work ConfigMaps, want 2", len(resources.WorkConfigMaps))
 	}
-	if len(resources.RoleBindings) != 1 {
-		t.Errorf("got %d RoleBindings, want 1", len(resources.RoleBindings))
+	if len(resources.RoleBindings) != 2 {
+		t.Errorf("got %d RoleBindings, want 2", len(resources.RoleBindings))
 	}
 	if len(resources.Secrets) != 1 {
 		t.Errorf("got %d Secret copies, want 1", len(resources.Secrets))

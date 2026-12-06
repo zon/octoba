@@ -186,8 +186,8 @@ func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("list RoleBindings in %q: %v", namespace, err)
 		}
-		if len(roleBindings.Items) != 1 {
-			t.Errorf("RoleBindings in %q = %d, want 1", namespace, len(roleBindings.Items))
+		if len(roleBindings.Items) != 2 {
+			t.Errorf("RoleBindings in %q = %d, want 2", namespace, len(roleBindings.Items))
 		}
 
 		secrets, err := client.CoreV1().Secrets(namespace).List(context.Background(), metav1.ListOptions{})
