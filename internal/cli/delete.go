@@ -14,14 +14,13 @@ import (
 
 // DeleteCmd removes a repository's resources.
 type DeleteCmd struct {
-	Context string `help:"Target this Kubernetes context."`
-	Repo    string `help:"Repository host and path. Defaults to the Git origin."`
-	Config  string `help:"Delete only this config file. Defaults to every config file."`
+	Repo   string `help:"Repository host and path. Defaults to the Git origin."`
+	Config string `help:"Delete only this config file. Defaults to every config file."`
 }
 
-func (c *DeleteCmd) Run() error {
+func (c *DeleteCmd) Run(app *App) error {
 	options := deleteOptions{
-		Context: c.Context,
+		Context: app.Context,
 		Repo:    c.Repo,
 		Config:  c.Config,
 	}

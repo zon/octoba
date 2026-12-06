@@ -18,14 +18,13 @@ import (
 // WebhooksCmd deploys the webhook gateway.
 type WebhooksCmd struct {
 	Config          string `arg:"" help:"Webhooks config file."`
-	Context         string `help:"Target this Kubernetes context."`
 	Namespace       string `short:"n" default:"octoba" help:"Target this Kubernetes namespace."`
 	ImageRepository string `name:"image-repository" required:"" help:"Webhook gateway image repository."`
 	ImageTag        string `name:"image-tag" required:"" help:"Webhook gateway image tag."`
 }
 
-func (c *WebhooksCmd) Run() error {
-	options, err := c.options()
+func (c *WebhooksCmd) Run(app *App) error {
+	options, err := c.options(app.Context)
 	if err != nil {
 		return err
 	}
@@ -45,10 +44,10 @@ type webhooksOptions struct {
 	ImageTag        string
 }
 
-func (c *WebhooksCmd) options() (webhooksOptions, error) {
+func (c *WebhooksCmd) options(contextName string) (webhooksOptions, error) {
 	options := webhooksOptions{
 		Config:          c.Config,
-		Context:         c.Context,
+		Context:         contextName,
 		Namespace:       c.Namespace,
 		ImageRepository: c.ImageRepository,
 		ImageTag:        c.ImageTag,

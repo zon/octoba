@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alecthomas/kong"
 	"github.com/zon/octoba/internal/version"
 )
 
@@ -36,6 +37,32 @@ func TestHelpShowsCommandUsage(t *testing.T) {
 			}
 			if stderr.Len() != 0 {
 				t.Errorf("help wrote to stderr:\n%s", stderr.String())
+			}
+		})
+	}
+}
+
+func TestContextFlagIsGlobal(t *testing.T) {
+	tests := []struct {
+		name string
+		args []string
+	}{
+		{name: "before the command", args: []string{"--context", "kind-test", "apply"}},
+		{name: "after the command", args: []string{"apply", "--context", "kind-test"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var app App
+			parser, err := kong.New(&app, kong.Name("octoba"), kong.Exit(func(int) {}))
+			if err != nil {
+				t.Fatalf("kong.New() error = %v", err)
+			}
+			if _, err := parser.Parse(tt.args); err != nil {
+				t.Fatalf("Parse(%v) error = %v", tt.args, err)
+			}
+			if app.Context != "kind-test" {
+				t.Errorf("Context = %q, want %q", app.Context, "kind-test")
 			}
 		})
 	}

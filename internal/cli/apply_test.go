@@ -64,7 +64,7 @@ func TestApplyFlags(t *testing.T) {
 				t.Fatalf("Parse(%v) error = %v", args, err)
 			}
 
-			got := app.Apply.options()
+			got := app.Apply.options(app.Context)
 			if got != tt.want {
 				t.Errorf("options() = %+v, want %+v", got, tt.want)
 			}

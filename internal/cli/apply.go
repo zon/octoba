@@ -15,12 +15,11 @@ import (
 
 // ApplyCmd creates or updates a repository's resources.
 type ApplyCmd struct {
-	Context string `help:"Target this Kubernetes context."`
-	Repo    string `help:"Repository host and path. Defaults to the Git origin."`
+	Repo string `help:"Repository host and path. Defaults to the Git origin."`
 }
 
-func (c *ApplyCmd) Run() error {
-	options := c.options()
+func (c *ApplyCmd) Run(app *App) error {
+	options := c.options(app.Context)
 
 	root := "."
 	set, err := config.Load(root)
@@ -44,9 +43,9 @@ type applyOptions struct {
 	Repo    string
 }
 
-func (c *ApplyCmd) options() applyOptions {
+func (c *ApplyCmd) options(contextName string) applyOptions {
 	return applyOptions{
-		Context: c.Context,
+		Context: contextName,
 		Repo:    c.Repo,
 	}
 }

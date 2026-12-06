@@ -4,6 +4,10 @@
 
 Prints the version of the running build.
 
+## Global options
+
+* `--context` — Target this Kubernetes context. It goes before or after the command name.
+
 ## `octoba apply`
 
 Reads every `.octoba/*.yaml` config file. It errors if they set different `octobaNamespace` values. It then reads the [cluster config](cluster-config.md) from that namespace and loops through the config files:
@@ -44,7 +48,6 @@ It records the stream creation time and each subject pattern's activation sequen
 
 It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the workflow `ttl` or `limits.workflowTTL`.
 
-* `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 
 ## `octoba delete`
@@ -72,7 +75,6 @@ It deletes the dispatcher ConfigMap first, then the state ConfigMap, the consume
 
 The dispatcher also deletes the consumer and the state ConfigMap when it sees the ConfigMap deletion.
 
-* `--context` — Target this Kubernetes context
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 * `--config` — Delete only this config file. Defaults to every config file
 
@@ -85,7 +87,6 @@ Creates the [cluster config](cluster-config.md) ConfigMap and the shared resourc
 
 The referenced NATS Secret and `--nats-stream` stream must exist. The stream must meet the [cluster config](cluster-config.md#stream) requirements. The command errors when a requirement fails.
 
-* `--context` — Target this Kubernetes context
 * `--namespace | -n` — Target this Kubernetes namespace. Defaults to `octoba`
 * `--nats-url` — NATS URL
 * `--nats-secret` — Existing Secret holding NATS credentials and TLS files. Defaults to `nats`
@@ -127,7 +128,6 @@ The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The re
 
 The command adds the missing webhook subjects to the stream before it deploys the gateway. See [Cluster Config](cluster-config.md#stream) for the lease and subject rules.
 
-* `--context` — Target this Kubernetes context
 * `--namespace | -n` — Target this Kubernetes namespace. Defaults to `octoba`
 * `--image-repository` — Webhook gateway image repository
 * `--image-tag` — Webhook gateway image tag
