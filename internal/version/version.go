@@ -8,7 +8,7 @@ import (
 
 const devVersion = "dev"
 
-var releasePattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var releasePattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-d[1-9][0-9]*)?$`)
 
 // Version is set at build time with the linker flag
 // -X github.com/zon/octoba/internal/version.Version=<version>.

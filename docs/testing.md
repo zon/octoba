@@ -9,7 +9,7 @@ Test each behavior at the lowest layer that can prove it. Most tests should run 
 | Unit | Config, naming, subject matching, start position, outputs, dead letters | Nothing | `just test-unit` | Every change |
 | Seam | Dispatcher state machine, `work`, webhooks, `validate` | Fakes | `just test-seam` | Every change |
 | Integration | Kubernetes and NATS behavior | API server, NATS server | `just test-integration` | Pull requests |
-| End to end | Deployed components | kind, Argo Workflows | `just test-e2e` | Main and nightly |
+| End to end | Deployed components | kind, Argo Workflows | `just test-e2e` | Dev, main, and nightly |
 
 Each command runs its layer and the layers below it. `just test` runs the fast layers. `just test-all` runs every layer.
 

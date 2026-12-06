@@ -39,6 +39,13 @@ func TestGet(t *testing.T) {
 			want:          "v4.5.6",
 		},
 		{
+			name:          "linker-set dev version",
+			linkerVersion: "v1.3.0-d42",
+			moduleVersion: "(devel)",
+			haveBuildInfo: true,
+			want:          "v1.3.0-d42",
+		},
+		{
 			name:          "linker-set version without v",
 			linkerVersion: "4.5.6",
 			moduleVersion: "(devel)",
