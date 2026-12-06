@@ -110,7 +110,7 @@ func TestBootstrapFlags(t *testing.T) {
 				t.Fatalf("Parse(%v) error = %v", args, err)
 			}
 
-			got, err := app.Bootstrap.options()
+			got, err := app.Bootstrap.options(app.Context)
 			if err != nil {
 				t.Fatalf("options() error = %v", err)
 			}
@@ -857,7 +857,7 @@ func TestBootstrapRecordsLimitDefaults(t *testing.T) {
 			if _, err := parser.Parse(args); err != nil {
 				t.Fatalf("Parse(%v) error = %v", args, err)
 			}
-			options, err := app.Bootstrap.options()
+			options, err := app.Bootstrap.options(app.Context)
 			if err != nil {
 				t.Fatalf("options() error = %v", err)
 			}

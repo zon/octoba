@@ -19,7 +19,6 @@ import (
 
 // BootstrapCmd creates the cluster-wide Octoba resources.
 type BootstrapCmd struct {
-	Context          string `help:"Target this Kubernetes context."`
 	Namespace        string `short:"n" default:"octoba" help:"Target this Kubernetes namespace."`
 	NATSURL          string `name:"nats-url" required:"" help:"NATS URL."`
 	NATSSecret       string `name:"nats-secret" default:"nats" help:"Existing Secret holding NATS credentials and TLS files."`
@@ -32,8 +31,8 @@ type BootstrapCmd struct {
 	ImageTag         string `name:"image-tag" required:"" help:"Dispatcher image tag."`
 }
 
-func (c *BootstrapCmd) Run() error {
-	options, err := c.options()
+func (c *BootstrapCmd) Run(app *App) error {
+	options, err := c.options(app.Context)
 	if err != nil {
 		return err
 	}
@@ -165,9 +164,9 @@ type bootstrapOptions struct {
 	ImageTag         string
 }
 
-func (c *BootstrapCmd) options() (bootstrapOptions, error) {
+func (c *BootstrapCmd) options(contextName string) (bootstrapOptions, error) {
 	options := bootstrapOptions{
-		Context:         c.Context,
+		Context:         contextName,
 		Namespace:       c.Namespace,
 		NATSURL:         c.NATSURL,
 		NATSSecret:      c.NATSSecret,

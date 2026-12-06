@@ -55,7 +55,7 @@ func TestDeleteFlags(t *testing.T) {
 			}
 
 			got := deleteOptions{
-				Context: app.Delete.Context,
+				Context: app.Context,
 				Repo:    app.Delete.Repo,
 				Config:  app.Delete.Config,
 			}

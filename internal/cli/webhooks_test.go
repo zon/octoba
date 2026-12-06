@@ -98,7 +98,7 @@ func TestWebhooksFlags(t *testing.T) {
 				t.Fatalf("Parse(%v) error = %v", args, err)
 			}
 
-			got, err := app.Webhooks.options()
+			got, err := app.Webhooks.options(app.Context)
 			if err != nil {
 				t.Fatalf("options() error = %v", err)
 			}
