@@ -46,6 +46,9 @@ const (
 
 	roleBindingPurpose = "dispatcher"
 	secretPurpose      = "nats"
+	executorPurpose    = "executor"
+
+	defaultServiceAccountName = "default"
 )
 
 // WorkflowTemplate is the subset of an Argo WorkflowTemplate Octoba renders.
@@ -135,8 +138,11 @@ func RenderWorkflowResources(
 	}
 
 	resources := &WorkflowResources{
-		RoleBindings: []*rbacv1.RoleBinding{RenderRoleBinding(cfg.Namespace, cfg.OctobaNamespace, identity, cfg.Name)},
-		Secrets:      []*corev1.Secret{RenderSecretCopy(cfg.Namespace, identity, cfg.Name, source)},
+		RoleBindings: []*rbacv1.RoleBinding{
+			RenderRoleBinding(cfg.Namespace, cfg.OctobaNamespace, identity, cfg.Name),
+			RenderWorkflowExecutorRoleBinding(cfg.Namespace, identity, cfg.Name),
+		},
+		Secrets: []*corev1.Secret{RenderSecretCopy(cfg.Namespace, identity, cfg.Name, source)},
 	}
 
 	for _, workflow := range sortedWorkflows(cfg) {
@@ -254,6 +260,29 @@ func RenderRoleBinding(namespace, octobaNamespace string, identity repository.Id
 	}
 }
 
+// RenderWorkflowExecutorRoleBinding renders the RoleBinding that lets the
+// workflow pod ServiceAccount record Argo task results.
+func RenderWorkflowExecutorRoleBinding(namespace string, identity repository.Identity, configName string) *rbacv1.RoleBinding {
+	return &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        RenderWorkflowExecutorRoleBindingName(identity.Identifier, configName),
+			Namespace:   namespace,
+			Labels:      ResourceLabels(identity, configName),
+			Annotations: ResourceAnnotations(identity),
+		},
+		RoleRef: rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName,
+			Kind:     "ClusterRole",
+			Name:     bootstrap.WorkflowClusterRoleName,
+		},
+		Subjects: []rbacv1.Subject{{
+			Kind:      rbacv1.ServiceAccountKind,
+			Name:      defaultServiceAccountName,
+			Namespace: namespace,
+		}},
+	}
+}
+
 // RenderSecretCopy renders a copy of the cluster NATS Secret for a workflow namespace.
 func RenderSecretCopy(namespace string, identity repository.Identity, configName string, source *corev1.Secret) *corev1.Secret {
 	secret := &corev1.Secret{
@@ -291,6 +320,12 @@ func ResourceAnnotations(identity repository.Identity) map[string]string {
 // RenderRoleBindingName is the deterministic dispatcher RoleBinding name for a config file.
 func RenderRoleBindingName(identifier, configName string) string {
 	return repositoryResourceName(identifier, configName, roleBindingPurpose)
+}
+
+// RenderWorkflowExecutorRoleBindingName is the deterministic workflow executor
+// RoleBinding name for a config file.
+func RenderWorkflowExecutorRoleBindingName(identifier, configName string) string {
+	return repositoryResourceName(identifier, configName, executorPurpose)
 }
 
 // RenderSecretCopyName is the deterministic NATS Secret copy name for a config file.

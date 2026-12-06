@@ -57,7 +57,7 @@ workflows:
 		t.Fatal("plan has no dispatcher ConfigMap")
 	}
 
-	wantWorkflowKinds := []string{WorkflowTemplateKind, ConfigMapKind, RoleBindingKind, SecretKind}
+	wantWorkflowKinds := []string{WorkflowTemplateKind, ConfigMapKind, RoleBindingKind, RoleBindingKind, SecretKind}
 	var workflowKinds []string
 	for _, operation := range plan.Operations[1:dispatcherIndex] {
 		if operation.Action != ActionCreate {

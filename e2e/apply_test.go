@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zon/octoba/internal/apply"
+	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/repository"
 	"go.yaml.in/yaml/v3"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -78,6 +79,7 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 	dispatcherName := apply.RenderDispatcherConfigMapName(identity.Identifier, repositoryApplyConfig)
 	secretName := apply.RenderSecretCopyName(identity.Identifier, repositoryApplyConfig)
 	roleBindingName := apply.RenderRoleBindingName(identity.Identifier, repositoryApplyConfig)
+	executorRoleBindingName := apply.RenderWorkflowExecutorRoleBindingName(identity.Identifier, repositoryApplyConfig)
 	workflowNames := []string{"orders-created", "orders-reviewed"}
 
 	assertRepositoryApplyDispatcher(t, ctx, octobaNamespace, workflowNamespace, dispatcherName, identity)
@@ -116,6 +118,16 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 	if _, err := e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, roleBindingName, metav1.GetOptions{}); err != nil {
 		t.Fatalf("get RoleBinding %q: %v", roleBindingName, err)
 	}
+	executorRoleBinding, err := e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, executorRoleBindingName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get executor RoleBinding %q: %v", executorRoleBindingName, err)
+	}
+	if executorRoleBinding.RoleRef.Kind != "ClusterRole" || executorRoleBinding.RoleRef.Name != bootstrap.WorkflowClusterRoleName {
+		t.Errorf("executor RoleBinding RoleRef = %+v, want ClusterRole %q", executorRoleBinding.RoleRef, bootstrap.WorkflowClusterRoleName)
+	}
+	if len(executorRoleBinding.Subjects) != 1 || executorRoleBinding.Subjects[0].Name != "default" {
+		t.Errorf("executor RoleBinding subjects = %+v, want the default ServiceAccount", executorRoleBinding.Subjects)
+	}
 	if _, err := e2eCluster.client.CoreV1().ConfigMaps(workflowNamespace).Get(ctx, "orders-created-work", metav1.GetOptions{}); err != nil {
 		t.Fatalf("get work ConfigMap: %v", err)
 	}
@@ -125,7 +137,7 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 		"--repo", repositoryApplyRepo,
 	)...)
 
-	assertRepositoryApplyDeleted(t, ctx, octobaNamespace, workflowNamespace, dispatcherName, secretName, roleBindingName)
+	assertRepositoryApplyDeleted(t, ctx, octobaNamespace, workflowNamespace, dispatcherName, secretName, roleBindingName, executorRoleBindingName)
 	for _, name := range workflowNames {
 		_, err := e2eCluster.dynamic.Resource(workflowTemplateResource).Namespace(workflowNamespace).Get(ctx, name, metav1.GetOptions{})
 		assertRepositoryApplyNotFound(t, "WorkflowTemplate", name, err)
@@ -268,7 +280,7 @@ func assertRepositoryApplyIdentity(
 func assertRepositoryApplyDeleted(
 	t *testing.T,
 	ctx context.Context,
-	octobaNamespace, workflowNamespace, dispatcherName, secretName, roleBindingName string,
+	octobaNamespace, workflowNamespace, dispatcherName, secretName, roleBindingName, executorRoleBindingName string,
 ) {
 	t.Helper()
 
@@ -280,6 +292,9 @@ func assertRepositoryApplyDeleted(
 
 	_, err = e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, roleBindingName, metav1.GetOptions{})
 	assertRepositoryApplyNotFound(t, "RoleBinding", roleBindingName, err)
+
+	_, err = e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, executorRoleBindingName, metav1.GetOptions{})
+	assertRepositoryApplyNotFound(t, "RoleBinding", executorRoleBindingName, err)
 
 	_, err = e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, secretName, metav1.GetOptions{})
 	assertRepositoryApplyNotFound(t, "Secret", secretName, err)

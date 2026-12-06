@@ -18,6 +18,8 @@ It derives the Workflow name from the configured workflow name, the stream name,
 
 `octoba bootstrap` creates the dispatcher ServiceAccount in the Octoba namespace and the ClusterRole. The ServiceAccount can list and watch dispatcher ConfigMaps in the Octoba namespace. It can create, read, update, and delete dispatcher state ConfigMaps. See [Consumers](consumers.md#permissions). A RoleBinding in each workflow namespace binds the ServiceAccount and lets the dispatcher create and read Workflows there. Its name uses the [repository identifier](commands.md#octoba-apply) and the config name.
 
+`octoba bootstrap` also creates the `workflow` ClusterRole. It lets Argo's executor create and patch `workflowtaskresults`. A RoleBinding in each workflow namespace binds it to the namespace's `default` ServiceAccount. See [Argo Workflows RBAC](https://argo-workflows.readthedocs.io/en/latest/workflow-rbac/).
+
 ## Workflows
 
 `octoba apply` creates one WorkflowTemplate per workflow in the namespace from the repository config. Its name is the workflow name. See [Config](config.md#workflows) for the default and length rules. It also creates one work ConfigMap per workflow. Its name is `<workflow-name>-work`. It carries `app.kubernetes.io/component: work`.

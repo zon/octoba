@@ -228,6 +228,7 @@ func newTestNamespace(t *testing.T, ctx context.Context) string {
 	t.Cleanup(func() {
 		_ = e2eCluster.client.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{})
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, bootstrap.ClusterRoleName, metav1.DeleteOptions{})
+		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, bootstrap.WorkflowClusterRoleName, metav1.DeleteOptions{})
 	})
 	return namespace
 }
@@ -666,6 +667,16 @@ func markResourcesStale(t *testing.T, ctx context.Context, namespace string) {
 		t.Fatalf("mark dispatcher ClusterRole stale: %v", err)
 	}
 
+	workflowClusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, bootstrap.WorkflowClusterRoleName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get workflow ClusterRole: %v", err)
+	}
+	workflowClusterRole.Labels = label
+	workflowClusterRole.Rules = nil
+	if _, err := e2eCluster.client.RbacV1().ClusterRoles().Update(ctx, workflowClusterRole, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("mark workflow ClusterRole stale: %v", err)
+	}
+
 	roleBinding, err := e2eCluster.client.RbacV1().RoleBindings(namespace).Get(ctx, bootstrap.RoleBindingName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get dispatcher RoleBinding: %v", err)
@@ -683,6 +694,7 @@ func assertSharedResources(t *testing.T, ctx context.Context, expectation expect
 	assertDeployment(t, ctx, expectation)
 	assertServiceAccount(t, ctx, expectation)
 	assertClusterRole(t, ctx)
+	assertWorkflowClusterRole(t, ctx)
 	assertRoleBinding(t, ctx, expectation)
 }
 
@@ -798,6 +810,17 @@ func assertClusterRole(t *testing.T, ctx context.Context) {
 	assertLabels(t, clusterRole.Labels)
 	assertRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
 	assertRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
+}
+
+func assertWorkflowClusterRole(t *testing.T, ctx context.Context) {
+	t.Helper()
+
+	clusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, bootstrap.WorkflowClusterRoleName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get workflow ClusterRole: %v", err)
+	}
+	assertLabels(t, clusterRole.Labels)
+	assertRule(t, clusterRole.Rules, "argoproj.io", "workflowtaskresults", []string{"create", "patch"})
 }
 
 func assertRoleBinding(t *testing.T, ctx context.Context, expectation expectedBootstrap) {

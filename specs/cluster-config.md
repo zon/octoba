@@ -17,6 +17,7 @@ When validation fails, the command SHALL exit non-zero with an error that names 
 - WHEN the user runs `octoba bootstrap` with a valid NATS Secret, stream, and image
 - THEN the `cluster` ConfigMap holds the cluster config
 - AND the dispatcher Deployment, ServiceAccount, ClusterRole, and RoleBinding exist in the Octoba namespace
+- AND the workflow ClusterRole exists
 
 #### Scenario: Custom namespace
 - GIVEN a reachable Kubernetes cluster and NATS server
@@ -212,3 +213,14 @@ The dispatcher SHALL be allowed to list and watch ConfigMaps in the Octoba names
 - AND a workflow namespace that binds the dispatcher ClusterRole
 - WHEN it creates and reads a Workflow in that namespace
 - THEN the API server allows each request
+
+### Requirement: Workflow Permissions
+Bootstrap SHALL create the workflow ClusterRole. It SHALL allow Argo's executor to create and patch `workflowtaskresults`.
+
+[`octoba apply`](repository-apply.md#requirement-resource-set) SHALL bind the workflow ClusterRole to the default ServiceAccount in each workflow namespace.
+
+#### Scenario: Workflow executor role is created
+- GIVEN a valid bootstrap
+- WHEN the command completes
+- THEN the workflow ClusterRole exists
+- AND it allows creating and patching `workflowtaskresults`
