@@ -36,6 +36,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           if [[ "$EVENT" == "schedule" ]]; then
             {
@@ -55,24 +56,37 @@ jobs:
               exit 1
               ;;
           esac
-          # The newest tag whose commit is reachable from HEAD. Version breaks
-          # a tie so a prod tag wins over its -dev tag on the same commit.
-          newest_tag() {
-            git for-each-ref --merged HEAD \
-              --sort=-version:refname --sort=-creatordate \
-              --format='%(refname:short)' refs/tags \
-              | grep -E "$1" | head -n 1 || true
+          prod="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"
+          dev="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-d[1-9][0-9]*$"
+
+          publish_nothing() {
+            {
+              echo "publish=false"
+              echo "prerelease=false"
+              echo "image-tag=$BRANCH"
+              echo "channel-tag=$BRANCH"
+              echo "version=$BRANCH"
+            } >> "$GITHUB_OUTPUT"
           }
-          dev="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-dev$"
-          any="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-dev)?$"
+
+          if [[ "$bump" == "none" ]]; then
+            publish_nothing
+            exit 0
+          fi
+
+          # `bump` sets the upcoming prod release. Every push applies it to the
+          # newest prod tag in the repository. Dev tags never set the base.
+          tag="$(git tag --list | grep -E "$prod" | sort -V | tail -n 1 || true)"
+          base="${tag:-v0.0.0}"
+          IFS=. read -r major minor patch <<< "${base#v}"
+          case "$bump" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          version="v$major.$minor.$patch"
 
           if [[ "$BRANCH" == "main" ]]; then
-            tag="$(git tag --points-at HEAD | grep -E "$dev" | sort -V | tail -n 1 || true)"
-            if [[ -z "$tag" ]]; then
-              echo "::error::No dev release at this commit; publish it on dev first"
-              exit 1
-            fi
-            version="${tag%-dev}"
             if git rev-parse -q --verify "refs/tags/$version" > /dev/null; then
               echo "::error::Prod release $version already exists"
               exit 1
@@ -87,42 +101,16 @@ jobs:
             exit 0
           fi
 
-          if [[ "$bump" == "none" ]]; then
-            {
-              echo "publish=false"
-              echo "prerelease=false"
-              echo "image-tag=$BRANCH"
-              echo "channel-tag=$BRANCH"
-              echo "version=$BRANCH"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           # A commit that already has a dev release publishes nothing, so a
-          # rerun does not bump the version again.
+          # rerun does not publish the same commit twice.
           if git tag --points-at HEAD | grep -qE "$dev"; then
-            {
-              echo "publish=false"
-              echo "prerelease=false"
-              echo "image-tag=$BRANCH"
-              echo "channel-tag=$BRANCH"
-              echo "version=$BRANCH"
-            } >> "$GITHUB_OUTPUT"
+            publish_nothing
             exit 0
           fi
 
-          # Every dev push bumps the newest tag on the branch, dev or prod.
-          tag="$(newest_tag "$any")"
-          base="${tag:-v0.0.0}"
-          base="${base%-dev}"
-          IFS=. read -r major minor patch <<< "$base"
-          major="${major#v}"
-          case "$bump" in
-            major) major=$((major + 1)); minor=0; patch=0 ;;
-            minor) minor=$((minor + 1)); patch=0 ;;
-            patch) patch=$((patch + 1)) ;;
-          esac
-          version="v$major.$minor.$patch-dev"
+          # The run number keeps dev versions unique while the base stays on the
+          # upcoming prod version.
+          version="$version-d$RUN_NUMBER"
           {
             echo "publish=true"
             echo "prerelease=true"

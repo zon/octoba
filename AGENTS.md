@@ -4,14 +4,14 @@ We use Ralph to run coding projects. Run `ralph --help` to learn more.
 
 ## Releases
 
-Pushes to `dev` publish dev releases. Pushes to `main` publish prod releases. `just release` promotes `dev` to prod by fast-forwarding `main` to `dev`. The `bump` file at the repo root sets the dev release version, and every dev push applies it. A prod release uses the dev version at the promoted commit without its `-dev` suffix. See [Release Design](docs/design/release.md#version).
-
-Write `bump` before posting each pull request. Review what the pull request will change, then set the matching value:
+Write `bump` and commit it before posting each pull request. It describes the whole change from the newest prod release to `dev`: this pull request plus any changes already on `dev` that have not shipped. Set the highest level that combined change needs. A smaller pull request does not lower it while larger changes are still unreleased:
 
 * `major` — breaking change to the CLI, config format, or cluster resources
 * `minor` — new backward-compatible behavior
 * `patch` — fixes and other backward-compatible changes to existing behavior
 * `none` — docs, tests, or tooling that need no release
+
+See [Release Design](docs/design/release.md#bump) for how the pipeline uses the file.
 
 ## Zpecs
 

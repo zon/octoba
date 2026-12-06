@@ -29,36 +29,38 @@ A work image should use a binary from the same major version as the cluster. It 
 
 A prod release is a Git tag `v<major>.<minor>.<patch>`. The image tag is the version without the `v`. The release publishes the version tag and `latest`.
 
-A dev release is a Git tag `v<major>.<minor>.<patch>-dev`. The release publishes the version tag and `dev`, and a prerelease on GitHub. Each dev release creates its own tag and moves the `dev` image tag.
+A dev release is a Git tag `v<major>.<minor>.<patch>-d<run>`, where `<run>` is the GitHub Actions run number. The release publishes the version tag and `dev`, and a prerelease on GitHub. Each dev release creates its own tag and moves the `dev` image tag.
 
-The pipeline counts only tags on the branch it builds. A tag is on a branch when the branch contains its commit.
+The pipeline finds the newest prod tag in the repository. Dev tags never set the base.
 
 `octoba --version` prints the release version. A `go install` build reads the module version. An image build sets the version from the release version. See [Version Command](commands.md#octoba---version).
 
 ### Bump
 
-The `bump` file at the repository root holds one word.
+The `bump` file at the repository root holds one word. It sets the change from the newest prod tag to `dev`, which becomes the upcoming prod release.
 
 * `major` — increment the major version, zero minor and patch
 * `minor` — increment the minor version, zero patch
 * `patch` — increment the patch
 * `none` — publish no release
 
-Write `bump` before posting each pull request. See [AGENTS.md](../../AGENTS.md).
+With no prod tag, the base is `v0.0.0`.
+
+`bump` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. A smaller pull request does not lower `bump` while larger changes are still unreleased. Write and commit it before posting each pull request. See [AGENTS.md](../../AGENTS.md).
 
 ### Dev release
 
-A dev release applies `bump` to the newest tag on `dev`, either prod or dev. With no tag, the base is `v0.0.0`. Every dev push bumps, so dev versions always advance. A commit that already has a dev tag publishes nothing.
+A dev release applies `bump` to the newest prod tag, then appends `-d<run>` with the run number. Every dev push gets a new run number, so dev versions advance while the base stays the same. A commit that already has a dev tag publishes nothing.
 
 ### Prod release
 
-A prod release uses the dev tag at the pushed `main` commit, with `-dev` removed. A push to `main` fails when the commit has no dev tag or the prod version already exists. `bump` does not apply.
+A prod release applies `bump` to the newest prod tag. A push to `main` fails when the version already exists. A `none` bump publishes nothing.
 
-Because `main` fast-forwards to the `dev` tip, a prod release may skip dev versions that were never promoted.
+`just release` fast-forwards `main` to the `dev` tip. The prod version comes from `bump`, not from the dev version at the tip.
 
 ## Tag protection
 
-Prod tags are write-once. A tag ruleset includes `v*` and excludes `v*-dev`. It restricts updates and deletions. It also blocks force pushes. Creations stay allowed, so the workflow needs no bypass actor.
+Prod tags are write-once. A tag ruleset includes `v*` and excludes `v*-d*`. It restricts updates and deletions. It also blocks force pushes. Creations stay allowed, so the workflow needs no bypass actor.
 
 Do not enable the repository's immutable releases setting. It locks the tag of every published release, including dev prereleases.
 
@@ -89,7 +91,7 @@ just release
 
 The recipe checks out `main`, fast-forwards it to `dev`, and pushes. It refuses on a dirty working tree, when `dev` does not contain `main`, when `bump` on `dev` is `none`, or when the `dev` tip has no dev release.
 
-Promotion uses the `dev` tip, so it skips dev versions that were never promoted. Promoting after dev releases `v1.3.1-dev` and `v1.3.2-dev` publishes prod `v1.3.2`.
+Promotion uses the `dev` tip. The prod version comes from `bump` and the newest prod tag. With a newest prod tag of `v1.2.3`, `bump` set to `minor`, and dev releases `v1.3.0-d1` and `v1.3.0-d2`, promotion publishes prod `v1.3.0`.
 
 ## Install
 
