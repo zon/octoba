@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/dispatcher"
 	"github.com/zon/octoba/internal/repository"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -176,7 +178,8 @@ func waitForWorkflow(
 		case "Succeeded":
 			return true, nil
 		case "Failed", "Error":
-			return false, fmt.Errorf("Workflow %q phase = %q", name, workflowPhase(current))
+			return false, fmt.Errorf("Workflow %q phase = %q%s%s",
+				name, workflowPhase(current), workflowStatusDetail(current), workflowPodLogs(ctx, namespace, name))
 		default:
 			return false, nil
 		}
@@ -196,6 +199,80 @@ func workflowPhase(workflow *unstructured.Unstructured) string {
 		return ""
 	}
 	return phase
+}
+
+// workflowStatusDetail returns the status, condition, and node messages that
+// explain a failed Workflow.
+func workflowStatusDetail(workflow *unstructured.Unstructured) string {
+	if workflow == nil {
+		return ""
+	}
+
+	messages := []string{}
+	seen := map[string]bool{}
+	add := func(message string) {
+		if message == "" || seen[message] {
+			return
+		}
+		seen[message] = true
+		messages = append(messages, message)
+	}
+
+	message, _, _ := unstructured.NestedString(workflow.Object, "status", "message")
+	add(message)
+	conditions, _, _ := unstructured.NestedSlice(workflow.Object, "status", "conditions")
+	for _, raw := range conditions {
+		condition, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		value, _ := condition["message"].(string)
+		add(value)
+	}
+	nodes, _, _ := unstructured.NestedMap(workflow.Object, "status", "nodes")
+	for _, raw := range nodes {
+		node, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		value, _ := node["message"].(string)
+		add(value)
+	}
+	if len(messages) == 0 {
+		return ""
+	}
+	return ": " + strings.Join(messages, "; ")
+}
+
+// workflowPodLogs returns the logs of the Workflow's pods so a failed Workflow
+// reports why its step failed.
+func workflowPodLogs(ctx context.Context, namespace, name string) string {
+	if e2eCluster.client == nil {
+		return ""
+	}
+
+	pods, err := e2eCluster.client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "workflows.argoproj.io/workflow=" + name,
+	})
+	if err != nil {
+		return ""
+	}
+
+	tail := int64(200)
+	var detail strings.Builder
+	for _, pod := range pods.Items {
+		for _, container := range pod.Spec.Containers {
+			logs, err := e2eCluster.client.CoreV1().Pods(namespace).GetLogs(pod.Name, &corev1.PodLogOptions{
+				Container: container.Name,
+				TailLines: &tail,
+			}).DoRaw(ctx)
+			if err != nil {
+				continue
+			}
+			fmt.Fprintf(&detail, "\npod %s/%s container %s logs:\n%s", namespace, pod.Name, container.Name, logs)
+		}
+	}
+	return detail.String()
 }
 
 func TestWorkflowPhase(t *testing.T) {
