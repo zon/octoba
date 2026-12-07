@@ -12,13 +12,15 @@ The image uses a multi-stage build and a minimal base. See [Container Standard](
 
 ### Work image
 
-By convention, a work image includes the `octoba` binary. Copy it from the release image in a build stage:
+A work image includes `octoba`, `git`, and `gh`. Copy the binary from the release image in a build stage:
 
 ```dockerfile
 COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 ```
 
-A work image should use a binary from the same major version as the cluster. It keeps its own base and tools. Octoba does not check the image for the binary. A workflow without it fails when the container starts. See [Work](work.md#step).
+Install `git` and the [gh](https://cli.github.com/) CLI with the image's package manager. The work step uses `gh` for HTTPS Git auth. See [Git Auth](git-auth.md#https).
+
+A work image should use a binary from the same major version as the cluster. It keeps its own base and tools. Octoba does not check the image for the binary or tools. A workflow without them fails when it uses them. See [Work](work.md#step).
 
 ## Chart
 

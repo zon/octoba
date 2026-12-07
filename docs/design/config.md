@@ -9,9 +9,10 @@ image: <image>
 deadLetter: <subject | <dead-letter>> # default for every workflow
 secrets: [<secret>]      # mounts on every workflow
 repos:
-- uri: string        # required
-  dir: string        # default: base name of uri
-  workingDir: bool   # default: false
+- uri: string                  # required
+  dir: string                  # default: base name of uri
+  workingDir: bool             # default: false
+  githubInstallationId: string # optional, HTTPS only
 workflows:
   <subject-pattern>: <workflow>
 ```
@@ -48,9 +49,13 @@ repos:
 - uri: github.com/zon/octoba
   dir: octoba
   workingDir: true
+- uri: https://github.com/zon/other
+  githubInstallationId: "7890"
 ```
 
-`uri` is the repository host and path, for example `github.com/zon/octoba`. It must have a host and a path. Octoba clones it over SSH as `git@<host>:<path>`. See [Commands](commands.md#octoba-apply) for the repository option form.
+`uri` is the repository host and path. A bare host and path or a `git@<host>:<path>` value uses SSH. An `https://` value uses HTTPS. Octoba rejects `http://`. See [Git Auth](git-auth.md) for the transports.
+
+`githubInstallationId` pins the GitHub App installation for an HTTPS repo. It must hold a positive integer. Setting it on an SSH repo fails validation. Without it, the work step resolves the installation from the repository. See [Git Auth](git-auth.md#installation).
 
 The repository goes into the work directory under its base name. The base name is the last part of the `uri` path without `.git`. For `github.com/zon/octoba`, the default `dir` is `octoba`.
 
@@ -58,7 +63,9 @@ The repository goes into the work directory under its base name. The base name i
 
 `workingDir` makes the repository directory the working directory for the workflow command. It defaults to `false`. At most one repository in a config file may set it to `true`. A config file with more than one fails validation.
 
-Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. Octoba uses SSH key pair authentication. The Secret holds the private key. It may also hold known host keys. One Secret serves every repository and config in the namespace.
+Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. The Secret holds credentials for every transport the config uses. One Secret serves every repository and config in the namespace.
+
+SSH needs `ssh-privatekey` and may use `ssh-knownhosts`. HTTPS needs `github-app-id` and `github-app-private-key`.
 
 ```yaml
 apiVersion: v1
@@ -66,16 +73,22 @@ kind: Secret
 metadata:
   name: octoba-git
   namespace: shop
-type: kubernetes.io/ssh-auth
+type: Opaque
 stringData:
   ssh-privatekey: |
     -----BEGIN OPENSSH PRIVATE KEY-----
     ...
   ssh-knownhosts: | # optional
     github.com ssh-ed25519 AAAA...
+  github-app-id: "123456"
+  github-app-private-key: |
+    -----BEGIN RSA PRIVATE KEY-----
+    ...
 ```
 
-[`octoba apply`](commands.md#octoba-apply) checks the Secret has `ssh-privatekey`. When the Secret or the key is missing, apply requires `--git-private-key`. It writes `ssh-knownhosts` when `--git-known-hosts` is set. It does not change a Secret that has `ssh-privatekey`. See [Work](work.md#repositories) for how the work step uses the credentials.
+An SSH-only Secret may use type `kubernetes.io/ssh-auth`.
+
+[`octoba apply`](commands.md#octoba-apply) checks the Secret has the keys the config needs. When a key is missing, apply requires its option: `--git-private-key`, `--git-known-hosts`, `--github-app-id`, or `--github-app-private-key`. It fills only absent keys and never changes a key that exists. See [Git Auth](git-auth.md#credentials) and [Work](work.md#repositories) for how the work step uses the credentials.
 
 ## Secrets
 

@@ -38,7 +38,7 @@ Shared resources have no `part-of` or `instance` label. The [Helm chart](helm.md
 
 `octoba apply` does not create RoleBindings or the NATS Secret copy. The chart creates them for every namespace in `repoNamespaces`.
 
-When a config lists `repos`, `octoba apply` requires the `octoba-git` Secret in the config's namespace. It checks the Secret has `ssh-privatekey`. When the Secret or the key is missing, apply errors unless `--git-private-key` is set. With the option, it creates or fills the Secret in each repo namespace that needs it before it makes any other change. It writes `ssh-knownhosts` when `--git-known-hosts` is set. It does not change a Secret that has `ssh-privatekey`. See [Repos](config.md#repos).
+When a config lists `repos`, `octoba apply` requires the `octoba-git` Secret in the config's namespace. It checks the Secret has the keys the config's transports need. When a key is missing, apply errors unless its option is set. With the option, it creates or fills the Secret in each repo namespace that needs it before it makes any other change. It fills only absent keys and never changes a key that exists. See [Git Auth](git-auth.md#credentials) and [Repos](config.md#repos).
 
 The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. [`octoba apply`](#octoba-apply) does not manage it. See [Consumers](consumers.md#state).
 
@@ -57,9 +57,11 @@ It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the wo
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 * `--git-private-key` — Path to the SSH private key for a missing `octoba-git` Secret
 * `--git-known-hosts` — Path to the known hosts file for a missing `octoba-git` Secret
+* `--github-app-id` — GitHub App ID for a missing `octoba-git` Secret
+* `--github-app-private-key` — Path to the GitHub App PEM private key for a missing `octoba-git` Secret
 * `--nats-url` — NATS URL for the command's connection. Defaults to the cluster config
 
-`--git-private-key` is required when apply must create or fill the Secret. `--git-known-hosts` is optional.
+Apply needs the option for each missing key. The known hosts option is optional.
 
 `--nats-url` changes only the command's connection. Apply still writes the cluster config URL into the resources it renders. Use it to connect through a local port-forward when the cluster config URL is only reachable inside the cluster.
 

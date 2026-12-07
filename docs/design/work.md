@@ -4,7 +4,7 @@ How [`octoba work`](commands.md#octoba-work) runs a work step.
 
 ## Step
 
-The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. It mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, the [configured Secrets](config.md#secrets) at their destinations, and emptyDirs at `/inputs`, `/outputs`, and `/workspace`. When the config lists `repos`, it also mounts the `octoba-git` Secret at `/etc/octoba/git`. The work ConfigMap holds the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). It does not hold Secret data. See [Release](release.md#work-image) for the binary.
+The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. The work image includes `octoba`, `git`, and `gh`. The container mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, the [configured Secrets](config.md#secrets) at their destinations, and emptyDirs at `/inputs`, `/outputs`, and `/workspace`. When the config lists `repos`, it also mounts the `octoba-git` Secret at `/etc/octoba/git`. The work ConfigMap holds the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). It does not hold Secret data. See [Release](release.md#work-image) for the work image.
 
 The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The `octoba-nats` Secret contains the shared NATS credentials. See [Trust](cluster-config.md#trust).
 
@@ -18,9 +18,9 @@ The Workflow passes the stream name, stream epoch, message sequence, source subj
 
 ## Repositories
 
-The work ConfigMap holds the `repos` list from the [repository config](config.md#repos). `octoba work` clones each repository into the `/workspace` work directory before it runs the command. The clone uses the configured `dir` or the repository base name.
+The work ConfigMap holds the `repos` list from the [repository config](config.md#repos). `octoba work` clones each repository into the `/workspace` work directory before it runs the command. The clone uses the configured `dir` or the repository base name. It chooses SSH or HTTPS from the `uri`. See [Git Auth](git-auth.md).
 
-It reads the SSH private key from the `octoba-git` Secret at `/etc/octoba/git`. When the Secret holds `ssh-knownhosts`, it verifies the host keys with that file. Otherwise it uses the work image's known hosts. It does not prompt. See [Config](config.md#repos) for the Secret.
+It reads credentials from the `octoba-git` Secret at `/etc/octoba/git`. For SSH it uses the private key and optional known hosts. For HTTPS it uses the GitHub App key and the repo's optional `githubInstallationId`, or resolves the installation when it is absent, to mint an installation token. It uses `gh` as the Git credential helper. It does not print or store the token. It does not prompt.
 
 A clone failure fails the step. It follows the [Failure](#failure) rules.
 

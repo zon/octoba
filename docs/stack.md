@@ -7,6 +7,7 @@
 * [nats.go](https://github.com/nats-io/nats.go) — the NATS Go client
 * [client-go](https://github.com/kubernetes/client-go) — the Kubernetes Go client
 * [Argo Workflows](https://argoproj.github.io/workflows/) — workflow execution
+* [gh](https://cli.github.com/) — GitHub App credentials for HTTPS clones
 * [Helm](https://helm.sh/) — installs the Octoba chart
 * [cert-manager](https://cert-manager.io/) — manages the webhook TLS Secret when installed
 * [kind](https://kind.sigs.k8s.io/) — local Kubernetes clusters for end-to-end tests
