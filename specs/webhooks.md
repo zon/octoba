@@ -95,7 +95,7 @@ The chart SHALL not create or change the TLS Secret. When cert-manager is not us
 
 `octoba webhooks` SHALL read the `webhooks` ConfigMap from `--namespace`, validate the referenced Secrets, and add every derived webhook subject to the stream. It SHALL NOT create or change a Kubernetes resource.
 
-`--namespace | -n` SHALL default to `octoba`. The command MUST NOT accept a config file or image flags.
+`--namespace | -n` SHALL default to `octoba`. `--nats-url` SHALL override the cluster config URL for the command's own connection. The command MUST NOT accept a config file or image flags.
 
 The command SHALL validate a TLS Secret holding `tls.crt` and `tls.key` and each repo Secret holding the `secret` key. A missing Secret or key MUST stop the command before it changes the stream.
 

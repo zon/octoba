@@ -18,6 +18,7 @@ type ApplyCmd struct {
 	Repo          string `help:"Repository host and path. Defaults to the Git origin."`
 	GitPrivateKey string `help:"Path to the SSH private key for a missing octoba-git Secret."`
 	GitKnownHosts string `help:"Path to the known hosts file for a missing octoba-git Secret."`
+	NATSURL       string `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
 }
 
 func (c *ApplyCmd) Run(app *App) error {
@@ -45,6 +46,7 @@ type applyOptions struct {
 	Repo          string
 	GitPrivateKey string
 	GitKnownHosts string
+	NATSURL       string
 }
 
 func (c *ApplyCmd) options(contextName string) applyOptions {
@@ -53,6 +55,7 @@ func (c *ApplyCmd) options(contextName string) applyOptions {
 		Repo:          c.Repo,
 		GitPrivateKey: c.GitPrivateKey,
 		GitKnownHosts: c.GitKnownHosts,
+		NATSURL:       c.NATSURL,
 	}
 }
 
@@ -119,7 +122,7 @@ func applyConfigSetWith(
 	connection, secret, err := bootstrap.Load(
 		ctx,
 		client.CoreV1().Secrets(set.OctobaNamespace),
-		cluster.NATS.URL,
+		connectionURL(cluster.NATS.URL, options.NATSURL),
 		cluster.NATS.Secret,
 	)
 	if err != nil {

@@ -57,8 +57,11 @@ It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the wo
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 * `--git-private-key` — Path to the SSH private key for a missing `octoba-git` Secret
 * `--git-known-hosts` — Path to the known hosts file for a missing `octoba-git` Secret
+* `--nats-url` — NATS URL for the command's connection. Defaults to the cluster config
 
 `--git-private-key` is required when apply must create or fill the Secret. `--git-known-hosts` is optional.
+
+`--nats-url` changes only the command's connection. Apply still writes the cluster config URL into the resources it renders. Use it to connect through a local port-forward when the cluster config URL is only reachable inside the cluster.
 
 ## `octoba delete`
 
@@ -88,6 +91,7 @@ The dispatcher also deletes the consumer and the state ConfigMap when it sees th
 
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 * `--config` — Delete only this config file. Defaults to every config file
+* `--nats-url` — NATS URL for the command's connection. Defaults to the cluster config
 
 ## `octoba bootstrap`
 
@@ -130,3 +134,4 @@ Adds the webhook subjects from the `webhooks` ConfigMap to the [cluster config](
 The command reads the repo list from the `webhooks.yaml` key. See [Webhooks Config](webhooks-config.md). It checks that the TLS Secret and repo Secrets exist. It adds each repo and event subject under the stream lease. See [Cluster Config](cluster-config.md#stream) for the lease and subject rules.
 
 * `--namespace | -n` — Namespace holding the cluster config and `webhooks` ConfigMap. Defaults to `octoba`
+* `--nats-url` — NATS URL for the command's connection. Defaults to the cluster config

@@ -14,8 +14,9 @@ import (
 
 // DeleteCmd removes a repository's resources.
 type DeleteCmd struct {
-	Repo   string `help:"Repository host and path. Defaults to the Git origin."`
-	Config string `help:"Delete only this config file. Defaults to every config file."`
+	Repo    string `help:"Repository host and path. Defaults to the Git origin."`
+	Config  string `help:"Delete only this config file. Defaults to every config file."`
+	NATSURL string `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
 }
 
 func (c *DeleteCmd) Run(app *App) error {
@@ -23,6 +24,7 @@ func (c *DeleteCmd) Run(app *App) error {
 		Context: app.Context,
 		Repo:    c.Repo,
 		Config:  c.Config,
+		NATSURL: c.NATSURL,
 	}
 
 	root := "."
@@ -46,6 +48,7 @@ type deleteOptions struct {
 	Context string
 	Repo    string
 	Config  string
+	NATSURL string
 }
 
 func deleteRepositoryAt(ctx context.Context, client kubernetes.Interface, root string, options deleteOptions) error {
@@ -90,7 +93,7 @@ func deleteConfigSetWith(
 	connection, secret, err := bootstrap.Load(
 		ctx,
 		client.CoreV1().Secrets(namespace),
-		cluster.NATS.URL,
+		connectionURL(cluster.NATS.URL, options.NATSURL),
 		cluster.NATS.Secret,
 	)
 	if err != nil {

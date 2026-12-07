@@ -33,11 +33,13 @@ func TestDeleteFlags(t *testing.T) {
 				"--context", "kind-test",
 				"--repo", "github.com/zon/octoba",
 				"--config", "orders",
+				"--nats-url", "nats://127.0.0.1:14222",
 			},
 			want: deleteOptions{
 				Context: "kind-test",
 				Repo:    "github.com/zon/octoba",
 				Config:  "orders",
+				NATSURL: "nats://127.0.0.1:14222",
 			},
 		},
 	}
@@ -58,6 +60,7 @@ func TestDeleteFlags(t *testing.T) {
 				Context: app.Context,
 				Repo:    app.Delete.Repo,
 				Config:  app.Delete.Config,
+				NATSURL: app.Delete.NATSURL,
 			}
 			if got != tt.want {
 				t.Errorf("delete options = %+v, want %+v", got, tt.want)
@@ -74,7 +77,7 @@ func TestDeleteHelpShowsFlags(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("Run() = %d, want 0; stderr: %s", code, stderr.String())
 	}
-	for _, flag := range []string{"--context", "--repo", "--config"} {
+	for _, flag := range []string{"--context", "--repo", "--config", "--nats-url"} {
 		if !strings.Contains(stdout.String(), flag) {
 			t.Errorf("delete help does not list %q:\n%s", flag, stdout.String())
 		}
@@ -144,6 +147,28 @@ func TestDeleteRemovesRepositoryResources(t *testing.T) {
 	}
 	if len(stream.deleted) != 4 {
 		t.Errorf("deleted consumers = %v, want one per config and run", stream.deleted)
+	}
+}
+
+func TestDeleteNATSURLOverridesConnection(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"), applyNATSSecret("octoba"))
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeDeleteStream{config: nats.StreamConfig{Name: "octoba", Subjects: []string{"orders.created"}}}
+	var connected string
+	connect := func(connection bootstrap.Connection, _ *corev1.Secret) (bootstrap.NATSClient, error) {
+		connected = connection.URL
+		return stream, nil
+	}
+	options := deleteOptions{Repo: "github.com/zon/orders", NATSURL: "nats://127.0.0.1:14222"}
+
+	if err := deleteRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options); err != nil {
+		t.Fatalf("deleteRepositoryAtWith() error = %v", err)
+	}
+	if connected != options.NATSURL {
+		t.Errorf("connected to %q, want %q", connected, options.NATSURL)
 	}
 }
 

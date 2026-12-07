@@ -8,9 +8,11 @@ Apply and delete the repository-specific Kubernetes and NATS resources for a rep
 
 ### Requirement: Apply Command
 
-`octoba apply` SHALL apply every config file in the repository config set. It SHALL read the cluster config from the shared Octoba namespace and use it for the stream, limits, and NATS connection.
+`octoba apply` SHALL apply every config file in the repository config set. It SHALL read the cluster config from the shared Octoba namespace and use it for the stream, limits, and rendered NATS connection.
 
-It SHALL accept `--context`, `--repo`, `--git-private-key`, and `--git-known-hosts`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
+It SHALL accept `--context`, `--repo`, `--git-private-key`, `--git-known-hosts`, and `--nats-url`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
+
+`--nats-url` SHALL override the cluster config URL for the command's own connection. Apply MUST render the cluster config URL into the resources it writes.
 
 Apply MUST validate every config file, read the existing resources, and render the complete resource set before it changes a resource. A config or cluster config error MUST exit non-zero and leave every resource unchanged.
 
@@ -20,6 +22,13 @@ Apply MUST validate every config file, read the existing resources, and render t
 - WHEN the user runs `octoba apply`
 - THEN the resources for both config files exist
 - AND each resource carries the identity of its own config file
+
+#### Scenario: NATS URL override
+
+- GIVEN a cluster config URL that is only reachable inside the cluster
+- WHEN the user runs `octoba apply --nats-url nats://127.0.0.1:14222`
+- THEN apply connects to `nats://127.0.0.1:14222`
+- AND the rendered resources use the cluster config URL
 
 #### Scenario: Missing cluster config
 
@@ -428,7 +437,7 @@ See [Config](config.md#requirement-subject-patterns) for the pattern matching an
 
 ### Requirement: Delete Command
 
-`octoba delete` SHALL remove the resources apply created for a repository. It SHALL read the repository config set for the Octoba namespace and the workflow namespaces, and the cluster config for the stream. It SHALL accept `--context`, `--repo`, and `--config`.
+`octoba delete` SHALL remove the resources apply created for a repository. It SHALL read the repository config set for the Octoba namespace and the workflow namespaces, and the cluster config for the stream. It SHALL accept `--context`, `--repo`, `--config`, and `--nats-url`. `--nats-url` SHALL override the cluster config URL for the command's own connection.
 
 It SHALL delete in this order:
 
