@@ -287,6 +287,75 @@ A request without `X-GitHub-Event` or with an event not in the list SHALL return
 - THEN the gateway returns 202
 - AND it publishes nothing
 
+### Requirement: Payload Filters
+
+The gateway SHALL apply the matched repo `filters` to the JSON body after it filters the event name and verifies the signature, and before it publishes. Every `require` entry SHALL match and every `reject` entry MUST NOT match. An omitted `filters` object or an empty list SHALL impose no condition.
+
+A filter entry SHALL resolve `path` through JSON object keys separated by dots. A path through an array does not match. A property matches when it is a string equal to one of the entry's `values`. Comparison SHALL be exact and case-sensitive. A missing property or a property that is not a string SHALL NOT match.
+
+A request that fails a filter SHALL return 202 and MUST NOT publish. Filters apply to every event in the repo `events` list.
+
+#### Scenario: Required property matches
+
+- GIVEN a repo that requires `ref` to be one of `refs/heads/main` and `refs/heads/release`
+- WHEN a push body has `ref` `refs/heads/main`
+- THEN the gateway publishes the event
+
+#### Scenario: Required property does not match
+
+- GIVEN a repo that requires `ref` to be `refs/heads/main`
+- WHEN a push body has `ref` `refs/heads/other`
+- THEN the gateway returns 202
+- AND it publishes nothing
+
+#### Scenario: Rejected property matches
+
+- GIVEN a repo that rejects `sender.login` `dependabot[bot]`
+- WHEN a push body has `sender.login` `dependabot[bot]`
+- THEN the gateway returns 202
+- AND it publishes nothing
+
+#### Scenario: Rejected property does not match
+
+- GIVEN a repo that rejects `sender.login` `dependabot[bot]`
+- WHEN a push body has `sender.login` `zon`
+- THEN the gateway publishes the event
+
+#### Scenario: Missing or non-string property
+
+- GIVEN a repo that requires `draft` to be the string `false`
+- WHEN the body omits `draft` or has a boolean `draft`
+- THEN the gateway returns 202
+- AND it publishes nothing
+
+#### Scenario: Every required entry must match
+
+- GIVEN a repo that requires `ref` `refs/heads/main` and `action` `opened`
+- WHEN a body matches only one requirement
+- THEN the gateway returns 202
+- AND it publishes nothing
+
+#### Scenario: Comparison is case-sensitive
+
+- GIVEN a repo that requires `ref` `refs/heads/main`
+- WHEN a push body has `ref` `refs/heads/Main`
+- THEN the gateway returns 202
+- AND it publishes nothing
+
+#### Scenario: Empty filters match every event
+
+- GIVEN a repo with an omitted `filters` object or empty lists
+- WHEN any matching event arrives
+- THEN the gateway applies no payload filter
+- AND it publishes the event
+
+#### Scenario: Filters apply to every event
+
+- GIVEN a repo with events `push` and `issues` that rejects `sender.login` `dependabot[bot]`
+- WHEN an `issues` event has `sender.login` `dependabot[bot]`
+- THEN the gateway returns 202
+- AND it publishes nothing
+
 ### Requirement: Publishing
 
 The gateway SHALL publish the raw request body to `github.<path>.<event>`, where `<path>` is the normalized repo URI without its host and `<event>` is the lowercased `X-GitHub-Event` value.

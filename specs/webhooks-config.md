@@ -12,13 +12,13 @@ The Helm chart SHALL accept `webhooks.tls.secret`, `webhooks.tls.dnsNames`, and 
 
 `octoba webhooks` SHALL read the config from that ConfigMap. `octoba gateway` SHALL read it from the mounted `webhooks.yaml` file.
 
-The config MUST set `tls.secret`. It MUST set `repos` to a list. Each repo MUST set `uri` and `secret` and MAY set `events`. An omitted `events` list SHALL be empty.
+The config MUST set `tls.secret`. It MUST set `repos` to a list. Each repo MUST set `uri` and `secret` and MAY set `events` and `filters`. An omitted `events` list SHALL be empty. An omitted `filters` object SHALL impose no condition.
 
 A config error MUST name the invalid field. The chart and the command MUST NOT deploy or run the gateway with an invalid config.
 
 #### Scenario: Valid config
 
-- GIVEN a config with a TLS Secret and one repo with a URI, events, and a Secret
+- GIVEN a config with a TLS Secret and one repo with a URI, events, filters, and a Secret
 - WHEN the chart renders it
 - THEN the `webhooks` ConfigMap holds the config
 - AND the command accepts it
@@ -101,11 +101,51 @@ An empty event list is valid and SHALL match every event.
 - WHEN the config is read
 - THEN it accepts the repo
 
+### Requirement: Payload Filters
+
+A repo MAY set `filters` to an object with optional `require` and `reject` lists. An omitted object or an empty list SHALL impose no condition.
+
+Each list entry MUST set `path` and `values`. `path` MUST be a non-empty dot-separated path of object keys, and no segment may be empty. `values` MUST be a non-empty list of non-empty strings.
+
+The chart and `octoba webhooks` SHALL reject an invalid filter entry and name its field.
+
+#### Scenario: Valid filters
+
+- GIVEN a repo whose `filters` require `ref` in `refs/heads/main` and reject `sender.login` `dependabot[bot]`
+- WHEN the config is read
+- THEN it accepts the repo
+
+#### Scenario: Empty filters
+
+- GIVEN a repo that omits `filters`, or whose `require` and `reject` lists are empty
+- WHEN the config is read
+- THEN it accepts the repo
+
+#### Scenario: Missing or empty path
+
+- GIVEN a filter entry without `path`, with an empty path, or with an empty path segment
+- WHEN the config is read
+- THEN it reports an error naming the filter entry and `path`
+
+#### Scenario: Missing, empty, or invalid values
+
+- GIVEN a filter entry without `values`, with an empty list, or with an empty string
+- WHEN the config is read
+- THEN it reports an error naming the filter entry and `values`
+
+#### Scenario: Invalid filter in the ConfigMap
+
+- GIVEN a `webhooks` ConfigMap whose `webhooks.yaml` key holds an invalid filter entry
+- WHEN `octoba webhooks` reads it
+- THEN it reports an error naming the ConfigMap key and the invalid field
+
 ### Requirement: Subject Derivation
 
 For a repo and event, the subject MUST be `github.<path>.<event>`, where `<path>` is the normalized repo URI without its host, meaning the part after the first `/`.
 
 When a repo has an empty event list, its stream subject MUST be `github.<path>.>`. The gateway SHALL publish an event to `github.<path>.<event>` even when the configured list is empty.
+
+Filters do not change the subjects. The command SHALL derive subjects from `events` only.
 
 #### Scenario: Push subject
 
