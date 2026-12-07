@@ -43,6 +43,8 @@ const (
 	NATSSecretName = "octoba-nats"
 	// GitSecretName is the SSH credential Secret in each repo namespace.
 	GitSecretName = "octoba-git"
+	// GitPrivateKey is the Secret key that holds the SSH private key.
+	GitPrivateKey = "ssh-privatekey"
 
 	managedByValue = "Octoba"
 	maxNameLength  = 63

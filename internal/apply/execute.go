@@ -111,6 +111,9 @@ func ApplyConfigSet(ctx context.Context, inputs ApplyInputs, runtime ApplyRuntim
 	if err := requireNATSSecrets(inputs.Set, existing); err != nil {
 		return err
 	}
+	if err := requireGitSecrets(inputs.Set, existing); err != nil {
+		return err
+	}
 
 	stream, err := ReadStream(
 		ctx,
@@ -243,6 +246,49 @@ func requireNATSSecrets(set *config.Set, existing ExistingResources) error {
 			namespace,
 			NATSSecretName,
 		)
+	}
+	return nil
+}
+
+func requireGitSecrets(set *config.Set, existing ExistingResources) error {
+	required := make(map[string]struct{})
+	for _, cfg := range set.Configs {
+		if cfg == nil || len(cfg.Repos) == 0 {
+			continue
+		}
+		required[cfg.Namespace] = struct{}{}
+	}
+
+	present := make(map[string]*corev1.Secret)
+	for _, secret := range existing.Secrets {
+		if secret != nil && secret.Name == GitSecretName {
+			present[secret.Namespace] = secret
+		}
+	}
+
+	namespaces := make([]string, 0, len(required))
+	for namespace := range required {
+		namespaces = append(namespaces, namespace)
+	}
+	sort.Strings(namespaces)
+	for _, namespace := range namespaces {
+		secret, ok := present[namespace]
+		if !ok {
+			return fmt.Errorf(
+				"apply: namespace %q is missing the %q Secret with an %q key; create it or pass --git-private-key",
+				namespace,
+				GitSecretName,
+				GitPrivateKey,
+			)
+		}
+		if len(secret.Data[GitPrivateKey]) == 0 {
+			return fmt.Errorf(
+				"apply: %q Secret in namespace %q is missing the %q key; add it or pass --git-private-key",
+				GitSecretName,
+				namespace,
+				GitPrivateKey,
+			)
+		}
 	}
 	return nil
 }

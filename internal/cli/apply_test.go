@@ -237,6 +237,34 @@ func TestApplyFailsWhenRepoNamespaceLacksNATSSecret(t *testing.T) {
 	assertNoApplyMutations(t, client)
 }
 
+func TestApplyFailsWhenRepoNamespaceLacksGitSecret(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, applyOptions{Repo: "github.com/zon/orders"})
+
+	if err == nil {
+		t.Fatal("applyRepositoryAtWith() error = nil, want a missing git Secret error")
+	}
+	for _, part := range []string{"orders", apply.GitSecretName, "--git-private-key"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
+}
+
 func TestApplyMissingClusterConfig(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nworkflows:\n  orders.created:\n    command: [run]\n")
