@@ -285,6 +285,7 @@ func TestRenderWebhooks(t *testing.T) {
 	resources := render(t, values)
 
 	configMap := configMap(t, resources, releaseNamespace, "webhooks")
+	assertWebhookLabels(t, configMap.Labels, false)
 	var webhookConfig struct {
 		TLS struct {
 			Secret string `yaml:"secret"`
@@ -314,7 +315,14 @@ func TestRenderWebhooks(t *testing.T) {
 		t.Errorf("repos[1].events = %v, want empty", webhookConfig.Repos[1].Events)
 	}
 
+	dispatcherDeployment := deployment(t, resources, releaseNamespace, "dispatcher")
 	deployment := deployment(t, resources, releaseNamespace, "webhooks")
+	assertWebhookLabels(t, deployment.Labels, true)
+	assertWebhookLabels(t, deployment.Spec.Selector.MatchLabels, true)
+	assertWebhookLabels(t, deployment.Spec.Template.Labels, true)
+	if deployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"] == dispatcherDeployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"] {
+		t.Errorf("webhooks and dispatcher selectors both use component %q", deployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"])
+	}
 	container := deployment.Spec.Template.Spec.Containers[0]
 	if got := container.Image; got != "ghcr.io/zon/octoba:1.2.3" {
 		t.Errorf("image = %q", got)
@@ -352,6 +360,8 @@ func TestRenderWebhooks(t *testing.T) {
 	}
 
 	service := serviceFixture(t, resources, releaseNamespace, "webhooks")
+	assertWebhookLabels(t, service.Labels, true)
+	assertWebhookLabels(t, service.Spec.Selector, true)
 	if service.Spec.Type != corev1.ServiceTypeClusterIP {
 		t.Errorf("service type = %q", service.Spec.Type)
 	}
@@ -900,6 +910,21 @@ func assertNoWebhookResources(t *testing.T, resources map[string]*unstructured.U
 	}
 	if hasKind(resources, "Certificate") {
 		t.Error("unexpected Certificate with webhooks disabled")
+	}
+}
+
+func assertWebhookLabels(t *testing.T, labels map[string]string, wantName bool) {
+	t.Helper()
+	if got := labels["app.kubernetes.io/managed-by"]; got != "Helm" {
+		t.Errorf("managed-by label = %q, want Helm", got)
+	}
+	if got := labels["app.kubernetes.io/component"]; got != "webhooks" {
+		t.Errorf("component label = %q, want webhooks", got)
+	}
+	if wantName {
+		if got := labels["app.kubernetes.io/name"]; got != "webhooks" {
+			t.Errorf("name label = %q, want webhooks", got)
+		}
 	}
 }
 
