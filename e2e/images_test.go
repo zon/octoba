@@ -3,6 +3,8 @@
 package e2e
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -91,6 +93,43 @@ func TestImageBuildArgs(t *testing.T) {
 			t.Errorf("work build args %q do not contain %q", workArgs, want)
 		}
 	}
+}
+
+func TestWorkImageHasCloneTools(t *testing.T) {
+	root, err := repositoryRoot()
+	if err != nil {
+		t.Fatalf("find repository root: %v", err)
+	}
+	path := filepath.Join(root, "e2e", workContainerfile)
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read work image Containerfile: %v", err)
+	}
+
+	packages := apkPackages(string(contents))
+	for _, want := range []string{"git", "github-cli"} {
+		if !packages[want] {
+			t.Errorf("work image Containerfile %s does not install %q", path, want)
+		}
+	}
+}
+
+func apkPackages(containerfile string) map[string]bool {
+	packages := map[string]bool{}
+	for _, line := range strings.Split(containerfile, "\n") {
+		fields := strings.Fields(line)
+		for index := 0; index+1 < len(fields); index++ {
+			if fields[index] != "apk" || fields[index+1] != "add" {
+				continue
+			}
+			for _, field := range fields[index+2:] {
+				if !strings.HasPrefix(field, "-") {
+					packages[field] = true
+				}
+			}
+		}
+	}
+	return packages
 }
 
 func TestKindClusterName(t *testing.T) {

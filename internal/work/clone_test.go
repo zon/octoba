@@ -2,10 +2,15 @@ package work
 
 import (
 	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/zon/octoba/internal/config"
 )
@@ -220,4 +225,352 @@ func sshCommandArgument(t *testing.T, command, name string) string {
 	}
 	t.Fatalf("GIT_SSH_COMMAND %q has no %q argument", command, name)
 	return ""
+}
+
+func TestCloneCommandHTTPSUsesInstallationToken(t *testing.T) {
+	const token = "installation-token-secret"
+	workspace := t.TempDir()
+
+	command, cleanup, err := cloneCommand(context.Background(), Clone{
+		URL:       "https://github.com/zon/octoba",
+		Directory: filepath.Join(workspace, "octoba"),
+		Host:      "github.com",
+		Token:     token,
+	})
+	if err != nil {
+		t.Fatalf("cloneCommand() error = %v", err)
+	}
+	defer cleanup()
+
+	if got := strings.Join(command.Args[1:], " "); got != "clone https://github.com/zon/octoba "+filepath.Join(workspace, "octoba") {
+		t.Errorf("arguments = %q", got)
+	}
+	if strings.Contains(strings.Join(command.Args, " "), token) {
+		t.Errorf("clone arguments hold the token: %q", command.Args)
+	}
+	if got := environmentValue(command.Env, "GIT_TERMINAL_PROMPT"); got != "0" {
+		t.Errorf("GIT_TERMINAL_PROMPT = %q, want 0", got)
+	}
+	if got := environmentValue(command.Env, "GH_TOKEN"); got != token {
+		t.Errorf("GH_TOKEN = %q, want the installation token", got)
+	}
+	if got := environmentValue(command.Env, "GIT_SSH_COMMAND"); got != "" {
+		t.Errorf("GIT_SSH_COMMAND = %q, want no SSH command", got)
+	}
+
+	configDir := environmentValue(command.Env, "GH_CONFIG_DIR")
+	if configDir == "" {
+		t.Fatal("GH_CONFIG_DIR is empty, want a temporary directory")
+	}
+	if info, err := os.Stat(configDir); err != nil || !info.IsDir() {
+		t.Fatalf("GH_CONFIG_DIR %q is not a directory: %v", configDir, err)
+	}
+
+	if got := environmentValue(command.Env, "GIT_CONFIG_COUNT"); got != "1" {
+		t.Errorf("GIT_CONFIG_COUNT = %q, want 1", got)
+	}
+	if got := environmentValue(command.Env, "GIT_CONFIG_KEY_0"); got != "credential.https://github.com.helper" {
+		t.Errorf("GIT_CONFIG_KEY_0 = %q", got)
+	}
+	if got := environmentValue(command.Env, "GIT_CONFIG_VALUE_0"); got != "!gh auth git-credential" {
+		t.Errorf("GIT_CONFIG_VALUE_0 = %q", got)
+	}
+	if got := environmentValue(command.Env, "GH_ENTERPRISE_TOKEN"); got != "" {
+		t.Errorf("GH_ENTERPRISE_TOKEN = %q, want none for github.com", got)
+	}
+
+	cleanup()
+	if _, err := os.Stat(configDir); !os.IsNotExist(err) {
+		t.Errorf("temporary GitHub CLI config still exists after cleanup")
+	}
+}
+
+func TestCloneCommandHTTPSUsesEnterpriseToken(t *testing.T) {
+	const token = "enterprise-token"
+	command, cleanup, err := cloneCommand(context.Background(), Clone{
+		URL:       "https://github.example.com/zon/octoba",
+		Directory: filepath.Join(t.TempDir(), "octoba"),
+		Transport: config.HTTPSTransport,
+		Token:     token,
+	})
+	if err != nil {
+		t.Fatalf("cloneCommand() error = %v", err)
+	}
+	defer cleanup()
+
+	if got := environmentValue(command.Env, "GH_TOKEN"); got != token {
+		t.Errorf("GH_TOKEN = %q, want the installation token", got)
+	}
+	if got := environmentValue(command.Env, "GH_ENTERPRISE_TOKEN"); got != token {
+		t.Errorf("GH_ENTERPRISE_TOKEN = %q, want the installation token", got)
+	}
+	if got := environmentValue(command.Env, "GIT_CONFIG_KEY_0"); got != "credential.https://github.example.com.helper" {
+		t.Errorf("GIT_CONFIG_KEY_0 = %q", got)
+	}
+}
+
+func TestCloneCommandRejectsEmptyHTTPSInstallationToken(t *testing.T) {
+	_, _, err := cloneCommand(context.Background(), Clone{
+		URL:       "https://github.com/zon/octoba",
+		Directory: filepath.Join(t.TempDir(), "octoba"),
+		Transport: config.HTTPSTransport,
+	})
+	if err == nil || !strings.Contains(err.Error(), "installation token is empty") {
+		t.Fatalf("cloneCommand() error = %v, want an empty installation token error", err)
+	}
+}
+
+func TestCloneSpecsPinnedInstallation(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	var lookupCalls, tokenCalls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/7890/access_tokens":
+			tokenCalls.Add(1)
+			_, _ = fmt.Fprint(w, `{"token":"pinned-token"}`)
+		case r.Method == http.MethodGet:
+			lookupCalls.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Client:      server.Client(),
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	clones, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI:                  "https://github.com/zon/octoba",
+		Dir:                  "octoba",
+		GitHubInstallationID: "7890",
+	}}, "/workspace", t.TempDir(), app)
+	if err != nil {
+		t.Fatalf("cloneSpecs() error = %v", err)
+	}
+
+	if len(clones) != 1 {
+		t.Fatalf("clones = %+v, want one repository", clones)
+	}
+	clone := clones[0]
+	if clone.URL != "https://github.com/zon/octoba" {
+		t.Errorf("URL = %q, want the HTTPS URI", clone.URL)
+	}
+	if clone.Transport != config.HTTPSTransport {
+		t.Errorf("transport = %q, want HTTPS", clone.Transport)
+	}
+	if clone.Directory != "/workspace/octoba" {
+		t.Errorf("directory = %q, want /workspace/octoba", clone.Directory)
+	}
+	if clone.Token != "pinned-token" {
+		t.Errorf("token = %q, want pinned-token", clone.Token)
+	}
+	if clone.Host != "github.com" {
+		t.Errorf("host = %q, want github.com", clone.Host)
+	}
+	if got := lookupCalls.Load(); got != 0 {
+		t.Errorf("lookup calls = %d, want none", got)
+	}
+	if got := tokenCalls.Load(); got != 1 {
+		t.Errorf("token calls = %d, want one", got)
+	}
+}
+
+func TestCloneSpecsResolvedInstallation(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	var lookupCalls, tokenCalls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/zon/octoba/installation":
+			lookupCalls.Add(1)
+			_, _ = fmt.Fprint(w, `{"id":456}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/456/access_tokens":
+			tokenCalls.Add(1)
+			_, _ = fmt.Fprint(w, `{"token":"resolved-token"}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Client:      server.Client(),
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	clones, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI: "https://github.com/zon/octoba.git",
+		Dir: "octoba",
+	}}, "/workspace", t.TempDir(), app)
+	if err != nil {
+		t.Fatalf("cloneSpecs() error = %v", err)
+	}
+
+	if len(clones) != 1 {
+		t.Fatalf("clones = %+v, want one repository", clones)
+	}
+	if clones[0].Token != "resolved-token" {
+		t.Errorf("token = %q, want resolved-token", clones[0].Token)
+	}
+	if got := lookupCalls.Load(); got != 1 {
+		t.Errorf("lookup calls = %d, want one", got)
+	}
+	if got := tokenCalls.Load(); got != 1 {
+		t.Errorf("token calls = %d, want one", got)
+	}
+}
+
+func TestCloneSpecsMixedTransports(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/app/installations/7890/access_tokens" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"token":"https-token"}`)
+	}))
+	defer server.Close()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Client:      server.Client(),
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	gitDir := t.TempDir()
+	privateKey := filepath.Join(gitDir, GitPrivateKeyFile)
+	if err := os.WriteFile(privateKey, []byte("key"), 0o600); err != nil {
+		t.Fatalf("write private key: %v", err)
+	}
+
+	clones, err := cloneSpecs(context.Background(), []config.Repo{
+		{URI: "github.com/zon/octoba", Dir: "octoba"},
+		{
+			URI:                  "https://github.com/zon/other",
+			Dir:                  "other",
+			GitHubInstallationID: "7890",
+		},
+	}, "/workspace", gitDir, app)
+	if err != nil {
+		t.Fatalf("cloneSpecs() error = %v", err)
+	}
+
+	if len(clones) != 2 {
+		t.Fatalf("clones = %+v, want two repositories", clones)
+	}
+	if clones[0].URL != "git@github.com:zon/octoba" || clones[0].Transport != config.SSHTransport {
+		t.Errorf("SSH clone = %+v", clones[0])
+	}
+	if clones[0].PrivateKey != privateKey {
+		t.Errorf("SSH private key = %q, want %q", clones[0].PrivateKey, privateKey)
+	}
+	if clones[1].URL != "https://github.com/zon/other" || clones[1].Transport != config.HTTPSTransport {
+		t.Errorf("HTTPS clone = %+v", clones[1])
+	}
+	if clones[1].Token != "https-token" {
+		t.Errorf("HTTPS token = %q, want https-token", clones[1].Token)
+	}
+	if clones[1].PrivateKey != "" {
+		t.Errorf("HTTPS private key = %q, want none", clones[1].PrivateKey)
+	}
+}
+
+func TestCloneSpecsMissingSSHPrivateKey(t *testing.T) {
+	_, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI: "github.com/zon/octoba",
+		Dir: "octoba",
+	}}, "/workspace", t.TempDir(), nil)
+	if err == nil || !strings.Contains(err.Error(), "read SSH private key") {
+		t.Fatalf("cloneSpecs() error = %v, want a missing SSH private key error", err)
+	}
+}
+
+func TestCloneSpecsHTTPSWithoutCredentials(t *testing.T) {
+	_, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI: "https://github.com/zon/octoba",
+		Dir: "octoba",
+	}}, "/workspace", t.TempDir(), nil)
+	if err == nil || !strings.Contains(err.Error(), "GitHub App credentials are missing") {
+		t.Fatalf("cloneSpecs() error = %v, want a missing GitHub App credentials error", err)
+	}
+}
+
+func TestCloneSpecsInstallationLookupFailure(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Client:      server.Client(),
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	_, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI: "https://github.com/zon/octoba",
+		Dir: "octoba",
+	}}, "/workspace", t.TempDir(), app)
+	if err == nil || !strings.Contains(err.Error(), "resolve installation") {
+		t.Fatalf("cloneSpecs() error = %v, want an installation lookup error", err)
+	}
+}
+
+func TestCloneSpecsTokenExchangeFailure(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer server.Close()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Client:      server.Client(),
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	_, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI:                  "https://github.com/zon/octoba",
+		Dir:                  "octoba",
+		GitHubInstallationID: "7890",
+	}}, "/workspace", t.TempDir(), app)
+	if err == nil ||
+		!strings.Contains(err.Error(), "mint installation token") ||
+		!strings.Contains(err.Error(), "401") {
+		t.Fatalf("cloneSpecs() error = %v, want a token exchange error", err)
+	}
+}
+
+func TestRedactToken(t *testing.T) {
+	const token = "installation-token-secret"
+	got := redactToken("clone failed with "+token, token)
+	if strings.Contains(got, token) {
+		t.Errorf("redactToken() = %q, want the token removed", got)
+	}
+	if got != "clone failed with ***" {
+		t.Errorf("redactToken() = %q, want the redacted text", got)
+	}
 }

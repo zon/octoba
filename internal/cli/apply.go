@@ -15,10 +15,12 @@ import (
 
 // ApplyCmd creates or updates a repository's resources.
 type ApplyCmd struct {
-	Repo          string `help:"Repository host and path. Defaults to the Git origin."`
-	GitPrivateKey string `help:"Path to the SSH private key for a missing octoba-git Secret."`
-	GitKnownHosts string `help:"Path to the known hosts file for a missing octoba-git Secret."`
-	NATSURL       string `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
+	Repo                string `help:"Repository host and path. Defaults to the Git origin."`
+	GitPrivateKey       string `help:"Path to the SSH private key for a missing octoba-git Secret."`
+	GitKnownHosts       string `help:"Path to the known hosts file for a missing octoba-git Secret."`
+	GitHubAppID         string `name:"github-app-id" help:"GitHub App ID for a missing octoba-git Secret."`
+	GitHubAppPrivateKey string `name:"github-app-private-key" help:"Path to the GitHub App private key for a missing octoba-git Secret."`
+	NATSURL             string `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
 }
 
 func (c *ApplyCmd) Run(app *App) error {
@@ -42,20 +44,24 @@ func (c *ApplyCmd) Run(app *App) error {
 }
 
 type applyOptions struct {
-	Context       string
-	Repo          string
-	GitPrivateKey string
-	GitKnownHosts string
-	NATSURL       string
+	Context             string
+	Repo                string
+	GitPrivateKey       string
+	GitKnownHosts       string
+	GitHubAppID         string
+	GitHubAppPrivateKey string
+	NATSURL             string
 }
 
 func (c *ApplyCmd) options(contextName string) applyOptions {
 	return applyOptions{
-		Context:       contextName,
-		Repo:          c.Repo,
-		GitPrivateKey: c.GitPrivateKey,
-		GitKnownHosts: c.GitKnownHosts,
-		NATSURL:       c.NATSURL,
+		Context:             contextName,
+		Repo:                c.Repo,
+		GitPrivateKey:       c.GitPrivateKey,
+		GitKnownHosts:       c.GitKnownHosts,
+		GitHubAppID:         c.GitHubAppID,
+		GitHubAppPrivateKey: c.GitHubAppPrivateKey,
+		NATSURL:             c.NATSURL,
 	}
 }
 
@@ -138,12 +144,14 @@ func applyConfigSetWith(
 	return apply.ApplyConfigSet(
 		ctx,
 		apply.ApplyInputs{
-			Set:           set,
-			Identity:      identity,
-			Cluster:       cluster,
-			Secret:        secret,
-			GitPrivateKey: gitCredentials.PrivateKey,
-			GitKnownHosts: gitCredentials.KnownHosts,
+			Set:                 set,
+			Identity:            identity,
+			Cluster:             cluster,
+			Secret:              secret,
+			GitPrivateKey:       gitCredentials.PrivateKey,
+			GitKnownHosts:       gitCredentials.KnownHosts,
+			GitHubAppID:         gitCredentials.GitHubAppID,
+			GitHubAppPrivateKey: gitCredentials.GitHubAppPrivateKey,
 		},
 		apply.ApplyRuntime{
 			Resources:    apply.NewKubernetesResourceStore(client, dynamicClient),
@@ -181,6 +189,16 @@ func readGitCredentials(options applyOptions) (apply.GitCredentials, error) {
 			return apply.GitCredentials{}, fmt.Errorf("read --git-known-hosts %q: %w", options.GitKnownHosts, err)
 		}
 		credentials.KnownHosts = data
+	}
+	if options.GitHubAppID != "" {
+		credentials.GitHubAppID = []byte(options.GitHubAppID)
+	}
+	if options.GitHubAppPrivateKey != "" {
+		data, err := os.ReadFile(options.GitHubAppPrivateKey)
+		if err != nil {
+			return apply.GitCredentials{}, fmt.Errorf("read --github-app-private-key %q: %w", options.GitHubAppPrivateKey, err)
+		}
+		credentials.GitHubAppPrivateKey = data
 	}
 	return credentials, nil
 }
