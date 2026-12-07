@@ -1,4 +1,5 @@
 mode: remote
+defaultBranch: dev
 model: deepseek/deepseek-flash
 variant: high
 workflow:
