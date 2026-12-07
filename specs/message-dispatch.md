@@ -8,7 +8,7 @@ Turn stream messages into Argo Workflows. The dispatcher owns one durable consum
 
 ### Requirement: Dispatcher Service
 
-`octoba dispatcher` SHALL run the cluster-wide dispatcher service. It SHALL read its NATS URL, auth method, TLS setting, stream, dispatch attempt limit, dispatch timeout, and workflow TTL from the environment that [`octoba bootstrap`](cluster-config.md#requirement-bootstrap-command) renders. It SHALL read the NATS credential files from the mounted Secret.
+`octoba dispatcher` SHALL run the cluster-wide dispatcher service. It SHALL read its NATS URL, auth method, TLS setting, stream, dispatch attempt limit, dispatch timeout, and workflow TTL from the environment that the [Helm chart](cluster-config.md#requirement-dispatcher-deployment) renders. It SHALL read the NATS credential files from the mounted Secret.
 
 It SHALL list and watch the dispatcher ConfigMaps in the namespace it runs in. A dispatcher ConfigMap carries `app.kubernetes.io/component: dispatcher`. The dispatcher SHALL reconcile every dispatcher ConfigMap on startup, after a NATS or Kubernetes reconnect, and on a periodic interval.
 
@@ -42,9 +42,9 @@ A failure for one config file MUST NOT stop the other config files. A missing se
 
 ### Requirement: Dispatcher Deployment
 
-`octoba bootstrap` SHALL run `octoba dispatcher` as a single-replica Deployment with the `Recreate` strategy and the dispatcher ServiceAccount. It SHALL mount the cluster config NATS Secret at `/etc/octoba/nats` in the dispatcher pod. The shared credential MUST allow stream read and stream info, consumer management, and dead-letter publish.
+The Helm chart SHALL run `octoba dispatcher` as a single-replica Deployment with the `Recreate` strategy and the dispatcher ServiceAccount. It SHALL mount the cluster config NATS Secret at `/etc/octoba/nats` in the dispatcher pod. The shared credential MUST allow stream read and stream info, consumer management, and dead-letter publish.
 
-The dispatcher ServiceAccount SHALL list and watch dispatcher ConfigMaps, create and read Workflows in workflow namespaces, and create, read, update, and delete dispatcher state ConfigMaps.
+The chart SHALL create the dispatcher ServiceAccount. It SHALL list and watch dispatcher ConfigMaps, create and read Workflows in repo namespaces, and create, read, update, and delete dispatcher state ConfigMaps.
 
 #### Scenario: Deployment runs the dispatcher with credentials
 

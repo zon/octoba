@@ -2,29 +2,27 @@
 
 ## Purpose
 
-Deploy the webhook gateway and turn signed GitHub webhook requests into stream messages. See [Webhooks Design](../docs/design/webhooks.md), [Webhooks Config Design](../docs/design/webhooks-config.md), and [Commands Design](../docs/design/commands.md#octoba-webhooks-config).
+Deploy the webhook gateway with the Helm chart and turn signed GitHub webhook requests into stream messages. See [Webhooks Design](../docs/design/webhooks.md), [Webhooks Config Design](../docs/design/webhooks-config.md), [Helm Design](../docs/design/helm.md#webhooks), and [Commands Design](../docs/design/commands.md#octoba-webhooks).
 
 ## Requirements
 
-### Requirement: Deploy Command
+### Requirement: Gateway Deployment
 
-`octoba webhooks <config>` SHALL read the webhooks config, the cluster config and NATS credential from `--namespace`, and the referenced Secrets. It SHALL validate a TLS Secret holding `tls.crt` and `tls.key` and each repo Secret holding the `secret` key. A missing Secret or key MUST stop the command before it changes the cluster.
+The Helm chart SHALL deploy the webhook gateway when `webhooks.enabled` is true. It SHALL create the `webhooks` ConfigMap, Deployment, and Service in the Octoba namespace. It SHALL use `image.repository` and `image.tag`.
 
-`--namespace | -n` SHALL default to `octoba`. `--image-repository` and `--image-tag` MUST be required.
+The chart SHALL render `webhooks.tls.secret` and `webhooks.repos` into the ConfigMap under the `webhooks.yaml` key.
 
-The command SHALL add every derived webhook subject to the stream before it deploys the gateway. It SHALL hold the [stream update lease](cluster-config.md#requirement-nats-stream) while it updates the stream. When the stream rejects a subject, the command MUST fail without deploying.
+The Deployment SHALL run one replica with the `Recreate` strategy whose container runs `octoba gateway`. The Service SHALL expose port 443 to container port 8443.
 
-The command SHALL create or replace the `webhooks` ConfigMap, Deployment, and Service in the namespace. It SHALL store the config file under the `webhooks.yaml` key unchanged. It SHALL deploy one replica with the `Recreate` strategy whose container runs `octoba gateway`. The Service SHALL expose port 443 to container port 8443.
+The Deployment SHALL mount the config ConfigMap at `/etc/octoba` so the config is read at `/etc/octoba/webhooks.yaml`, the source NATS Secret at `/etc/octoba/nats`, the TLS Secret at `/etc/octoba/tls`, and each repo Secret at `/etc/octoba/repos/<secret>`. It SHALL render the NATS connection, stream, and payload limit from the chart values into the environment. It MUST NOT copy a secret value into the ConfigMap or environment.
 
-The Deployment SHALL mount the config ConfigMap at `/etc/octoba` so the config is read at `/etc/octoba/webhooks.yaml`, the cluster config NATS Secret at `/etc/octoba/nats`, the TLS Secret at `/etc/octoba/tls`, and each repo Secret at `/etc/octoba/repos/<secret>`. It SHALL render the NATS connection, stream, and payload limit from the cluster config into the environment. It MUST NOT copy a secret value into the ConfigMap or environment.
-
-The ConfigMap, Deployment, and Service SHALL carry `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/component: webhooks`. The Deployment and Service SHALL select pods with `app.kubernetes.io/name: webhooks` in addition to those labels.
+The ConfigMap, Deployment, and Service SHALL carry `app.kubernetes.io/managed-by: Helm` and `app.kubernetes.io/component: webhooks`. The Deployment and Service SHALL select pods with `app.kubernetes.io/name: webhooks` in addition to those labels.
 
 #### Scenario: Deploy creates the gateway resources
 
-- GIVEN a valid webhooks config and the referenced Secrets
-- WHEN the user runs `octoba webhooks webhooks.yaml`
-- THEN the namespace holds the `webhooks` ConfigMap, Deployment, and Service
+- GIVEN `webhooks.enabled: true` and a valid webhook config
+- WHEN the chart installs
+- THEN the Octoba namespace holds the `webhooks` ConfigMap, Deployment, and Service
 - AND the Deployment runs one replica of `octoba gateway`
 - AND the config is stored under `webhooks.yaml`
 
@@ -52,6 +50,64 @@ The ConfigMap, Deployment, and Service SHALL carry `app.kubernetes.io/managed-by
 - THEN the webhook gateway pods carry `app.kubernetes.io/component: webhooks`
 - AND the dispatcher selector requires `app.kubernetes.io/component: common`
 
+#### Scenario: Webhooks are disabled
+
+- GIVEN `webhooks.enabled: false`
+- WHEN the chart installs
+- THEN the Octoba namespace holds no webhook gateway resources
+
+### Requirement: TLS Secret Management
+
+When cert-manager is used, the chart SHALL create a `Certificate` named by `webhooks.tls.secret` with `secretName` set to that name. The `Certificate` SHALL use `webhooks.tls.dnsNames` and `certManager.issuerRef`. cert-manager SHALL create and rotate the Secret.
+
+`certManager.enabled` SHALL support `auto`, `true`, and `false`. `auto` SHALL create the `Certificate` when the `cert-manager.io/v1` API exists. `true` SHALL require cert-manager. `false` SHALL expect the Secret to exist.
+
+The chart SHALL not create or change the TLS Secret. When cert-manager is not used, the Secret MUST exist and hold `tls.crt` and `tls.key`.
+
+#### Scenario: cert-manager is available
+
+- GIVEN `certManager.enabled: auto` and the `cert-manager.io/v1` API
+- WHEN the chart installs with webhooks enabled
+- THEN it creates a `Certificate` named by `webhooks.tls.secret`
+- AND cert-manager writes the TLS Secret
+
+#### Scenario: cert-manager is absent
+
+- GIVEN `certManager.enabled: auto` and no cert-manager API
+- WHEN the chart installs with webhooks enabled
+- THEN it creates no `Certificate`
+- AND it expects the TLS Secret to exist
+
+#### Scenario: cert-manager is required
+
+- GIVEN `certManager.enabled: true` and no cert-manager API
+- WHEN the chart installs
+- THEN the install fails naming cert-manager
+
+#### Scenario: cert-manager is disabled
+
+- GIVEN `certManager.enabled: false`
+- WHEN the chart installs with webhooks enabled
+- THEN it creates no `Certificate`
+- AND the TLS Secret must already exist
+
+### Requirement: Subject Command
+
+`octoba webhooks` SHALL read the `webhooks` ConfigMap from `--namespace`, validate the referenced Secrets, and add every derived webhook subject to the stream. It SHALL NOT create or change a Kubernetes resource.
+
+`--namespace | -n` SHALL default to `octoba`. The command MUST NOT accept a config file or image flags.
+
+The command SHALL validate a TLS Secret holding `tls.crt` and `tls.key` and each repo Secret holding the `secret` key. A missing Secret or key MUST stop the command before it changes the stream.
+
+The command SHALL hold the [stream update lease](cluster-config.md#requirement-nats-stream) while it updates the stream. When the stream rejects a subject, the command MUST fail.
+
+#### Scenario: Subjects are added
+
+- GIVEN a repo URI of `github.com/zon/octoba` with the event `push`
+- WHEN the user runs `octoba webhooks`
+- THEN the stream holds `github.zon/octoba.push`
+- AND the command changes no Kubernetes resource
+
 #### Scenario: Missing Secret
 
 - GIVEN a config whose TLS Secret or repo Secret is missing
@@ -65,25 +121,18 @@ The ConfigMap, Deployment, and Service SHALL carry `app.kubernetes.io/managed-by
 - WHEN the user runs `octoba webhooks`
 - THEN the command fails with an error naming the Secret and key
 
-#### Scenario: Subjects are added before deployment
-
-- GIVEN a repo URI of `github.com/zon/octoba` with the event `push`
-- WHEN the user runs `octoba webhooks`
-- THEN the stream holds `github.zon/octoba.push`
-- AND the gateway resources follow
-
 #### Scenario: Stream rejects a subject
 
 - GIVEN a webhook subject that the stream rejects
 - WHEN the user runs `octoba webhooks`
 - THEN the command fails naming the subject
-- AND the gateway resources are unchanged
+- AND it changes no resource
 
-#### Scenario: Existing gateway is replaced
+#### Scenario: Removed arguments
 
-- GIVEN a deployed gateway
-- WHEN the user runs `octoba webhooks` with another config
-- THEN the ConfigMap, Deployment, and Service hold the new config
+- GIVEN the command
+- WHEN the user passes a config file or an image flag
+- THEN the command rejects it
 
 ### Requirement: TLS
 

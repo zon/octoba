@@ -5,7 +5,7 @@
   description: Defines the octoba command tree and runs commands.
 
 - path: internal/bootstrap
-  description: Derives and applies the cluster-wide Octoba resources.
+  description: Checks the cluster-wide Octoba settings before the Helm chart installs.
 
 - path: internal/apply
   description: Plans, applies, and deletes a repository's Kubernetes and NATS resources.
@@ -29,7 +29,7 @@
   description: Reports the version of the running build.
 
 - path: internal/webhooks
-  description: Receives GitHub webhook events and publishes them to the NATS streams in its config.
+  description: Reads the webhook config, adds its subjects, and publishes GitHub events to the stream.
 
 - path: internal/work
   description: Runs a workflow work step from its source message.

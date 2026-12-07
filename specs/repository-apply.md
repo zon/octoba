@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Apply and delete the Kubernetes and NATS resources for a repository's `.octoba/*.yaml` config files. See [Commands Design](../docs/design/commands.md#octoba-apply), [Argo Workflows Design](../docs/design/argo.md), [Consumers Design](../docs/design/consumers.md), and [Cluster Config Design](../docs/design/cluster-config.md).
+Apply and delete the repository-specific Kubernetes and NATS resources for a repository's `.octoba/*.yaml` config files. The Helm chart owns the shared resources. See [Commands Design](../docs/design/commands.md#octoba-apply), [Argo Workflows Design](../docs/design/argo.md), [Consumers Design](../docs/design/consumers.md), [Cluster Config Design](../docs/design/cluster-config.md), and [Helm Design](../docs/design/helm.md).
 
 ## Requirements
 
@@ -16,7 +16,7 @@ Apply MUST validate every config file, read the existing resources, and render t
 
 #### Scenario: Every config file is applied
 
-- GIVEN a bootstrapped cluster and a repository with `.octoba/orders.yaml` and `.octoba/billing.yaml`
+- GIVEN a chart-installed cluster and a repository with `.octoba/orders.yaml` and `.octoba/billing.yaml`
 - WHEN the user runs `octoba apply`
 - THEN the resources for both config files exist
 - AND each resource carries the identity of its own config file
@@ -41,7 +41,7 @@ Every resource that apply creates MUST carry `app.kubernetes.io/managed-by: Octo
 
 Apply SHALL manage only resources with its own `part-of` and `instance` labels. It MUST NOT change a resource's `part-of` label. When a generated resource name already exists with a different or missing `part-of` or `instance` label, apply MUST exit non-zero and leave that resource unchanged.
 
-Shared resources carry `app.kubernetes.io/component: common` and no `part-of` or `instance` label. Dispatcher state ConfigMaps carry `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. Neither belongs to the apply resource set.
+Shared resources carry `app.kubernetes.io/component: common` and no `part-of` or `instance` label. The Helm chart owns them, including the per-namespace RoleBindings and `octoba-nats` Secret copies. Dispatcher state ConfigMaps carry `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. Neither belongs to the apply resource set.
 
 #### Scenario: Resource labels
 
@@ -66,9 +66,15 @@ Shared resources carry `app.kubernetes.io/component: common` and no `part-of` or
 
 #### Scenario: Shared resources are not managed
 
-- GIVEN a bootstrapped cluster with the shared dispatcher resources
+- GIVEN a chart-installed cluster with the shared dispatcher resources
 - WHEN the user runs `octoba apply`
 - THEN the shared resources are unchanged
+
+#### Scenario: Per-namespace shared resources are not managed
+
+- GIVEN the chart created the dispatcher RoleBinding, workflow RoleBinding, and `octoba-nats` Secret in a repo namespace
+- WHEN the user runs `octoba apply`
+- THEN those resources are unchanged
 
 #### Scenario: Dispatcher state is not managed
 
@@ -82,20 +88,19 @@ For each config file, apply SHALL generate:
 
 * one dispatcher ConfigMap in the Octoba namespace with `app.kubernetes.io/component: dispatcher`
 * one WorkflowTemplate and one work ConfigMap for each workflow in the config file's namespace
-* one RoleBinding in each workflow namespace that binds the dispatcher ServiceAccount to the dispatcher ClusterRole
-* one RoleBinding in each workflow namespace that binds the default ServiceAccount to the workflow ClusterRole
-* one copy of the cluster config NATS Secret in each workflow namespace
+
+Apply SHALL require the workflow namespace to be one the chart installed access for and the `octoba-nats` Secret to exist there.
 
 The WorkflowTemplate name MUST be the workflow name. The work ConfigMap name MUST be `<workflow-name>-work` and carry `app.kubernetes.io/component: work`.
 
-The dispatcher ConfigMap, RoleBindings, and Secret copy names MUST include the repository identifier and the config name, MUST be deterministic, and MUST be at most 63 characters. Two config files MUST produce distinct names.
+The dispatcher ConfigMap name MUST include the repository identifier and the config name, MUST be deterministic, and MUST be at most 63 characters. Two config files MUST produce distinct names.
 
 #### Scenario: Complete resource set
 
 - GIVEN `.octoba/orders.yaml` with two workflows in namespace `orders`
 - WHEN the user runs `octoba apply`
 - THEN the Octoba namespace holds one dispatcher ConfigMap
-- AND namespace `orders` holds two WorkflowTemplates, two work ConfigMaps, two RoleBindings, and one Secret copy
+- AND namespace `orders` holds two WorkflowTemplates and two work ConfigMaps
 
 #### Scenario: Workflow resource names
 
@@ -104,17 +109,18 @@ The dispatcher ConfigMap, RoleBindings, and Secret copy names MUST include the r
 - THEN its WorkflowTemplate is named `orders-created`
 - AND its work ConfigMap is named `orders-created-work`
 
-#### Scenario: Workflow executor permissions
+#### Scenario: Missing shared Secret
 
-- GIVEN `.octoba/orders.yaml` with a workflow in namespace `orders`
+- GIVEN a repo namespace without the chart's `octoba-nats` Secret
 - WHEN the user runs `octoba apply`
-- THEN namespace `orders` holds a RoleBinding that binds the default ServiceAccount to the workflow ClusterRole
+- THEN the command exits non-zero with an error naming the Secret
+- AND it changes no resource
 
 #### Scenario: Several workflow namespaces
 
 - GIVEN a config file whose workflows run in `orders` and `billing`
 - WHEN the user runs `octoba apply`
-- THEN each namespace holds its own RoleBinding and Secret copy
+- THEN each namespace holds its own WorkflowTemplates and work ConfigMaps
 
 #### Scenario: Two config files
 
@@ -125,11 +131,11 @@ The dispatcher ConfigMap, RoleBindings, and Secret copy names MUST include the r
 
 ### Requirement: Rendered Workflow Resources
 
-A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap and Secret copy, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. It SHALL NOT add an init container.
+A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap and the `octoba-nats` Secret, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. It SHALL NOT add an init container.
 
 It SHALL set the retry limit to one less than the workflow's dead-letter `attempts`. A workflow without a dead letter MUST run once. It SHALL set `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`.
 
-The work ConfigMap SHALL hold the workflow command, arguments, outputs, dead-letter subject and attempts, and output file settings the work step needs. The Secret copy SHALL hold the same keys as the cluster config Secret.
+The work ConfigMap SHALL hold the workflow command, arguments, outputs, dead-letter subject and attempts, and output file settings the work step needs. The `octoba-nats` Secret SHALL be the chart's copy of the cluster config Secret.
 
 #### Scenario: Template runs and mounts the work step
 
@@ -138,7 +144,7 @@ The work ConfigMap SHALL hold the workflow command, arguments, outputs, dead-let
 - THEN its step runs one container with the workflow image
 - AND its step runs `octoba work`
 - AND it has no init container
-- AND it mounts the work ConfigMap and Secret copy
+- AND it mounts the work ConfigMap and the `octoba-nats` Secret
 
 #### Scenario: Workflow TTL
 
@@ -168,12 +174,6 @@ The work ConfigMap SHALL hold the workflow command, arguments, outputs, dead-let
 - THEN it holds the command and arguments
 - AND it holds each output's subject and file path
 - AND it holds the dead-letter subject and attempts
-
-#### Scenario: Secret copy contents
-
-- GIVEN a cluster config Secret with a username, password, and CA certificate
-- WHEN the copied Secret is read
-- THEN it holds the same keys and values
 
 ### Requirement: Dispatcher ConfigMap
 
@@ -333,17 +333,17 @@ It SHALL delete in this order:
 1. the dispatcher ConfigMap
 2. the dispatcher state ConfigMap
 3. the consumer
-4. the WorkflowTemplates, work ConfigMaps, RoleBindings, and Secret copies
+4. the WorkflowTemplates and work ConfigMaps
 
-It SHALL select the WorkflowTemplates, work ConfigMaps, RoleBindings, and Secret copies by `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. It SHALL find the dispatcher ConfigMap, state ConfigMap, and consumer by the names derived from the repository identifier and config name. With `--config`, it SHALL also select `app.kubernetes.io/instance: <config>` and delete only that config file. Without `--config`, it SHALL delete every config file of the repository.
+It SHALL select the WorkflowTemplates and work ConfigMaps by `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. It SHALL find the dispatcher ConfigMap, state ConfigMap, and consumer by the names derived from the repository identifier and config name. With `--config`, it SHALL also select `app.kubernetes.io/instance: <config>` and delete only that config file. Without `--config`, it SHALL delete every config file of the repository.
 
-Delete MUST succeed when a resource is already absent. It MUST NOT remove stream subjects. It MUST NOT delete shared resources, the source Secret, or Workflows already created.
+Delete MUST succeed when a resource is already absent. It MUST NOT remove stream subjects. It MUST NOT delete shared resources, the per-namespace RoleBindings, the `octoba-nats` Secret copies, the source Secret, or Workflows already created.
 
 #### Scenario: Repository resources are deleted
 
 - GIVEN an applied repository
 - WHEN the user runs `octoba delete`
-- THEN the dispatcher ConfigMap, state ConfigMap, consumer, WorkflowTemplates, work ConfigMaps, RoleBindings, and Secret copies are gone
+- THEN the dispatcher ConfigMap, state ConfigMap, consumer, WorkflowTemplates, and work ConfigMaps are gone
 
 #### Scenario: One config file is deleted
 
@@ -363,7 +363,7 @@ Delete MUST succeed when a resource is already absent. It MUST NOT remove stream
 
 - GIVEN an applied repository with a running Workflow
 - WHEN the user runs `octoba delete`
-- THEN the dispatcher Deployment, ServiceAccount, ClusterRole, RoleBinding, cluster ConfigMap, stream update lease, and source Secret remain
+- THEN the dispatcher Deployment, ServiceAccount, ClusterRoles, RoleBindings, cluster ConfigMap, per-namespace RoleBindings, `octoba-nats` Secret copies, stream update lease, and source Secret remain
 - AND the running Workflow remains
 
 #### Scenario: Stream subjects are kept

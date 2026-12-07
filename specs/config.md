@@ -25,7 +25,7 @@ A command that reads repository config MUST read every file matching `.octoba/*.
 
 ### Requirement: Namespace Settings
 
-Each config file MUST set `namespace`. `octobaNamespace` MUST default to `octoba`. Every config file in a config set MUST use the same `octobaNamespace`; otherwise the command MUST report an error.
+Each config file MUST set `namespace`. It MUST be a namespace the [Helm chart](cluster-config.md#requirement-helm-chart-inputs) installs access for. `octobaNamespace` MUST default to `octoba` and MUST be the chart's release namespace. Every config file in a config set MUST use the same `octobaNamespace`; otherwise the command MUST report an error.
 
 #### Scenario: Missing namespace
 
