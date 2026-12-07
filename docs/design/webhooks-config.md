@@ -9,6 +9,13 @@ webhooks:
   repos:
   - uri: string
     events: [string]
+    filters:
+      require:
+      - path: string
+        values: [string]
+      reject:
+      - path: string
+        values: [string]
     secret: string # required
 ```
 
@@ -44,6 +51,8 @@ Each `uri` must contain a host and a path. Octoba normalizes it by removing the 
 
 `webhooks.repos[].events` is an optional list. An empty `events` list matches every event. See [Webhooks](webhooks.md#request). Each event name must be a NATS subject token: non-empty, with no `.`, `*`, `>`, or whitespace. Octoba lowercases event names and removes repeats.
 
+`webhooks.repos[].filters` is an optional filter object. It filters events by properties in the JSON payload. An empty or omitted object matches every event. See [Filters](#filters).
+
 `webhooks.repos[].secret` names an existing Secret in the Octoba namespace. The Secret holds the GitHub webhook secret under the `secret` key. The cluster administrator creates this Secret and the TLS Secret. See [Cluster Config](cluster-config.md#secret) for the secret handling rule.
 
 ```yaml
@@ -56,3 +65,29 @@ type: Opaque
 stringData:
   secret: <webhook-secret>
 ```
+
+## Filters
+
+`webhooks.repos[].filters` filters events by properties in the JSON payload. It is an optional object with `require` and `reject` lists. Every `require` entry must match and every `reject` entry must not match for the gateway to publish the event. An empty or omitted object passes every event. An empty list imposes no condition.
+
+```yaml
+filters:
+  require:
+  - path: ref
+    values: [refs/heads/main]
+  reject:
+  - path: sender.login
+    values: ["dependabot[bot]"]
+```
+
+`path` is a dot-separated path of object keys, for example `ref`, `sender.login`, or `pull_request.base.ref`. A path must be non-empty and must not have an empty segment. A path through an array does not match. Filters read the JSON body only. They do not read request headers.
+
+`values` lists the values a property is compared with. A filter requires at least one value. Each value must be a non-empty string. The comparison is exact and case-sensitive.
+
+A property matches when it is a string equal to one of the values. A missing property or a property that is not a string does not match.
+
+A `require` entry passes when the property matches. A `reject` entry passes when the property does not match.
+
+Filters apply to every event in `events`. With `events: [push]`, the example publishes only pushes to `main` from every user except `dependabot[bot]`. A repo with an empty `events` list adds `github.<path>.>` to the stream and the gateway publishes only matching events. Filters do not add subjects. See [Webhooks](webhooks.md#subjects).
+
+The chart and [`octoba webhooks`](commands.md#octoba-webhooks) reject a filter entry without `path` or `values`. They also reject an empty path, an empty path segment, and an empty value.

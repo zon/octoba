@@ -35,6 +35,13 @@ webhooks:
   repos:
     - uri: github.com/zon/octoba
       events: [push]
+      filters:
+        require:
+          - path: ref
+            values: [refs/heads/main]
+        reject:
+          - path: sender.login
+            values: ["dependabot[bot]"]
       secret: octoba-webhooks
 ```
 
