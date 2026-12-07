@@ -20,6 +20,7 @@ import (
 	"github.com/zon/octoba/internal/repository"
 	"go.yaml.in/yaml/v3"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -215,6 +216,11 @@ func TestApplyIntegration(t *testing.T) {
 		if _, err := applyIntegrationClient.CoreV1().Secrets(env.workflowNamespace).Get(context.Background(), NATSSecretName, metav1.GetOptions{}); err != nil {
 			t.Errorf("repo NATS Secret was deleted: %v", err)
 		}
+		for _, name := range []string{bootstrap.RoleBindingName, bootstrap.WorkflowClusterRoleName} {
+			if _, err := applyIntegrationClient.RbacV1().RoleBindings(env.workflowNamespace).Get(context.Background(), name, metav1.GetOptions{}); err != nil {
+				t.Errorf("chart RoleBinding %q was deleted: %v", name, err)
+			}
+		}
 		if !reflect.DeepEqual(env.stream.config.Subjects, subjects) {
 			t.Errorf("stream subjects after delete = %v, want unchanged %v", env.stream.config.Subjects, subjects)
 		}
@@ -350,6 +356,7 @@ func newApplyIntegrationEnv(t *testing.T) *applyIntegrationEnv {
 	cluster := createApplyIntegrationCluster(t, octobaNamespace)
 	secret := createApplyIntegrationSecret(t, octobaNamespace)
 	createApplyIntegrationNATSSecret(t, workflowNamespace)
+	createApplyIntegrationAccess(t, workflowNamespace)
 	identifier := applyIntegrationName("repo")
 	identity := repository.Identity{
 		Identifier: identifier,
@@ -586,6 +593,20 @@ func createApplyIntegrationNATSSecret(t *testing.T, namespace string) *corev1.Se
 		t.Fatalf("create repo NATS Secret: %v", err)
 	}
 	return secret
+}
+
+func createApplyIntegrationAccess(t *testing.T, namespace string) {
+	t.Helper()
+
+	labels := map[string]string{ManagedByLabel: "Helm"}
+	for _, name := range []string{bootstrap.RoleBindingName, bootstrap.WorkflowClusterRoleName} {
+		_, err := applyIntegrationClient.RbacV1().RoleBindings(namespace).Create(context.Background(), &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
+		}, metav1.CreateOptions{})
+		if err != nil {
+			t.Fatalf("create %s RoleBinding: %v", name, err)
+		}
+	}
 }
 
 func writeApplyIntegrationConfig(t *testing.T, root, octobaNamespace, workflowNamespace, workflows string) {

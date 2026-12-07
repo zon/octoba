@@ -115,11 +115,14 @@ func TestDeleteRemovesRepositoryResources(t *testing.T) {
 	if _, err := client.CoreV1().Secrets("octoba").Get(context.Background(), "nats", metav1.GetOptions{}); err != nil {
 		t.Errorf("source Secret was deleted: %v", err)
 	}
-	if _, err := client.RbacV1().RoleBindings("orders").Get(context.Background(), apply.RenderRoleBindingName(identity.Identifier, "orders"), metav1.GetOptions{}); err == nil {
-		t.Error("RoleBinding still exists after delete")
+	if _, err := client.RbacV1().RoleBindings("orders").Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{}); err != nil {
+		t.Errorf("dispatcher RoleBinding was deleted: %v", err)
 	}
-	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.RenderSecretCopyName(identity.Identifier, "orders"), metav1.GetOptions{}); err == nil {
-		t.Error("Secret copy still exists after delete")
+	if _, err := client.RbacV1().RoleBindings("orders").Get(context.Background(), bootstrap.WorkflowClusterRoleName, metav1.GetOptions{}); err != nil {
+		t.Errorf("workflow RoleBinding was deleted: %v", err)
+	}
+	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.NATSSecretName, metav1.GetOptions{}); err != nil {
+		t.Errorf("repo NATS Secret was deleted: %v", err)
 	}
 	for _, namespace := range []string{"orders", "billing"} {
 		templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace(namespace).List(context.Background(), metav1.ListOptions{})
@@ -181,6 +184,12 @@ func TestDeleteOneConfigKeepsTheOther(t *testing.T) {
 	}
 	if _, err := client.CoreV1().ConfigMaps("orders").Get(context.Background(), "orders-created-work", metav1.GetOptions{}); err == nil {
 		t.Error("orders work ConfigMap still exists")
+	}
+	if _, err := client.RbacV1().RoleBindings("orders").Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{}); err != nil {
+		t.Errorf("orders dispatcher RoleBinding was deleted: %v", err)
+	}
+	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.NATSSecretName, metav1.GetOptions{}); err != nil {
+		t.Errorf("orders repo NATS Secret was deleted: %v", err)
 	}
 	templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace("billing").List(context.Background(), metav1.ListOptions{})
 	if err != nil {
@@ -246,21 +255,29 @@ func seedDeleteResources(t *testing.T, client *fake.Clientset, dynamicClient dyn
 		}
 
 		roleBinding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{
-			Name:      apply.RenderRoleBindingName(identity.Identifier, cfg.name),
+			Name:      bootstrap.RoleBindingName,
 			Namespace: cfg.namespace,
-			Labels:    labels,
+			Labels:    chartAccessLabels(),
 		}}
 		if _, err := client.RbacV1().RoleBindings(cfg.namespace).Create(ctx, roleBinding, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create RoleBinding: %v", err)
 		}
+		executorRoleBinding := &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{
+			Name:      bootstrap.WorkflowClusterRoleName,
+			Namespace: cfg.namespace,
+			Labels:    chartAccessLabels(),
+		}}
+		if _, err := client.RbacV1().RoleBindings(cfg.namespace).Create(ctx, executorRoleBinding, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("create workflow RoleBinding: %v", err)
+		}
 
 		secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
-			Name:      apply.RenderSecretCopyName(identity.Identifier, cfg.name),
+			Name:      apply.NATSSecretName,
 			Namespace: cfg.namespace,
-			Labels:    labels,
+			Labels:    chartAccessLabels(),
 		}}
 		if _, err := client.CoreV1().Secrets(cfg.namespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
-			t.Fatalf("create Secret copy: %v", err)
+			t.Fatalf("create repo NATS Secret: %v", err)
 		}
 
 		template := &apply.WorkflowTemplate{
@@ -310,6 +327,14 @@ func assertDeleteConfigMaps(t *testing.T, client *fake.Clientset, namespace stri
 		if _, err := client.CoreV1().ConfigMaps(namespace).Get(context.Background(), name, metav1.GetOptions{}); err == nil {
 			t.Errorf("state ConfigMap %q still exists in namespace %q", name, namespace)
 		}
+	}
+}
+
+func chartAccessLabels() map[string]string {
+	return map[string]string{
+		apply.ManagedByLabel:     "Helm",
+		"app.kubernetes.io/name": "octoba",
+		apply.ComponentLabel:     "common",
 	}
 }
 

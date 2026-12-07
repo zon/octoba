@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/repository"
 	corev1 "k8s.io/api/core/v1"
@@ -58,12 +59,6 @@ func TestBuildDeletePlanOrdersEveryResourceType(t *testing.T) {
 		ActionDeleteResource,
 		ActionDeleteResource,
 		ActionDeleteResource,
-		ActionDeleteResource,
-		ActionDeleteResource,
-		ActionDeleteResource,
-		ActionDeleteResource,
-		ActionDeleteResource,
-		ActionDeleteResource,
 	}
 	if len(plan.Operations) != len(wantActions) {
 		t.Fatalf("operations = %v, want %d", deletePlanCalls(plan), len(wantActions))
@@ -71,6 +66,11 @@ func TestBuildDeletePlanOrdersEveryResourceType(t *testing.T) {
 	for index, want := range wantActions {
 		if got := plan.Operations[index].Action; got != want {
 			t.Errorf("operation %d action = %q, want %q; plan %v", index, got, want, deletePlanCalls(plan))
+		}
+	}
+	for _, operation := range plan.Operations {
+		if operation.Resource.Kind == RoleBindingKind || operation.Resource.Kind == SecretKind {
+			t.Errorf("plan deletes chart access resource %s %q", operation.Resource.Kind, operation.Resource.Name)
 		}
 	}
 
@@ -111,6 +111,9 @@ func TestBuildDeletePlanSelectsOneConfig(t *testing.T) {
 			}
 			continue
 		}
+		if operation.Resource.Kind == RoleBindingKind || operation.Resource.Kind == SecretKind {
+			t.Errorf("delete plan includes chart access resource %s %q", operation.Resource.Kind, operation.Resource.Name)
+		}
 		if got := operation.Resource.Labels[InstanceLabel]; got != "" && got != "orders" {
 			t.Errorf("delete plan includes config %q: %v", got, deletePlanCalls(plan))
 		}
@@ -120,8 +123,8 @@ func TestBuildDeletePlanSelectsOneConfig(t *testing.T) {
 			t.Errorf("delete plan includes billing resource %q", operation.Resource.Name)
 		}
 	}
-	if len(plan.Operations) != 8 {
-		t.Errorf("operations = %v, want 8 for one config", deletePlanCalls(plan))
+	if len(plan.Operations) != 5 {
+		t.Errorf("operations = %v, want 5 for one config", deletePlanCalls(plan))
 	}
 }
 
@@ -147,13 +150,52 @@ func TestDeleteConfigSetIsIdempotent(t *testing.T) {
 		{kind: ConfigMapKind, namespace: "flows", name: "shared"},
 		{kind: SecretKind, namespace: "flows", name: "source"},
 		{kind: ConfigMapKind, namespace: "orders", name: "unmanaged"},
+		{kind: RoleBindingKind, namespace: "orders", name: bootstrap.RoleBindingName},
+		{kind: RoleBindingKind, namespace: "orders", name: bootstrap.WorkflowClusterRoleName},
+		{kind: SecretKind, namespace: "orders", name: NATSSecretName},
 	} {
 		if _, ok := store.objects[key]; !ok {
 			t.Errorf("%s/%s was deleted, want it kept", key.kind, key.name)
 		}
 	}
-	if len(store.objects) != 3 {
-		t.Errorf("remaining objects = %v, want shared, source, and unmanaged", store.calls)
+	if len(store.objects) != 6 {
+		t.Errorf("remaining objects = %v, want shared, source, unmanaged, and chart access resources", store.calls)
+	}
+}
+
+func TestBuildDeletePlanLeavesAccessResources(t *testing.T) {
+	identity := renderTestIdentity()
+	orders := deleteTestConfig(t, "orders", "orders")
+	set := &config.Set{Configs: []*config.Config{orders}, OctobaNamespace: "flows"}
+	existing := ExistingResources{
+		RoleBindings: []*rbacv1.RoleBinding{
+			{ObjectMeta: metav1.ObjectMeta{Name: bootstrap.RoleBindingName, Namespace: "orders", Labels: chartAccessLabels()}},
+			{ObjectMeta: metav1.ObjectMeta{Name: bootstrap.WorkflowClusterRoleName, Namespace: "orders", Labels: chartAccessLabels()}},
+			{ObjectMeta: metav1.ObjectMeta{
+				Name:      RenderRoleBindingName(identity.Identifier, orders.Name),
+				Namespace: "orders",
+				Labels:    ResourceLabels(identity, orders.Name),
+			}},
+		},
+		Secrets: []*corev1.Secret{
+			{ObjectMeta: metav1.ObjectMeta{Name: NATSSecretName, Namespace: "orders", Labels: chartAccessLabels()}},
+			{ObjectMeta: metav1.ObjectMeta{
+				Name:      RenderSecretCopyName(identity.Identifier, orders.Name),
+				Namespace: "orders",
+				Labels:    ResourceLabels(identity, orders.Name),
+			}},
+		},
+	}
+
+	plan, err := BuildDeletePlan(DeleteInputs{Set: set, Identity: identity}, existing)
+	if err != nil {
+		t.Fatalf("BuildDeletePlan() error = %v", err)
+	}
+
+	for _, operation := range plan.Operations {
+		if operation.Resource.Kind == RoleBindingKind || operation.Resource.Kind == SecretKind {
+			t.Errorf("plan deletes access resource %s %q", operation.Resource.Kind, operation.Resource.Name)
+		}
 	}
 }
 
@@ -238,24 +280,24 @@ func deleteTestExisting(identity repository.Identity, configs ...*config.Config)
 		existing.RoleBindings = append(existing.RoleBindings,
 			&rbacv1.RoleBinding{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      RenderRoleBindingName(identity.Identifier, cfg.Name),
+					Name:      bootstrap.RoleBindingName,
 					Namespace: cfg.Namespace,
-					Labels:    labels,
+					Labels:    chartAccessLabels(),
 				},
 			},
 			&rbacv1.RoleBinding{
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      RenderWorkflowExecutorRoleBindingName(identity.Identifier, cfg.Name),
+					Name:      bootstrap.WorkflowClusterRoleName,
 					Namespace: cfg.Namespace,
-					Labels:    labels,
+					Labels:    chartAccessLabels(),
 				},
 			},
 		)
 		existing.Secrets = append(existing.Secrets, &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{
-				Name:      RenderSecretCopyName(identity.Identifier, cfg.Name),
+				Name:      NATSSecretName,
 				Namespace: cfg.Namespace,
-				Labels:    labels,
+				Labels:    chartAccessLabels(),
 			},
 		})
 	}
@@ -285,6 +327,14 @@ func seedDeleteStore(t *testing.T, store *memoryResourceStore, identity reposito
 	}
 	for _, secret := range existing.Secrets {
 		store.objects[secretResource(secret).key()] = secretResource(secret)
+	}
+}
+
+func chartAccessLabels() map[string]string {
+	return map[string]string{
+		ManagedByLabel:           "Helm",
+		"app.kubernetes.io/name": "octoba",
+		ComponentLabel:           "common",
 	}
 }
 
