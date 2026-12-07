@@ -45,6 +45,50 @@ Each config file MUST set `namespace`. It MUST be a namespace the [Helm chart](c
 - WHEN the command reads repository config
 - THEN it reports an error naming both values
 
+### Requirement: Repository List
+
+A config file MAY set `repos` as a list. Every workflow in the file MUST use the same list.
+
+Each entry MUST set `uri` with a host and a path. Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config file MUST NOT use the same `dir`.
+
+An entry MAY set `workingDir`. It MUST default to `false`. At most one entry in one config file MAY set it to `true`. A second entry that sets it to `true` MUST be an error.
+
+#### Scenario: Default repository directory
+
+- GIVEN a repo with `uri: github.com/zon/octoba`
+- WHEN the config is validated
+- THEN its directory is `octoba`
+
+#### Scenario: Directory override
+
+- GIVEN a repo with `uri: github.com/zon/octoba` and `dir: service`
+- WHEN the config is validated
+- THEN its directory is `service`
+
+#### Scenario: Duplicate repository directory
+
+- GIVEN two repos in one config file with the same `dir`
+- WHEN the config is validated
+- THEN the command reports an error naming both repos
+
+#### Scenario: Several working directories
+
+- GIVEN two repos in one config file with `workingDir: true`
+- WHEN the config is validated
+- THEN the command reports an error naming both repos
+
+#### Scenario: Invalid repository link
+
+- GIVEN a repo `uri` without a host or without a path
+- WHEN the config is validated
+- THEN the command reports an error naming the field
+
+#### Scenario: Invalid repository directory
+
+- GIVEN a repo `dir` that is empty, `.`, `..`, or contains a path separator
+- WHEN the config is validated
+- THEN the command reports an error naming the field
+
 ### Requirement: Repository Identity
 
 The command MUST derive a repository identifier from the repository host and path. The value MUST come from `--repo` when set, otherwise from the Git origin.
@@ -220,7 +264,7 @@ Workflow `command`, `args`, and every output `default` MAY contain input mapping
 * `{{header.x}}` reads header `x` from the NATS headers
 * `{{body.order.total}}` reads the dotted path from the JSON body
 
-Input mapping MUST NOT appear in `name`, `subjects`, `image`, `deadLetter`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
+Input mapping MUST NOT appear in `name`, `subjects`, `image`, `deadLetter`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
 
 #### Scenario: Mapping in allowed fields
 
@@ -230,7 +274,7 @@ Input mapping MUST NOT appear in `name`, `subjects`, `image`, `deadLetter`, an o
 
 #### Scenario: Mapping in a disallowed field
 
-- GIVEN a workflow `name`, `subjects`, `image`, or `deadLetter` that contains an input mapping
+- GIVEN a workflow `name`, `subjects`, `image`, or `deadLetter`, or a `repos` field, that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
 

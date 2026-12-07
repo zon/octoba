@@ -64,6 +64,56 @@ A scalar value SHALL resolve as its text. An object or array SHALL resolve as co
 - WHEN the source message has no such header or body path
 - THEN both mappings resolve to an empty string
 
+### Requirement: Repository Cloning
+
+`octoba work` SHALL read the repo list from the work ConfigMap. Before it runs the command, it SHALL clone each repo over SSH into `/workspace/<dir>`, where `<dir>` is the repo directory. It SHALL use `git@<host>:<path>` for the clone.
+
+It SHALL use the SSH private key at `/etc/octoba/git/ssh-privatekey`. When the mounted Secret has `ssh-knownhosts`, it SHALL verify the host keys with that file. Otherwise it SHALL use the work image's known hosts. It MUST NOT prompt for credentials.
+
+A clone failure SHALL make `octoba work` exit with code 1. It MUST NOT run the command or publish output.
+
+The command SHALL run in `/workspace` by default. When a repo sets `workingDir: true`, the command SHALL run in that repo's directory.
+
+#### Scenario: Repositories are cloned
+
+- GIVEN a work ConfigMap with two repos
+- WHEN `octoba work` runs
+- THEN both repositories are cloned into their directories under `/workspace`
+- AND the command runs after both clones finish
+
+#### Scenario: Directory override
+
+- GIVEN a repo with `dir: service`
+- WHEN `octoba work` clones it
+- THEN it clones into `/workspace/service`
+
+#### Scenario: Known hosts are optional
+
+- GIVEN an `octoba-git` Secret without `ssh-knownhosts`
+- WHEN `octoba work` clones a repo
+- THEN it uses the work image's known hosts
+- AND it does not prompt
+
+#### Scenario: Clone failure
+
+- GIVEN a repo that cannot be cloned
+- WHEN `octoba work` starts
+- THEN it exits with code 1
+- AND it does not run the command
+- AND it publishes no output
+
+#### Scenario: Default working directory
+
+- GIVEN a config file with repos and no `workingDir: true`
+- WHEN the command runs
+- THEN its working directory is `/workspace`
+
+#### Scenario: Repository working directory
+
+- GIVEN a repo with `workingDir: true` and `dir: service`
+- WHEN the command runs
+- THEN its working directory is `/workspace/service`
+
 ### Requirement: Command Execution
 
 `octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`.
@@ -209,7 +259,7 @@ The dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Let
 
 ### Requirement: Work Exit Codes
 
-`octoba work` SHALL exit 0 on success, 1 on a command, output, config, or dead-letter failure, and 3 when it cannot fetch the source message or the epoch differs. It MUST NOT use code 3 for any other failure.
+`octoba work` SHALL exit 0 on success, 1 on a clone, command, output, config, or dead-letter failure, and 3 when it cannot fetch the source message or the epoch differs. It MUST NOT use code 3 for any other failure.
 
 #### Scenario: Success
 

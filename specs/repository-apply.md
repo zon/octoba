@@ -10,7 +10,7 @@ Apply and delete the repository-specific Kubernetes and NATS resources for a rep
 
 `octoba apply` SHALL apply every config file in the repository config set. It SHALL read the cluster config from the shared Octoba namespace and use it for the stream, limits, and NATS connection.
 
-It SHALL accept `--context` and `--repo`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
+It SHALL accept `--context`, `--repo`, `--git-private-key`, and `--git-known-hosts`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
 
 Apply MUST validate every config file, read the existing resources, and render the complete resource set before it changes a resource. A config or cluster config error MUST exit non-zero and leave every resource unchanged.
 
@@ -129,13 +129,77 @@ The dispatcher ConfigMap name MUST include the repository identifier and the con
 - THEN each config file has its own dispatcher ConfigMap
 - AND their names differ
 
+### Requirement: Git Credentials
+
+When a config file has a non-empty `repos` list, apply MUST require the `octoba-git` Secret in that config file's namespace. The Secret MUST have `ssh-privatekey`. One Secret SHALL serve every repository and config in the namespace.
+
+When the Secret or `ssh-privatekey` is missing, apply MUST fail before it changes any resource unless `--git-private-key` is set. With a path in `--git-private-key`, apply SHALL create or fill the Secret as `kubernetes.io/ssh-auth` with the file contents under `ssh-privatekey`. When `--git-known-hosts` is set, it SHALL write the file contents under `ssh-knownhosts`. It MUST NOT change a Secret that has `ssh-privatekey`.
+
+Apply MUST NOT label or manage the Secret. Delete MUST NOT remove it.
+
+#### Scenario: Existing credentials are accepted
+
+- GIVEN a config file with `repos`
+- AND an `octoba-git` Secret with `ssh-privatekey` in its namespace
+- WHEN the user runs `octoba apply`
+- THEN the command succeeds
+- AND the Secret is unchanged
+
+#### Scenario: Missing credentials fail before changes
+
+- GIVEN a config file with `repos`
+- AND no `octoba-git` Secret in its namespace
+- WHEN the user runs `octoba apply`
+- THEN the command exits non-zero with an error naming the namespace, Secret, and `--git-private-key`
+- AND it changes no resource
+
+#### Scenario: Missing private key fails before changes
+
+- GIVEN an `octoba-git` Secret without `ssh-privatekey`
+- WHEN the user runs `octoba apply` without `--git-private-key`
+- THEN the command exits non-zero with an error naming the Secret and key
+- AND it changes no resource
+
+#### Scenario: Credentials are created
+
+- GIVEN a config file with `repos` and no `octoba-git` Secret
+- WHEN the user runs `octoba apply --git-private-key <path>`
+- THEN the namespace holds an `octoba-git` Secret of type `kubernetes.io/ssh-auth`
+- AND the Secret holds the file contents under `ssh-privatekey`
+- AND it has no `ssh-knownhosts` key
+
+#### Scenario: Known hosts are optional
+
+- GIVEN a config file with `repos` and no `octoba-git` Secret
+- WHEN the user runs `octoba apply --git-private-key <path> --git-known-hosts <path>`
+- THEN the Secret holds the known hosts file contents under `ssh-knownhosts`
+
+#### Scenario: Complete credentials are unchanged
+
+- GIVEN an `octoba-git` Secret with `ssh-privatekey`
+- WHEN the user runs `octoba apply --git-private-key <path>`
+- THEN the Secret is unchanged
+
+#### Scenario: No repositories need credentials
+
+- GIVEN every config file without `repos`
+- WHEN the user runs `octoba apply`
+- THEN the command does not require an `octoba-git` Secret
+
+#### Scenario: Several namespaces get credentials
+
+- GIVEN config files with `repos` in namespaces `orders` and `billing`
+- AND neither namespace holds `octoba-git`
+- WHEN the user runs `octoba apply --git-private-key <path>`
+- THEN both namespaces hold the Secret
+
 ### Requirement: Rendered Workflow Resources
 
-A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap and the `octoba-nats` Secret, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. It SHALL NOT add an init container.
+A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap, the `octoba-nats` Secret, and an emptyDir at `/workspace`, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. When the config file has a non-empty `repos` list, it SHALL also mount the `octoba-git` Secret at `/etc/octoba/git`. It SHALL NOT add an init container.
 
 It SHALL set the retry limit to one less than the workflow's dead-letter `attempts`. A workflow without a dead letter MUST run once. It SHALL set `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`.
 
-The work ConfigMap SHALL hold the workflow command, arguments, outputs, dead-letter subject and attempts, and output file settings the work step needs. The `octoba-nats` Secret SHALL be the chart's copy of the cluster config Secret.
+The work ConfigMap SHALL hold the workflow command, arguments, repo list, outputs, dead-letter subject and attempts, and output file settings the work step needs. The `octoba-nats` Secret SHALL be the chart's copy of the cluster config Secret.
 
 #### Scenario: Template runs and mounts the work step
 
@@ -144,7 +208,14 @@ The work ConfigMap SHALL hold the workflow command, arguments, outputs, dead-let
 - THEN its step runs one container with the workflow image
 - AND its step runs `octoba work`
 - AND it has no init container
-- AND it mounts the work ConfigMap and the `octoba-nats` Secret
+- AND it mounts the work ConfigMap, the `octoba-nats` Secret, and an emptyDir at `/workspace`
+- AND it does not mount the `octoba-git` Secret when the config has no repos
+
+#### Scenario: Template mounts git credentials
+
+- GIVEN a config file with a non-empty `repos` list
+- WHEN the WorkflowTemplate is read
+- THEN it mounts the `octoba-git` Secret at `/etc/octoba/git`
 
 #### Scenario: Workflow TTL
 
@@ -169,9 +240,10 @@ The work ConfigMap SHALL hold the workflow command, arguments, outputs, dead-let
 
 #### Scenario: Work ConfigMap contents
 
-- GIVEN a workflow with a command, arguments, outputs, and a dead letter
+- GIVEN a workflow with a command, arguments, repos, outputs, and a dead letter
 - WHEN the work ConfigMap is read
 - THEN it holds the command and arguments
+- AND it holds the repo list
 - AND it holds each output's subject and file path
 - AND it holds the dead-letter subject and attempts
 
@@ -337,7 +409,7 @@ It SHALL delete in this order:
 
 It SHALL select the WorkflowTemplates and work ConfigMaps by `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. It SHALL find the dispatcher ConfigMap, state ConfigMap, and consumer by the names derived from the repository identifier and config name. With `--config`, it SHALL also select `app.kubernetes.io/instance: <config>` and delete only that config file. Without `--config`, it SHALL delete every config file of the repository.
 
-Delete MUST succeed when a resource is already absent. It MUST NOT remove stream subjects. It MUST NOT delete shared resources, the per-namespace RoleBindings, the `octoba-nats` Secret copies, the source Secret, or Workflows already created.
+Delete MUST succeed when a resource is already absent. It MUST NOT remove stream subjects. It MUST NOT delete shared resources, the per-namespace RoleBindings, the `octoba-nats` Secret copies, the `octoba-git` Secrets, the source Secret, or Workflows already created.
 
 #### Scenario: Repository resources are deleted
 
@@ -363,7 +435,7 @@ Delete MUST succeed when a resource is already absent. It MUST NOT remove stream
 
 - GIVEN an applied repository with a running Workflow
 - WHEN the user runs `octoba delete`
-- THEN the dispatcher Deployment, ServiceAccount, ClusterRoles, RoleBindings, cluster ConfigMap, per-namespace RoleBindings, `octoba-nats` Secret copies, stream update lease, and source Secret remain
+- THEN the dispatcher Deployment, ServiceAccount, ClusterRoles, RoleBindings, cluster ConfigMap, per-namespace RoleBindings, `octoba-nats` Secret copies, `octoba-git` Secrets, stream update lease, and source Secret remain
 - AND the running Workflow remains
 
 #### Scenario: Stream subjects are kept
