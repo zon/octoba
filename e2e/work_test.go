@@ -113,6 +113,7 @@ func TestWorkOnKind(t *testing.T) {
 		ConfigPath:    writeWorkConfigFile(t, configData),
 		CredentialDir: writeWorkCredentials(t, copied.Data),
 		InputDir:      t.TempDir(),
+		WorkspaceDir:  t.TempDir(),
 		Getenv: func(name string) string {
 			return environment[name]
 		},
