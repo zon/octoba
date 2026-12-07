@@ -34,6 +34,7 @@ type Config struct {
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
+	Repos           []Repo               `yaml:"repos"`
 	Workflows       map[string]*Workflow `yaml:"workflows"`
 }
 
@@ -54,6 +55,7 @@ type Workflow struct {
 	TTL          string        `yaml:"ttl"`
 	EffectiveTTL time.Duration `yaml:"-"`
 	Out          []Output      `yaml:"out"`
+	Repos        []Repo        `yaml:"-"`
 
 	deadLetterSet bool
 }
@@ -175,6 +177,9 @@ func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) 
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace
 	}
+	if err := config.resolveRepos(); err != nil {
+		return nil, err
+	}
 	if err := config.validateInputMappings(); err != nil {
 		return nil, err
 	}
@@ -240,6 +245,7 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 	}
 
 	workflow.Subjects = subjects.AddPattern(workflow.Subjects, pattern)
+	workflow.Repos = c.Repos
 
 	if len(workflow.Command) == 0 || strings.TrimSpace(workflow.Command[0]) == "" {
 		return &Error{File: c.File, Field: field("command"), Message: "required"}

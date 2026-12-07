@@ -1,0 +1,97 @@
+package config
+
+import (
+	"fmt"
+	"net/url"
+	"strings"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// Repo is one Git repository the work step clones before it runs a workflow.
+type Repo struct {
+	URI        string `yaml:"uri"`
+	Dir        string `yaml:"dir"`
+	WorkingDir bool   `yaml:"workingDir"`
+
+	dirSet bool
+}
+
+// UnmarshalYAML records whether an entry sets dir, so an explicit empty value
+// is not replaced by the default directory.
+func (r *Repo) UnmarshalYAML(value *yaml.Node) error {
+	type repo Repo
+	var parsed repo
+	if err := value.Decode(&parsed); err != nil {
+		return err
+	}
+	*r = Repo(parsed)
+	r.dirSet = hasMappingKey(value, "dir")
+	return nil
+}
+
+func (c *Config) resolveRepos() error {
+	for index := range c.Repos {
+		repo := &c.Repos[index]
+		_, path, err := parseRepoURI(repo.URI)
+		if err != nil {
+			return &Error{
+				File:    c.File,
+				Field:   fmt.Sprintf("repos[%d].uri", index),
+				Message: err.Error(),
+			}
+		}
+
+		repo.URI = strings.TrimSpace(repo.URI)
+		if !repo.dirSet && repo.Dir == "" {
+			repo.Dir = repoDirectory(path)
+		}
+	}
+	return nil
+}
+
+func parseRepoURI(raw string) (string, string, error) {
+	uri := strings.TrimSpace(raw)
+	if uri == "" {
+		return "", "", fmt.Errorf("required")
+	}
+
+	if strings.Contains(uri, "://") {
+		parsed, err := url.Parse(uri)
+		if err != nil {
+			return "", "", fmt.Errorf("invalid uri %q", raw)
+		}
+		return cleanRepoHostPath(parsed.Host, parsed.Path, raw)
+	}
+
+	if at := strings.Index(uri, "@"); at >= 0 {
+		rest := uri[at+1:]
+		if colon := strings.Index(rest, ":"); colon >= 0 {
+			return cleanRepoHostPath(rest[:colon], rest[colon+1:], raw)
+		}
+	}
+
+	host, path, found := strings.Cut(uri, "/")
+	if !found {
+		return "", "", fmt.Errorf("invalid uri %q: missing path", raw)
+	}
+	return cleanRepoHostPath(host, path, raw)
+}
+
+func cleanRepoHostPath(host, path, raw string) (string, string, error) {
+	host = strings.Trim(host, "/")
+	path = strings.Trim(path, "/")
+	if host == "" {
+		return "", "", fmt.Errorf("invalid uri %q: missing host", raw)
+	}
+	if path == "" {
+		return "", "", fmt.Errorf("invalid uri %q: missing path", raw)
+	}
+	return host, path, nil
+}
+
+func repoDirectory(path string) string {
+	path = strings.Trim(path, "/")
+	segment := path[strings.LastIndex(path, "/")+1:]
+	return strings.TrimSuffix(segment, ".git")
+}
