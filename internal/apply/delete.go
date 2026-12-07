@@ -160,8 +160,8 @@ func BuildDeletePlan(inputs DeleteInputs, existing ExistingResources) (*DeletePl
 
 // DeleteConfigSet reads the repository's existing resources and removes them in
 // delete order. It leaves stream subjects, shared resources, the chart's
-// RoleBindings and NATS Secret copies, source Secrets, and existing Workflows
-// alone.
+// RoleBindings and NATS Secret copies, source Secrets, the octoba-git Secrets,
+// and existing Workflows alone.
 func DeleteConfigSet(ctx context.Context, inputs DeleteInputs, runtime DeleteRuntime) error {
 	if runtime.Resources == nil {
 		return fmt.Errorf("delete: resource store is nil")

@@ -163,6 +163,40 @@ func TestDeleteConfigSetIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestDeleteConfigSetLeavesGitSecrets(t *testing.T) {
+	identity := renderTestIdentity()
+	orders := deleteTestConfig(t, "orders", "orders")
+	set := &config.Set{Configs: []*config.Config{orders}, OctobaNamespace: "flows"}
+	store := newMemoryResourceStore()
+	seedDeleteStore(t, store, identity, orders)
+	gitSecret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      GitSecretName,
+			Namespace: orders.Namespace,
+			Labels:    ResourceLabels(identity, orders.Name),
+		},
+		Type: corev1.SecretTypeSSHAuth,
+		Data: map[string][]byte{GitPrivateKey: []byte("key")},
+	}
+	store.addSecret(gitSecret)
+	consumers := &fakeConsumerClient{missing: true}
+	runtime := DeleteRuntime{Resources: store, Consumers: consumers, Stream: "octoba"}
+
+	if err := DeleteConfigSet(context.Background(), DeleteInputs{Set: set, Identity: identity}, runtime); err != nil {
+		t.Fatalf("DeleteConfigSet() error = %v", err)
+	}
+
+	key := secretResource(gitSecret).key()
+	if _, ok := store.objects[key]; !ok {
+		t.Errorf("git Secret in namespace %q was deleted", orders.Namespace)
+	}
+	for _, call := range store.calls {
+		if call == "delete/"+SecretKind+"/"+GitSecretName {
+			t.Errorf("delete removed the git Secret: %s", call)
+		}
+	}
+}
+
 func TestBuildDeletePlanLeavesAccessResources(t *testing.T) {
 	identity := renderTestIdentity()
 	orders := deleteTestConfig(t, "orders", "orders")
