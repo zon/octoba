@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -395,6 +396,80 @@ func TestRenderWebhooks(t *testing.T) {
 	assertChartLabels(t, resources)
 }
 
+func TestRenderWebhookFilters(t *testing.T) {
+	type filter struct {
+		Path   string   `yaml:"path"`
+		Values []string `yaml:"values"`
+	}
+
+	values := baseValues("shop")
+	values["webhooks"] = map[string]any{
+		"enabled": true,
+		"tls": map[string]any{
+			"secret":   "octoba-webhooks-tls",
+			"dnsNames": []any{"webhooks.example.com"},
+		},
+		"repos": []any{
+			map[string]any{
+				"uri":    "github.com/zon/octoba",
+				"secret": "octoba-webhooks",
+				"filters": map[string]any{
+					"require": []any{
+						map[string]any{"path": "ref", "values": []any{"refs/heads/main"}},
+						map[string]any{"path": "pull_request.base.ref", "values": []any{"main", "release"}},
+					},
+					"reject": []any{
+						map[string]any{"path": "sender.login", "values": []any{"dependabot[bot]", "renovate[bot]"}},
+					},
+				},
+			},
+			map[string]any{
+				"uri":    "github.com/zon/billing",
+				"secret": "octoba-webhooks",
+				"filters": map[string]any{
+					"require": []any{},
+					"reject":  []any{},
+				},
+			},
+		},
+	}
+
+	resources := render(t, values)
+
+	configMap := configMap(t, resources, releaseNamespace, "webhooks")
+	var webhookConfig struct {
+		Repos []struct {
+			Filters struct {
+				Require []filter `yaml:"require"`
+				Reject  []filter `yaml:"reject"`
+			} `yaml:"filters"`
+		} `yaml:"repos"`
+	}
+	if err := yaml.Unmarshal([]byte(configMap.Data["webhooks.yaml"]), &webhookConfig); err != nil {
+		t.Fatalf("decode webhooks.yaml: %v\n%s", err, configMap.Data["webhooks.yaml"])
+	}
+	if len(webhookConfig.Repos) != 2 {
+		t.Fatalf("repos = %d, want 2", len(webhookConfig.Repos))
+	}
+
+	wantRequire := []filter{
+		{Path: "ref", Values: []string{"refs/heads/main"}},
+		{Path: "pull_request.base.ref", Values: []string{"main", "release"}},
+	}
+	if got := webhookConfig.Repos[0].Filters.Require; !reflect.DeepEqual(got, wantRequire) {
+		t.Errorf("repos[0].filters.require = %#v, want %#v", got, wantRequire)
+	}
+	wantReject := []filter{
+		{Path: "sender.login", Values: []string{"dependabot[bot]", "renovate[bot]"}},
+	}
+	if got := webhookConfig.Repos[0].Filters.Reject; !reflect.DeepEqual(got, wantReject) {
+		t.Errorf("repos[0].filters.reject = %#v, want %#v", got, wantReject)
+	}
+	if got := webhookConfig.Repos[1].Filters; len(got.Require) != 0 || len(got.Reject) != 0 {
+		t.Errorf("repos[1].filters = %#v, want empty", got)
+	}
+}
+
 func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 	values := baseValues("shop")
 	values["webhooks"] = map[string]any{
@@ -552,6 +627,99 @@ func TestRenderRejectsMissingValues(t *testing.T) {
 			}),
 			want: "events",
 		},
+		{
+			name: "webhook filters not an object",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = "ref"
+			}),
+			want: "webhooks.repos[0].filters",
+		},
+		{
+			name: "webhook require not a list",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{"require": "ref"}
+			}),
+			want: "webhooks.repos[0].filters.require",
+		},
+		{
+			name: "webhook reject not a list",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{"reject": "sender.login"}
+			}),
+			want: "webhooks.repos[0].filters.reject",
+		},
+		{
+			name: "webhook filter entry not an object",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{
+					"require": []any{"ref"},
+				}
+			}),
+			want: "webhooks.repos[0].filters.require[0]",
+		},
+		{
+			name: "webhook filter missing path",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{
+					"require": []any{map[string]any{"values": []any{"refs/heads/main"}}},
+				}
+			}),
+			want: "webhooks.repos[0].filters.require[0].path",
+		},
+		{
+			name: "webhook filter empty path",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{
+					"require": []any{map[string]any{"path": "", "values": []any{"refs/heads/main"}}},
+				}
+			}),
+			want: "webhooks.repos[0].filters.require[0].path",
+		},
+		{
+			name: "webhook filter empty path segment",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{
+					"reject": []any{map[string]any{"path": "sender..login", "values": []any{"dependabot[bot]"}}},
+				}
+			}),
+			want: "webhooks.repos[0].filters.reject[0].path",
+		},
+		{
+			name: "webhook filter missing values",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{
+					"require": []any{map[string]any{"path": "ref"}},
+				}
+			}),
+			want: "webhooks.repos[0].filters.require[0].values",
+		},
+		{
+			name: "webhook filter empty values",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{
+					"require": []any{map[string]any{"path": "ref", "values": []any{}}},
+				}
+			}),
+			want: "webhooks.repos[0].filters.require[0].values",
+		},
+		{
+			name: "webhook filter empty value",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{
+					"require": []any{map[string]any{"path": "ref", "values": []any{"refs/heads/main", ""}}},
+				}
+			}),
+			want: "webhooks.repos[0].filters.require[0].values[1]",
+		},
+		{
+			name: "webhook filter values not a list",
+			mutate: enableWebhooks(func(values map[string]any) {
+				webhookRepo(values)["filters"] = map[string]any{
+					"require": []any{map[string]any{"path": "ref", "values": "refs/heads/main"}},
+				}
+			}),
+			want: "webhooks.repos[0].filters.require[0].values",
+		},
 	}
 
 	for _, tt := range tests {
@@ -671,6 +839,10 @@ func enableWebhooks(mutate func(map[string]any)) func(map[string]any) {
 		}
 		mutate(values)
 	}
+}
+
+func webhookRepo(values map[string]any) map[string]any {
+	return values["webhooks"].(map[string]any)["repos"].([]any)[0].(map[string]any)
 }
 
 func render(t *testing.T, values map[string]any, apiVersions ...string) map[string]*unstructured.Unstructured {

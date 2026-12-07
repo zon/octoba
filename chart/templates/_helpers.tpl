@@ -145,6 +145,61 @@ that emits no resource so helm fails before installing anything.
 {{- end -}}
 {{- end -}}
 {{- end -}}
+{{- if hasKey $repo "filters" -}}
+{{- $filters := index $repo "filters" -}}
+{{- if and (not (kindIs "invalid" $filters)) (not (kindIs "map" $filters)) -}}
+{{- fail (printf "webhooks.repos[%d].filters: expected an object" $index) -}}
+{{- end -}}
+{{- if kindIs "map" $filters -}}
+{{- range $listName := list "require" "reject" -}}
+{{- if hasKey $filters $listName -}}
+{{- $entries := index $filters $listName -}}
+{{- if and (not (kindIs "invalid" $entries)) (not (kindIs "slice" $entries)) -}}
+{{- fail (printf "webhooks.repos[%d].filters.%s: expected a list" $index $listName) -}}
+{{- end -}}
+{{- if kindIs "slice" $entries -}}
+{{- range $entryIndex, $entry := $entries -}}
+{{- $field := printf "webhooks.repos[%d].filters.%s[%d]" $index $listName $entryIndex -}}
+{{- if not (kindIs "map" $entry) -}}
+{{- fail (printf "%s: expected an object" $field) -}}
+{{- end -}}
+{{- $rawPath := $entry.path -}}
+{{- if and (not (kindIs "invalid" $rawPath)) (not (kindIs "string" $rawPath)) -}}
+{{- fail (printf "%s.path: expected a string" $field) -}}
+{{- end -}}
+{{- $path := $rawPath | default "" | toString -}}
+{{- if eq $path "" -}}
+{{- fail (printf "%s.path: required" $field) -}}
+{{- end -}}
+{{- range $segment := splitList "." $path -}}
+{{- if eq $segment "" -}}
+{{- fail (printf "%s.path: path %q has an empty segment" $field $path) -}}
+{{- end -}}
+{{- end -}}
+{{- $values := $entry.values -}}
+{{- if and (not (kindIs "invalid" $values)) (not (kindIs "slice" $values)) -}}
+{{- fail (printf "%s.values: expected a list" $field) -}}
+{{- end -}}
+{{- if kindIs "invalid" $values -}}
+{{- fail (printf "%s.values: required" $field) -}}
+{{- end -}}
+{{- if eq (len $values) 0 -}}
+{{- fail (printf "%s.values: required" $field) -}}
+{{- end -}}
+{{- range $valueIndex, $value := $values -}}
+{{- if not (kindIs "string" $value) -}}
+{{- fail (printf "%s.values[%d]: expected a string" $field $valueIndex) -}}
+{{- end -}}
+{{- if eq $value "" -}}
+{{- fail (printf "%s.values[%d]: value is empty" $field $valueIndex) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

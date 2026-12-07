@@ -21,6 +21,43 @@ data:
           - {{ . | toString | quote }}
 {{- end }}
 {{- end }}
+{{- with .filters }}
+{{- if kindIs "map" . }}
+        filters:
+{{- with .require }}
+{{- if kindIs "slice" . }}
+          require:
+{{- range . }}
+{{- if kindIs "map" . }}
+            - path: {{ .path | toString | quote }}
+              values:
+{{- if kindIs "slice" .values }}
+{{- range .values }}
+                - {{ . | toString | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- with .reject }}
+{{- if kindIs "slice" . }}
+          reject:
+{{- range . }}
+{{- if kindIs "map" . }}
+            - path: {{ .path | toString | quote }}
+              values:
+{{- if kindIs "slice" .values }}
+{{- range .values }}
+                - {{ . | toString | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- else }}
     repos: []
