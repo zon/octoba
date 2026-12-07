@@ -177,10 +177,10 @@ func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) 
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace
 	}
-	if err := config.resolveRepos(); err != nil {
+	if err := config.validateInputMappings(); err != nil {
 		return nil, err
 	}
-	if err := config.validateInputMappings(); err != nil {
+	if err := config.resolveRepos(); err != nil {
 		return nil, err
 	}
 	if err := config.validateSubjectPatterns(); err != nil {

@@ -133,6 +133,38 @@ workflows:
 			wantField: "workflows.orders.created.deadLetter.subject",
 		},
 		{
+			name: "repo uri",
+			config: `repos:
+  - uri: "github.com/zon/{{subject}}"
+workflows:
+  orders.created:
+    command: [run]
+`,
+			wantField: "repos[0].uri",
+		},
+		{
+			name: "repo dir",
+			config: `repos:
+  - uri: github.com/zon/octoba
+    dir: "{{body.repo}}"
+workflows:
+  orders.created:
+    command: [run]
+`,
+			wantField: "repos[0].dir",
+		},
+		{
+			name: "second repo uri",
+			config: `repos:
+  - uri: github.com/zon/octoba
+  - uri: "github.com/zon/{{header.repo}}"
+workflows:
+  orders.created:
+    command: [run]
+`,
+			wantField: "repos[1].uri",
+		},
+		{
 			name: "output string",
 			config: `workflows:
   orders.created:
