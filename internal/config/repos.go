@@ -32,6 +32,7 @@ func (r *Repo) UnmarshalYAML(value *yaml.Node) error {
 
 func (c *Config) resolveRepos() error {
 	owners := make(map[string]int, len(c.Repos))
+	workingDirOwner := -1
 	for index := range c.Repos {
 		repo := &c.Repos[index]
 		_, path, err := parseRepoURI(repo.URI)
@@ -68,6 +69,21 @@ func (c *Config) resolveRepos() error {
 			}
 		}
 		owners[repo.Dir] = index
+
+		if repo.WorkingDir {
+			if workingDirOwner >= 0 {
+				return &Error{
+					File:  c.File,
+					Field: fmt.Sprintf("repos[%d].workingDir", index),
+					Message: fmt.Sprintf(
+						"repositories %q and %q both set workingDir to true",
+						c.Repos[workingDirOwner].URI,
+						repo.URI,
+					),
+				}
+			}
+			workingDirOwner = index
+		}
 	}
 	return nil
 }

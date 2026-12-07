@@ -191,6 +191,36 @@ workflows:
 	}
 }
 
+func TestLoadRejectsSeveralWorkingDirs(t *testing.T) {
+	first := "github.com/zon/octoba"
+	second := "gitlab.com/group/project"
+
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+repos:
+  - uri: `+first+`
+    workingDir: true
+  - uri: `+second+`
+    workingDir: true
+workflows:
+  orders.created:
+    command: [run]
+`)
+
+	err := loadRepoError(t, root)
+	if err.Field != "repos[1].workingDir" {
+		t.Errorf("error field = %q, want %q", err.Field, "repos[1].workingDir")
+	}
+	for _, repo := range []string{first, second} {
+		if !strings.Contains(err.Error(), repo) {
+			t.Errorf("error %q does not name repo %q", err, repo)
+		}
+	}
+	if !strings.Contains(err.Error(), "workingDir") {
+		t.Errorf("error %q does not name workingDir", err)
+	}
+}
+
 func loadRepoError(t *testing.T, root string) *Error {
 	t.Helper()
 
