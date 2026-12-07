@@ -3,4 +3,4 @@ name: octoba
 description: Installs the shared Octoba dispatcher, permissions, and optional webhook gateway into an existing namespace.
 type: application
 version: 0.1.0
-appVersion: "dev"
+appVersion: "latest"
