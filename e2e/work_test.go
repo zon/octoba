@@ -14,7 +14,6 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
-	"github.com/zon/octoba/internal/repository"
 	"github.com/zon/octoba/internal/work"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -46,20 +45,16 @@ func TestWorkOnKind(t *testing.T) {
 		auth:            "token",
 		stream:          stream,
 		payload:         serverPayload(t, server),
-		attempts:        "5",
+		attempts:        5,
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
 		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
+	installOctoba(t, ctx, expectation, []string{workflowNamespace}, nil)
 
 	outputFile := filepath.Join(t.TempDir(), "orders-processed.json")
 	root := t.TempDir()
 	writeWorkE2EFixture(t, root, workflowNamespace, octobaNamespace, stream, outputFile)
-	identity, err := repository.Resolve(root, workE2ERepo)
-	if err != nil {
-		t.Fatalf("resolve repository: %v", err)
-	}
 
 	runOctoba(t, root, repositoryApplyTimeout, withContext(
 		"apply",
@@ -75,10 +70,9 @@ func TestWorkOnKind(t *testing.T) {
 		t.Fatalf("work ConfigMap missing key %q", apply.WorkConfigMapKey)
 	}
 
-	secretName := apply.RenderSecretCopyName(identity.Identifier, workE2EConfig)
-	copied, err := e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, secretName, metav1.GetOptions{})
+	copied, err := e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, apply.NATSSecretName, metav1.GetOptions{})
 	if err != nil {
-		t.Fatalf("get copied Secret %q: %v", secretName, err)
+		t.Fatalf("get chart NATS Secret %q: %v", apply.NATSSecretName, err)
 	}
 
 	connection := server.connect(t)

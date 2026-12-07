@@ -59,12 +59,12 @@ func TestDispatchAndWorkOnKind(t *testing.T) {
 		auth:            "token",
 		stream:          stream,
 		payload:         serverPayload(t, server),
-		attempts:        "5",
+		attempts:        5,
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
 		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
+	installOctoba(t, ctx, expectation, []string{workflowNamespace}, nil)
 
 	root := t.TempDir()
 	writeDispatchE2EFixture(t, root, workflowNamespace, octobaNamespace, stream)

@@ -46,6 +46,11 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 		"token": []byte("secret"),
 	})
 
+	createWebhooksTLSSecret(t, ctx, octobaNamespace, webhooksE2ETLSSecret)
+	createSecret(t, ctx, octobaNamespace, webhooksE2ERepoSecret, map[string][]byte{
+		"secret": []byte(webhookGatewayE2ESecret),
+	})
+
 	expectation := expectedBootstrap{
 		namespace:       octobaNamespace,
 		natsURL:         server.url,
@@ -53,16 +58,18 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 		auth:            "token",
 		stream:          stream,
 		payload:         serverPayload(t, server),
-		attempts:        "5",
+		attempts:        5,
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
 		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
-
-	createWebhooksTLSSecret(t, ctx, octobaNamespace, webhooksE2ETLSSecret)
-	createSecret(t, ctx, octobaNamespace, webhooksE2ERepoSecret, map[string][]byte{
-		"secret": []byte(webhookGatewayE2ESecret),
+	installOctoba(t, ctx, expectation, []string{workflowNamespace}, &chartWebhooks{
+		TLSSecret: webhooksE2ETLSSecret,
+		Repos: []chartWebhookRepo{{
+			URI:    webhooksE2ERepo,
+			Secret: webhooksE2ERepoSecret,
+			Events: []string{"push"},
+		}},
 	})
 
 	root := t.TempDir()
@@ -77,16 +84,7 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 		"--repo", webhooksE2ERepo,
 	)...)
 
-	configPath := filepath.Join(t.TempDir(), "webhooks.yaml")
-	if err := os.WriteFile(configPath, []byte(webhooksConfigData()), 0o600); err != nil {
-		t.Fatalf("write webhooks config: %v", err)
-	}
-	args := []string{
-		"webhooks", configPath,
-		"--namespace", octobaNamespace,
-		"--image-repository", e2eReleaseImage.repository,
-		"--image-tag", e2eReleaseImage.tag,
-	}
+	args := []string{"webhooks", "--namespace", octobaNamespace}
 	if e2eCluster.context != "" {
 		args = append(args, "--context", e2eCluster.context)
 	}
