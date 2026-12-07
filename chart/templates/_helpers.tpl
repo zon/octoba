@@ -98,6 +98,9 @@ that emits no resource so helm fails before installing anything.
 {{- if not (has $certEnabled (list "auto" "true" "false")) -}}
 {{- fail (printf "certManager.enabled: invalid value %q; expected auto, true, or false" $certEnabled) -}}
 {{- end -}}
+{{- if and (eq $certEnabled "true") (not (.Capabilities.APIVersions.Has "cert-manager.io/v1")) -}}
+{{- fail "certManager.enabled is true but the cert-manager.io/v1 API is not available; install cert-manager or set certManager.enabled to auto or false" -}}
+{{- end -}}
 
 {{- $repoNamespaces := default (list) .Values.repoNamespaces -}}
 {{- if not (kindIs "slice" $repoNamespaces) -}}

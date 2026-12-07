@@ -282,7 +282,7 @@ func TestRenderWebhooks(t *testing.T) {
 		},
 	}
 
-	resources := render(t, values)
+	resources := render(t, values, "cert-manager.io/v1")
 
 	configMap := configMap(t, resources, releaseNamespace, "webhooks")
 	assertWebhookLabels(t, configMap.Labels, false)
@@ -370,11 +370,21 @@ func TestRenderWebhooks(t *testing.T) {
 	}
 
 	certificate := find(t, resources, "Certificate", releaseNamespace, "octoba-webhooks-tls")
+	if got := certificate.GetNamespace(); got != releaseNamespace {
+		t.Errorf("certificate namespace = %q, want %s", got, releaseNamespace)
+	}
+	assertWebhookLabels(t, certificate.GetLabels(), true)
 	if got := nestedString(t, certificate, "spec", "secretName"); got != "octoba-webhooks-tls" {
 		t.Errorf("certificate secretName = %q", got)
 	}
 	if got := nestedString(t, certificate, "spec", "issuerRef", "name"); got != "letsencrypt-prod" {
 		t.Errorf("certificate issuerRef.name = %q", got)
+	}
+	if got := nestedString(t, certificate, "spec", "issuerRef", "kind"); got != "ClusterIssuer" {
+		t.Errorf("certificate issuerRef.kind = %q", got)
+	}
+	if got := nestedString(t, certificate, "spec", "issuerRef", "group"); got != "cert-manager.io" {
+		t.Errorf("certificate issuerRef.group = %q", got)
 	}
 	dnsNames, _, _ := unstructured.NestedStringSlice(certificate.Object, "spec", "dnsNames")
 	if len(dnsNames) != 1 || dnsNames[0] != "webhooks.example.com" {
@@ -410,6 +420,20 @@ func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 	resources = render(t, values, "cert-manager.io/v1")
 	if hasKind(resources, "Certificate") {
 		t.Error("certManager.enabled false created a Certificate")
+	}
+
+	values["certManager"] = map[string]any{"enabled": true}
+	if _, err := renderError(values); err == nil || !strings.Contains(err.Error(), "cert-manager") {
+		t.Errorf("true without the cert-manager API: error = %v, want it to name cert-manager", err)
+	}
+	resources = render(t, values, "cert-manager.io/v1")
+	if !hasKind(resources, "Certificate") {
+		t.Error("true did not create a Certificate with the cert-manager API present")
+	}
+
+	resources = render(t, baseValues("shop"), "cert-manager.io/v1")
+	if hasKind(resources, "Certificate") {
+		t.Error("auto created a Certificate with webhooks disabled")
 	}
 }
 
