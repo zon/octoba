@@ -280,6 +280,172 @@ func TestHandlerFiltersEvents(t *testing.T) {
 	}
 }
 
+func TestHandlerAppliesRepoFilters(t *testing.T) {
+	bodyWith := func(properties string) string {
+		body := `{"repository":{"html_url":"https://github.com/zon/octoba"}`
+		if properties != "" {
+			body += "," + properties
+		}
+		return body + "}"
+	}
+
+	requireRef := Filters{
+		Require: []Filter{{Path: "ref", Values: []string{"refs/heads/main"}}},
+	}
+	rejectBot := Filters{
+		Reject: []Filter{{Path: "sender.login", Values: []string{"dependabot[bot]"}}},
+	}
+	requireDraftFalse := Filters{
+		Require: []Filter{{Path: "draft", Values: []string{"false"}}},
+	}
+	rejectDraftTrue := Filters{
+		Reject: []Filter{{Path: "draft", Values: []string{"true"}}},
+	}
+	requireRefAndAction := Filters{
+		Require: []Filter{
+			{Path: "ref", Values: []string{"refs/heads/main"}},
+			{Path: "action", Values: []string{"opened"}},
+		},
+	}
+
+	tests := []struct {
+		name          string
+		filters       Filters
+		body          string
+		event         string
+		wantPublishes int
+		wantSubject   string
+	}{
+		{
+			name:          "matching require",
+			filters:       requireRef,
+			body:          bodyWith(`"ref":"refs/heads/main"`),
+			event:         "push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:    "non-matching require",
+			filters: requireRef,
+			body:    bodyWith(`"ref":"refs/heads/other"`),
+			event:   "push",
+		},
+		{
+			name:    "matching reject",
+			filters: rejectBot,
+			body:    bodyWith(`"sender":{"login":"dependabot[bot]"}`),
+			event:   "push",
+		},
+		{
+			name:          "non-matching reject",
+			filters:       rejectBot,
+			body:          bodyWith(`"sender":{"login":"zon"}`),
+			event:         "push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:    "missing require property",
+			filters: requireDraftFalse,
+			body:    bodyWith(""),
+			event:   "push",
+		},
+		{
+			name:    "non-string require property",
+			filters: requireDraftFalse,
+			body:    bodyWith(`"draft":false`),
+			event:   "push",
+		},
+		{
+			name:          "missing reject property",
+			filters:       rejectDraftTrue,
+			body:          bodyWith(""),
+			event:         "push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:          "non-string reject property",
+			filters:       rejectDraftTrue,
+			body:          bodyWith(`"draft":true`),
+			event:         "push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:          "every require matches",
+			filters:       requireRefAndAction,
+			body:          bodyWith(`"ref":"refs/heads/main","action":"opened"`),
+			event:         "push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:    "one require fails",
+			filters: requireRefAndAction,
+			body:    bodyWith(`"ref":"refs/heads/main","action":"closed"`),
+			event:   "push",
+		},
+		{
+			name:    "case-sensitive require",
+			filters: requireRef,
+			body:    bodyWith(`"ref":"refs/heads/Main"`),
+			event:   "push",
+		},
+		{
+			name:          "empty filters",
+			filters:       Filters{},
+			body:          bodyWith(`"ref":"refs/heads/other"`),
+			event:         "push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:          "empty lists",
+			filters:       Filters{Require: []Filter{}, Reject: []Filter{}},
+			body:          bodyWith(`"ref":"refs/heads/other"`),
+			event:         "push",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.push",
+		},
+		{
+			name:          "matching require on issues event",
+			filters:       requireRef,
+			body:          bodyWith(`"ref":"refs/heads/main","action":"opened"`),
+			event:         "issues",
+			wantPublishes: 1,
+			wantSubject:   "github.zon/octoba.issues",
+		},
+		{
+			name:    "failing reject on issues event",
+			filters: rejectBot,
+			body:    bodyWith(`"sender":{"login":"dependabot[bot]"}`),
+			event:   "issues",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := NewHandler(filterSnapshot(tt.filters), publisher, 0)
+
+			response := serve(handler, http.MethodPost, tt.body, tt.event)
+
+			if response.Code != http.StatusAccepted {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+			}
+			if publisher.publishes != tt.wantPublishes {
+				t.Fatalf("publish calls = %d, want %d", publisher.publishes, tt.wantPublishes)
+			}
+			if tt.wantSubject != "" {
+				if got := publisher.messages[0].Subject; got != tt.wantSubject {
+					t.Errorf("subject = %q, want %q", got, tt.wantSubject)
+				}
+			}
+		})
+	}
+}
+
 func TestHandlerCopiesAllowedHeadersAndDropsOthers(t *testing.T) {
 	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
 	forwarded := map[string]string{
@@ -530,6 +696,22 @@ func testSnapshot() *Snapshot {
 			"octoba": testSecret,
 			"gitlab": testSecret,
 		},
+	}
+}
+
+func filterSnapshot(filters Filters) *Snapshot {
+	return &Snapshot{
+		Config: &Config{
+			Repos: []Repo{
+				{
+					URI:     "github.com/zon/octoba",
+					Events:  []string{"push", "issues"},
+					Filters: filters,
+					Secret:  "octoba",
+				},
+			},
+		},
+		Secrets: map[string]string{"octoba": testSecret},
 	}
 }
 
