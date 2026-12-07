@@ -183,7 +183,10 @@ jobs:
       - name: Scan image with Trivy
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
-          image-ref: ghcr.io/zon/octoba:${{ needs.version.outputs.image-tag }}
+          # Scan the archive saved for kind instead of the Docker daemon's copy.
+          # Docker 29's containerd store exports layers with mixed compression,
+          # which Trivy misreads (see aquasecurity/trivy#11507).
+          input: /tmp/octoba-images/ghcr.io_zon_octoba_${{ needs.version.outputs.image-tag }}.tar
           severity: HIGH,CRITICAL
           exit-code: "1"
       - name: Log in to GHCR
