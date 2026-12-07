@@ -304,6 +304,297 @@ workflows:
 	}
 }
 
+func TestApplyConfigSetCreatesGitSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+workflows:
+  orders.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:           set,
+			Identity:      renderTestIdentity(),
+			Cluster:       renderTestClusterConfig(),
+			GitPrivateKey: []byte("private-key"),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+
+	secret := storedGitSecret(t, store, cfg.Namespace)
+	if secret.Type != corev1.SecretTypeSSHAuth {
+		t.Errorf("Secret type = %q, want %q", secret.Type, corev1.SecretTypeSSHAuth)
+	}
+	if got := string(secret.Data[GitPrivateKey]); got != "private-key" {
+		t.Errorf("Secret %q = %q, want private-key", GitPrivateKey, got)
+	}
+	if _, ok := secret.Data[GitKnownHosts]; ok {
+		t.Errorf("Secret data = %v, want no %q key", secret.Data, GitKnownHosts)
+	}
+	if len(secret.Labels) != 0 {
+		t.Errorf("Secret labels = %v, want none", secret.Labels)
+	}
+	if len(store.calls) == 0 || store.calls[0] != "create/Secret/"+GitSecretName {
+		t.Errorf("first resource call = %v, want the git Secret first", store.calls)
+	}
+}
+
+func TestApplyConfigSetCreatesGitSecretWithKnownHosts(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+workflows:
+  orders.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:           set,
+			Identity:      renderTestIdentity(),
+			Cluster:       renderTestClusterConfig(),
+			GitPrivateKey: []byte("private-key"),
+			GitKnownHosts: []byte("known-hosts"),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+
+	secret := storedGitSecret(t, store, cfg.Namespace)
+	if got := string(secret.Data[GitKnownHosts]); got != "known-hosts" {
+		t.Errorf("Secret %q = %q, want known-hosts", GitKnownHosts, got)
+	}
+}
+
+func TestApplyConfigSetFillsGitSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+workflows:
+  orders.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	store.addSecret(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: GitSecretName, Namespace: cfg.Namespace},
+		Data: map[string][]byte{
+			GitKnownHosts: []byte("old-hosts"),
+			"extra":       []byte("keep"),
+		},
+	})
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:           set,
+			Identity:      renderTestIdentity(),
+			Cluster:       renderTestClusterConfig(),
+			GitPrivateKey: []byte("private-key"),
+			GitKnownHosts: []byte("new-hosts"),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+
+	secret := storedGitSecret(t, store, cfg.Namespace)
+	if secret.Type != corev1.SecretTypeSSHAuth {
+		t.Errorf("Secret type = %q, want %q", secret.Type, corev1.SecretTypeSSHAuth)
+	}
+	if got := string(secret.Data[GitPrivateKey]); got != "private-key" {
+		t.Errorf("Secret %q = %q, want private-key", GitPrivateKey, got)
+	}
+	if got := string(secret.Data[GitKnownHosts]); got != "new-hosts" {
+		t.Errorf("Secret %q = %q, want new-hosts", GitKnownHosts, got)
+	}
+	if got := string(secret.Data["extra"]); got != "keep" {
+		t.Errorf("Secret extra data = %q, want keep", got)
+	}
+	if !containsString(store.calls, "update/Secret/"+GitSecretName) {
+		t.Errorf("calls = %v, want an update of the git Secret", store.calls)
+	}
+}
+
+func TestApplyConfigSetLeavesCompleteGitSecretUnchanged(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+workflows:
+  orders.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	store.addSecret(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      GitSecretName,
+			Namespace: cfg.Namespace,
+			Labels:    ResourceLabels(renderTestIdentity(), cfg.Name),
+		},
+		Type: corev1.SecretTypeOpaque,
+		Data: map[string][]byte{
+			GitPrivateKey: []byte("existing-key"),
+			GitKnownHosts: []byte("existing-hosts"),
+		},
+	})
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:           set,
+			Identity:      renderTestIdentity(),
+			Cluster:       renderTestClusterConfig(),
+			GitPrivateKey: []byte("new-key"),
+			GitKnownHosts: []byte("new-hosts"),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+
+	secret := storedGitSecret(t, store, cfg.Namespace)
+	if secret.Type != corev1.SecretTypeOpaque {
+		t.Errorf("Secret type = %q, want unchanged %q", secret.Type, corev1.SecretTypeOpaque)
+	}
+	if got := string(secret.Data[GitPrivateKey]); got != "existing-key" {
+		t.Errorf("Secret %q = %q, want existing-key", GitPrivateKey, got)
+	}
+	if got := string(secret.Data[GitKnownHosts]); got != "existing-hosts" {
+		t.Errorf("Secret %q = %q, want existing-hosts", GitKnownHosts, got)
+	}
+	for _, call := range store.calls {
+		if call == "create/Secret/"+GitSecretName ||
+			call == "update/Secret/"+GitSecretName ||
+			call == "delete/Secret/"+GitSecretName {
+			t.Errorf("apply changed the complete git Secret: %s", call)
+		}
+	}
+}
+
+func TestApplyConfigSetCreatesGitSecretInEveryRepoNamespace(t *testing.T) {
+	orders := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+workflows:
+  orders.created:
+    command: [run]
+`)
+	billing := renderTestConfig(t, "billing", `
+namespace: billing
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+workflows:
+  billing.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{orders, billing}, OctobaNamespace: orders.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(orders.Namespace)
+	store.addSecret(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: NATSSecretName, Namespace: billing.Namespace}})
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(orders.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:           set,
+			Identity:      renderTestIdentity(),
+			Cluster:       renderTestClusterConfig(),
+			GitPrivateKey: []byte("private-key"),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+
+	for _, namespace := range []string{orders.Namespace, billing.Namespace} {
+		secret := storedGitSecret(t, store, namespace)
+		if got := string(secret.Data[GitPrivateKey]); got != "private-key" {
+			t.Errorf("Secret in %q key = %q, want private-key", namespace, got)
+		}
+	}
+}
+
+func storedGitSecret(t *testing.T, store *memoryResourceStore, namespace string) *corev1.Secret {
+	t.Helper()
+
+	resource, ok := store.objects[resourceKey{kind: SecretKind, namespace: namespace, name: GitSecretName}]
+	if !ok {
+		t.Fatalf("git Secret not found in namespace %q", namespace)
+	}
+	secret, ok := resource.Object.(*corev1.Secret)
+	if !ok {
+		t.Fatalf("git Secret object = %T, want *corev1.Secret", resource.Object)
+	}
+	return secret
+}
+
 func TestApplyConfigSetCreatesNoRoleBindingsOrSecretCopies(t *testing.T) {
 	cfg := renderTestConfig(t, "orders", `
 namespace: orders

@@ -45,6 +45,8 @@ const (
 	GitSecretName = "octoba-git"
 	// GitPrivateKey is the Secret key that holds the SSH private key.
 	GitPrivateKey = "ssh-privatekey"
+	// GitKnownHosts is the Secret key that holds the SSH known hosts.
+	GitKnownHosts = "ssh-knownhosts"
 
 	managedByValue = "Octoba"
 	maxNameLength  = 63
