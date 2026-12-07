@@ -11,8 +11,8 @@ workflows:
   <subject-pattern>: <workflow>
 ```
 
-* `namespace` — Sets the namespace the workflows run in
-* `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. Defaults to `octoba`. All config files must use the same value.
+* `namespace` — Sets the namespace the workflows run in. It must be in the [Helm chart](helm.md)'s `repoNamespaces`
+* `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. It is the chart's release namespace. Defaults to `octoba`. All config files must use the same value.
 * `<image>` — Defines the default container [image](#image) for each workflow
 * `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](dead-letter.md)
 * `<workflows>` — Maps a NATS subject pattern to a [workflow](#workflows)

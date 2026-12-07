@@ -4,13 +4,15 @@ How the webhook gateway turns GitHub webhooks into stream messages.
 
 ## Gateway
 
-`octoba webhooks` deploys one gateway for the cluster. It publishes to the stream named by `nats.stream` in the [cluster config](cluster-config.md#stream). The dispatcher consumes the messages directly. See [Consumers](consumers.md).
+The [Helm chart](helm.md#webhooks) deploys one gateway for the cluster when `webhooks.enabled` is true. It publishes to the stream named by `nats.stream` in the [cluster config](cluster-config.md#stream). The dispatcher consumes the messages directly. See [Consumers](consumers.md).
 
 ## Command
 
-[`octoba gateway`](commands.md#octoba-gateway) runs the gateway. The Deployment reads the [webhooks config](webhooks-config.md) at `/etc/octoba/webhooks.yaml`, the NATS credential at `/etc/octoba/nats`, the TLS Secret at `/etc/octoba/tls`, and the repo Secrets at `/etc/octoba/repos/<secret>`. It reads the NATS connection and payload limit from the environment.
+[`octoba gateway`](commands.md#octoba-gateway) runs the gateway. The chart-created Deployment reads the [webhooks config](webhooks-config.md) at `/etc/octoba/webhooks.yaml`, the NATS credential at `/etc/octoba/nats`, the TLS Secret at `/etc/octoba/tls`, and the repo Secrets at `/etc/octoba/repos/<secret>`. It reads the NATS connection and payload limit from the environment.
 
 ## TLS
+
+The chart creates a cert-manager `Certificate` for the webhook TLS Secret when cert-manager is available. Otherwise the cluster administrator creates the Secret. See [Helm](helm.md#webhooks).
 
 The gateway terminates TLS on port 8443, and the Service exposes port 443. It requires TLS 1.2 or later. It terminates TLS itself, so an ingress in front of it must pass TLS through. The certificate must come from a CA GitHub trusts and match the public webhook hostname. The gateway reloads the certificate when the mounted files change. See [Webhooks Config](webhooks-config.md#tls) for the Secret.
 
@@ -18,7 +20,7 @@ The gateway terminates TLS on port 8443, and the Service exposes port 443. It re
 
 The subject for a repo and event is `github.<path>.<event>`, where `<path>` is the repo `uri` without its host, meaning the part after the first `/`, normalized as in [Request](#request). A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
 
-[`octoba webhooks`](commands.md#octoba-webhooks-config) adds each repo and event subject to the stream. When a repo `events` list is empty, it adds `github.<path>.>` so the stream accepts any event.
+[`octoba webhooks`](commands.md#octoba-webhooks) adds each repo and event subject to the stream. When a repo `events` list is empty, it adds `github.<path>.>` so the stream accepts any event. The chart does not add subjects.
 
 ## Request
 

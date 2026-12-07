@@ -4,7 +4,7 @@ Cluster config sets values shared by every Octoba component in a cluster.
 
 ## File
 
-`octoba bootstrap` creates the `cluster` ConfigMap and the shared resources in the Octoba namespace. The ConfigMap holds the cluster config under the `cluster.yaml` key.
+The [Helm chart](helm.md) creates the `cluster` ConfigMap and the shared resources in the Octoba namespace. The ConfigMap holds the cluster config under the `cluster.yaml` key.
 
 ```yaml
 nats:
@@ -26,15 +26,15 @@ limits:
 
 `secret` names the Secret holding credentials and TLS files.
 
-`auth` records the authentication method. `octoba bootstrap` derives it from the Secret.
+`auth` records the authentication method. Set it to the method the Secret supports.
 
-`tls` records the TLS setting. `octoba bootstrap` enables TLS when the Secret has `ca.crt`. The client verifies the server certificate with `ca.crt`.
+`tls` records the TLS setting. Enable it when the Secret has `ca.crt`. The client verifies the server certificate with `ca.crt`.
 
 See [Secret](#secret) for the required keys.
 
 ## Stream
 
-`stream` names the JetStream stream that carries application messages. The cluster administrator creates it. `octoba bootstrap` writes it from `--nats-stream`. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
+`stream` names the JetStream stream that carries application messages. The cluster administrator creates it. The chart records it from `nats.stream`. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
 
 The NATS server must be 2.10 or later. See [Consumers](consumers.md#filters).
 
@@ -58,19 +58,19 @@ Set `duplicate_window` to cover the dispatch deadline, Workflow retries, and web
 
 `limits` values use Kubernetes quantity units, except `dispatchTimeout` and `workflowTTL`, which use a duration, and `dispatchAttempts`, which is a count.
 
-`limits.natsPayload` is the maximum NATS message payload for input and output messages. It defaults to the server's `max_payload`. Octoba uses the smaller value.
+`limits.natsPayload` is the maximum NATS message payload for input and output messages. It is required. Set it to the server's `max_payload` or lower.
 
-`limits.dispatchAttempts` is the number of message deliveries the dispatcher tries before it gives up on creating a Workflow. It defaults to 5. `octoba bootstrap` writes it from `--dispatch-attempts`. See [Dead Letter](dead-letter.md#dispatch).
+`limits.dispatchAttempts` is the number of message deliveries the dispatcher tries before it gives up on creating a Workflow. It defaults to 5. The chart writes it from `limits.dispatchAttempts`. See [Dead Letter](dead-letter.md#dispatch).
 
-`limits.dispatchTimeout` is the deadline for dispatch. It defaults to 1 hour. `octoba bootstrap` writes it from `--dispatch-timeout`. It must be less than the stream `max_age`. The dispatcher stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
+`limits.dispatchTimeout` is the deadline for dispatch. It defaults to 1 hour. The chart writes it from `limits.dispatchTimeout`. It must be less than the stream `max_age`. The dispatcher stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
 
-`limits.workflowTTL` is how long Octoba keeps a finished Workflow. It defaults to 168 hours. `octoba bootstrap` writes it from `--workflow-ttl`. A workflow `ttl` overrides it. See [Argo Workflows](argo.md#workflows).
+`limits.workflowTTL` is how long Octoba keeps a finished Workflow. It defaults to 168 hours. The chart writes it from `limits.workflowTTL`. A workflow `ttl` overrides it. See [Argo Workflows](argo.md#workflows).
 
 ## Secret
 
 The cluster administrator creates the Secret and references it by name. Octoba never stores the Secret in a repository.
 
-`octoba bootstrap` rejects a Secret with keys for more than one auth method. See [Connection](#connection) for the derived settings.
+`octoba bootstrap` rejects a Secret with keys for more than one auth method. See [Connection](#connection) for the connection settings.
 
 | Auth | Required keys |
 |---|---|
@@ -96,7 +96,7 @@ stringData:
     ...
 ```
 
-A Secret belongs to one namespace. `octoba apply` copies it into the namespace from the repository config. The copy name uses the [repository identifier](commands.md#octoba-apply) and the config name.
+A Secret belongs to one namespace. The chart copies the source Secret into each repo namespace under the name `octoba-nats`. One copy serves every repository and config in the namespace. See [Helm](helm.md#secret).
 
 ## Trust
 
@@ -106,6 +106,6 @@ The credential can read every message in the stream with `GetMsg`. It can publis
 
 ## Components
 
-`octoba apply` validates that the required keys exist by name. It does not write secret values into resources other than the Secret copy.
+The chart copies the Secret values into each repo namespace. Other resources reference the copy by name. `octoba apply` does not write secret values.
 
-`octoba bootstrap` renders the connection and limits into the dispatcher Deployment. `octoba webhooks` renders the connection into the webhook gateway Deployment. `octoba apply` renders the connection and limits into the work step environment and the WorkflowTemplate. The components do not read the cluster config at runtime. Rerun `octoba bootstrap`, `octoba apply`, or `octoba webhooks` after changing it.
+The [Helm chart](helm.md) renders the connection and limits into the dispatcher Deployment. When `webhooks.enabled` is true, it renders the connection into the webhook gateway Deployment. `octoba apply` renders the connection and limits into the work step environment and the WorkflowTemplate. The components do not read the cluster config at runtime. Rerun `helm upgrade` or `octoba apply` after changing it.

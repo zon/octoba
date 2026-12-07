@@ -34,13 +34,15 @@ Octoba truncates `<normalized-path>` so the full label value fits 63 characters.
 
 `octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. On a name conflict it errors and leaves the existing resource unchanged.
 
-Shared resources have no `part-of` or `instance` label and belong to `octoba bootstrap` or `octoba webhooks`. The dispatcher resources use `app.kubernetes.io/component: common`. The webhook gateway resources use `app.kubernetes.io/component: webhooks` so their selectors do not overlap the dispatcher.
+Shared resources have no `part-of` or `instance` label. The [Helm chart](helm.md) owns the dispatcher resources and the per-namespace access. It also owns the webhook gateway resources when `webhooks.enabled` is true. The dispatcher resources use `app.kubernetes.io/component: common`. The webhook gateway resources use `app.kubernetes.io/component: webhooks` so their selectors do not overlap the dispatcher.
+
+`octoba apply` does not create RoleBindings or the NATS Secret copy. The chart creates them for every namespace in `repoNamespaces`.
 
 The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. [`octoba apply`](#octoba-apply) does not manage it. See [Consumers](consumers.md#state).
 
 `octoba apply` adds each workflow's mapped subject pattern to its `subjects` list and removes repeats.
 
-The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the repository config. `octoba apply` searches both namespaces for existing resources.
+The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the repository config. `octoba apply` searches both namespaces for existing resources. It requires the chart's `octoba-nats` Secret in each repo namespace.
 
 `octoba apply` adds the missing subjects to the stream. See [Cluster Config](cluster-config.md#stream) for the stream update rules. It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules.
 
@@ -56,11 +58,12 @@ Removes the resources that [`octoba apply`](#octoba-apply) created for a reposit
 
 * The dispatcher ConfigMap and the dispatcher state ConfigMap in `octobaNamespace`
 * The consumer in the [cluster config](cluster-config.md) stream
-* The WorkflowTemplates, work ConfigMaps, RoleBindings, and NATS Secret copy in each workflow namespace
+* The WorkflowTemplates and work ConfigMaps in each repo namespace
 
 It does not delete:
 
 * The dispatcher Deployment, dispatcher ServiceAccount, dispatcher ClusterRole, workflow ClusterRole, or Octoba RoleBinding
+* The per-namespace RoleBindings and the `octoba-nats` Secret copy
 * The webhook gateway
 * The cluster ConfigMap
 * The stream update lease
@@ -69,7 +72,7 @@ It does not delete:
 
 It does not remove stream subjects.
 
-`octoba delete` reads `.octoba/*.yaml` to find `octobaNamespace` and the workflow namespaces. It errors if the config files set conflicting `octobaNamespace` values. It deletes resources with `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. With `--config`, it also filters on `app.kubernetes.io/instance: <config>`. Without `--config`, it deletes every config file for the repository.
+`octoba delete` reads `.octoba/*.yaml` to find `octobaNamespace` and the repo namespaces. It errors if the config files set conflicting `octobaNamespace` values. It deletes resources with `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. With `--config`, it also filters on `app.kubernetes.io/instance: <config>`. Without `--config`, it deletes every config file for the repository.
 
 It deletes the dispatcher ConfigMap first, then the state ConfigMap, the consumer, and the remaining resources. It reads the [cluster config](cluster-config.md) to delete the consumer.
 
@@ -80,24 +83,15 @@ The dispatcher also deletes the consumer and the state ConfigMap when it sees th
 
 ## `octoba bootstrap`
 
-Creates the [cluster config](cluster-config.md) ConfigMap and the shared resources:
+Checks the NATS Secret and stream against the [cluster config](cluster-config.md) requirements. It changes no Kubernetes resource. Run it before installing or upgrading the [Helm chart](helm.md).
 
-* The cluster-wide dispatcher Deployment. See [Consumers](consumers.md#active-dispatcher) for its replica and update strategy
-* The dispatcher ServiceAccount, ClusterRole, and RoleBinding in the Octoba namespace
-* The workflow ClusterRole
+It fails when the Secret has keys for more than one auth method, the server is older than 2.10, the stream does not exist, the stream does not use `limits` retention, or the stream limits do not cover `dispatchTimeout`.
 
-The referenced NATS Secret and `--nats-stream` stream must exist. The stream must meet the [cluster config](cluster-config.md#stream) requirements. The command errors when a requirement fails.
-
-* `--namespace | -n` — Target this Kubernetes namespace. Defaults to `octoba`
+* `--namespace | -n` — Namespace holding the NATS Secret. Defaults to `octoba`
 * `--nats-url` — NATS URL
 * `--nats-secret` — Existing Secret holding NATS credentials and TLS files. Defaults to `nats`
 * `--nats-stream` — Name of the JetStream stream carrying application messages. Defaults to `octoba`
-* `--nats-max-payload` — NATS maximum message payload. Defaults to the server value
-* `--dispatch-attempts` — Dispatch attempt limit. Defaults to `5`
 * `--dispatch-timeout` — Deadline for dispatch. Defaults to `1h`
-* `--workflow-ttl` — Workflow retention after completion. Defaults to `168h`
-* `--image-repository` — Dispatcher image repository
-* `--image-tag` — Dispatcher image tag
 
 ## `octoba validate <subject> <file>`
 
@@ -111,7 +105,7 @@ Runs the cluster-wide dispatcher service. It uses `nats.stream` from the [cluste
 
 ## `octoba gateway`
 
-Runs the webhook gateway. [`octoba webhooks`](#octoba-webhooks-config) deploys it. See [Webhooks](webhooks.md#command) for its config, secret, and environment inputs.
+Runs the webhook gateway. The [Helm chart](helm.md#webhooks) deploys it. See [Webhooks](webhooks.md#command) for its config, secret, and environment inputs.
 
 Users do not normally run it by hand.
 
@@ -121,14 +115,10 @@ Runs one work step. [`octoba apply`](#octoba-apply) generates the WorkflowTempla
 
 Users do not normally run it by hand.
 
-## `octoba webhooks <config>`
+## `octoba webhooks`
 
-Deploys the webhook gateway from a [webhooks config](webhooks-config.md) file. It stores the file under the `webhooks.yaml` key in the `webhooks` ConfigMap and deploys the `webhooks` Deployment and Service. One gateway handles the whole cluster. The command replaces an existing gateway. The resources use `app.kubernetes.io/component: webhooks`, and the Deployment and Service select pods with `app.kubernetes.io/name: webhooks`. See [Webhooks](webhooks.md) for request handling.
+Adds the webhook subjects from the `webhooks` ConfigMap to the [cluster config](cluster-config.md) stream. It changes no Kubernetes resource. The [Helm chart](helm.md#webhooks) deploys the gateway and writes the ConfigMap when `webhooks.enabled` is true.
 
-The referenced TLS Secret must exist and contain `tls.crt` and `tls.key`. The repo Secrets must exist and contain the `secret` key.
+The command reads the repo list from the `webhooks.yaml` key. See [Webhooks Config](webhooks-config.md). It checks that the TLS Secret and repo Secrets exist. It adds each repo and event subject under the stream lease. See [Cluster Config](cluster-config.md#stream) for the lease and subject rules.
 
-The command adds the missing webhook subjects to the stream before it deploys the gateway. See [Cluster Config](cluster-config.md#stream) for the lease and subject rules.
-
-* `--namespace | -n` — Target this Kubernetes namespace. Defaults to `octoba`
-* `--image-repository` — Webhook gateway image repository
-* `--image-tag` — Webhook gateway image tag
+* `--namespace | -n` — Namespace holding the cluster config and `webhooks` ConfigMap. Defaults to `octoba`

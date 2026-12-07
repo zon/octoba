@@ -71,7 +71,8 @@ Add one path test that applies a fixture, dispatches a message, runs work, and c
 
 Run a small smoke suite on kind with Argo Workflows installed:
 
-* `octoba bootstrap`
+* Install the Helm chart with `webhooks.enabled` and a webhook TLS Secret
+* `octoba webhooks`
 * `octoba apply` with a repository fixture
 * Publish a message and check for the Workflow and its output
 * Send a signed webhook

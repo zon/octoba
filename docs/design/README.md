@@ -3,6 +3,7 @@
 - [Config](config.md) — the `.octoba/*.yaml` repository config schema
 - [Dead Letter](dead-letter.md) — how Octoba handles messages a workflow cannot process
 - [Cluster Config](cluster-config.md) — cluster-wide settings, including NATS
+- [Helm](helm.md) — the chart that installs the shared resources and repo namespace access
 - [Commands](commands.md) — the `octoba` CLI commands
 - [Webhooks Config](webhooks-config.md) — the webhook gateway config schema
 - [Webhooks](webhooks.md) — how the webhook gateway handles requests and publishes events

@@ -20,6 +20,10 @@ COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 
 A work image should use a binary from the same major version as the cluster. It keeps its own base and tools. Octoba does not check the image for the binary. A workflow without it fails when the container starts. See [Work](work.md#step).
 
+## Chart
+
+The release publishes the `octoba` Helm chart as an OCI artifact at `ghcr.io/zon/octoba/charts/octoba`. The chart version is the release version without the `v`. The chart and the image share the version, so the dispatcher and webhook gateway stay on the same build. See [Helm](helm.md).
+
 ## Branches
 
 * `dev` — integration branch. A push publishes a dev release.
@@ -75,9 +79,10 @@ A push to `dev` or `main` runs the workflow:
 * Run the kind suite against the built image
 * Scan the image with Trivy and stop on a high or critical vulnerability
 * Push the image to GHCR
+* Package and push the Helm chart to GHCR
 * Create the Git tag and GitHub release for the commit after the push succeeds
 
-The release names the published image. The workflow authenticates to GHCR with the repository `GITHUB_TOKEN`. It pins every action by commit SHA.
+The release names the published image and chart. The workflow authenticates to GHCR with the repository `GITHUB_TOKEN`. It pins every action by commit SHA.
 
 The nightly schedule runs the kind suite and publishes nothing. See [Testing](../testing.md).
 
@@ -97,7 +102,7 @@ Promotion uses the `dev` tip. The prod version comes from `bump` and the newest 
 
 Octoba needs a Kubernetes cluster with Argo Workflows, a NATS JetStream stream, and the NATS Secret. See [Cluster Config](cluster-config.md#stream).
 
-`octoba bootstrap` and `octoba webhooks` run the release image. Workflow images include the `octoba` binary from the same major version. See [Work image](#work-image).
+The [Helm chart](helm.md) uses the release image for the dispatcher and, when `webhooks.enabled` is true, the webhook gateway. The chart version and image tag come from the release version. Workflow images include the `octoba` binary from the same major version. See [Work image](#work-image).
 
 [Install](../install.md) gives the steps. [README](../../README.md) links it.
 
@@ -111,4 +116,4 @@ Rebuild work images when moving to a new major version. See [Work image](#work-i
 
 ## Verification
 
-The kind suite builds the image, loads it into the cluster, and installs it with the CLI. It proves bootstrap, apply, dispatch, work, webhooks, delete, and replay as one flow. The suite uses the built image for the dispatcher and the webhook gateway. Its work image includes the binary from the built image. See [Testing](../testing.md).
+The kind suite builds the image, loads it into the cluster, installs the chart, and runs the CLI. It proves install, apply, dispatch, work, webhooks, delete, and replay as one flow. The suite uses the built image for the dispatcher and the webhook gateway. Its work image includes the binary from the built image. See [Testing](../testing.md).

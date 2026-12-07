@@ -19,26 +19,22 @@ Use the new release tag in place of `v1.2.3`. See [Release Version](design/relea
 octoba apply
 ```
 
-Run `octoba bootstrap` with the new release image:
+Upgrade the [Helm chart](design/helm.md) with the new release version:
 
 ```sh
-octoba bootstrap \
-  --nats-url nats://nats.octoba.svc:4222 \
-  --nats-secret nats \
-  --nats-stream octoba \
-  --image-repository ghcr.io/zon/octoba \
-  --image-tag 1.2.3
+helm upgrade octoba oci://ghcr.io/zon/octoba/charts/octoba \
+  --version 1.2.3 \
+  --namespace octoba \
+  --values values.yaml
 ```
 
-When the cluster receives GitHub webhooks, run `octoba webhooks` with the same image:
+When the cluster receives GitHub webhooks and the chart has `webhooks.enabled: true`, add the webhook subjects:
 
 ```sh
-octoba webhooks webhooks.yaml \
-  --image-repository ghcr.io/zon/octoba \
-  --image-tag 1.2.3
+octoba webhooks
 ```
 
-Use the new release version without `v` as the image tag. See [Bootstrap](design/commands.md#octoba-bootstrap), [Webhooks Command](design/commands.md#octoba-webhooks-config), and [Cluster Config](design/cluster-config.md#connection).
+Use the new release version without `v` as the chart version and image tag. See [Helm](design/helm.md), [Webhooks Command](design/commands.md#octoba-webhooks), and [Cluster Config](design/cluster-config.md#connection).
 
 ### 3. Rebuild work images for a new major version
 
@@ -58,4 +54,4 @@ Keep the dispatcher and webhook gateway on the same version after the upgrade.
 
 ## Flag Changes
 
-`octoba apply` no longer accepts `--image-repository` or `--image-tag`. Set the workflow image in `.octoba/*.yaml` with the [Config Image](design/config.md#image) fields. `octoba bootstrap` and `octoba webhooks` still require both flags.
+`octoba apply` no longer accepts `--image-repository` or `--image-tag`. Set the workflow image in `.octoba/*.yaml` with the [Config Image](design/config.md#image) fields. `octoba webhooks` no longer takes a config file or image flags. It reads the chart's `webhooks` ConfigMap. `octoba bootstrap` no longer takes image flags or changes resources. It checks the NATS Secret and stream.

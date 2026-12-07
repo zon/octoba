@@ -19,10 +19,19 @@ octoba --version
 
 Use a release tag in place of `v1.2.3`. See [Release Version](design/release.md#version) and [Version Command](design/commands.md#octoba---version).
 
-### 2. Create the namespace, NATS Secret, and stream
+### 2. Create the namespaces, NATS Secret, and stream
+
+The [Helm chart](design/helm.md) does not create namespaces. Create the Octoba namespace and one namespace for each repository:
 
 ```sh
 kubectl create namespace octoba
+kubectl create namespace shop
+kubectl create namespace billing
+```
+
+List the same namespaces in the chart values in step 4.
+
+```sh
 kubectl apply -f nats-secret.yaml
 ```
 
@@ -40,22 +49,57 @@ stringData:
   password: <password>
 ```
 
-Create the stream named by `--nats-stream` with JetStream. It must use `limits` retention and cover the dispatch deadline. See [Cluster Config](design/cluster-config.md#stream).
+Create the stream named by `nats.stream` with JetStream. It must use `limits` retention and cover the dispatch deadline. See [Cluster Config](design/cluster-config.md#stream).
 
-### 3. Run `octoba bootstrap` with the image repository and release version
+### 3. Check the cluster
 
 ```sh
 octoba bootstrap \
   --nats-url nats://nats.octoba.svc:4222 \
   --nats-secret nats \
-  --nats-stream octoba \
-  --image-repository ghcr.io/zon/octoba \
-  --image-tag 1.2.3
+  --nats-stream octoba
 ```
 
-Use the release version without `v` as the image tag. See [Release Image](design/release.md#image), [Release Version](design/release.md#version), [Bootstrap](design/commands.md#octoba-bootstrap), and [Cluster Config](design/cluster-config.md#connection).
+The command checks the Secret and stream. It changes no resources. See [Bootstrap](design/commands.md#octoba-bootstrap) and [Cluster Config](design/cluster-config.md#connection).
 
-### 4. Build each workflow image with the `octoba` binary
+### 4. Install the Helm chart
+
+Create `values.yaml`:
+
+```yaml
+repoNamespaces: [shop, billing]
+nats:
+  url: nats://nats.octoba.svc:4222
+  secret: nats
+  auth: basic
+  tls: false
+  stream: octoba
+limits:
+  natsPayload: 1M
+  dispatchAttempts: 5
+  dispatchTimeout: 1h
+  workflowTTL: 168h
+image:
+  repository: ghcr.io/zon/octoba
+  tag: 1.2.3
+```
+
+Set `nats.auth` and `nats.tls` from the Secret. List every repository namespace in `repoNamespaces`. Set `octobaNamespace` in each repository config to the chart's release namespace.
+
+Install the chart in the Octoba namespace:
+
+```sh
+helm install octoba oci://ghcr.io/zon/octoba/charts/octoba \
+  --version 1.2.3 \
+  --namespace octoba \
+  --values values.yaml
+```
+
+The chart expects the Octoba namespace and every `repoNamespaces` entry to exist. It creates the dispatcher Deployment, the shared RBAC, and the per-namespace RoleBindings and `octoba-nats` Secret copies. See [Helm](design/helm.md#resources).
+
+Use the release version without `v` as the chart version and image tag. See [Release Image](design/release.md#image) and [Release Version](design/release.md#version).
+
+### 5. Build each workflow image with the `octoba` binary
 
 Add this line to each workflow image build:
 
@@ -65,9 +109,9 @@ COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 
 Use an image from the same major version as the cluster. See [Work Image](design/release.md#work-image) and [Work](design/work.md#step). Octoba does not check the image for the binary. A missing binary fails when the container starts.
 
-### 5. Add `.octoba/*.yaml` to each repository and run `octoba apply`
+### 6. Add `.octoba/*.yaml` to each repository and run `octoba apply`
 
-Point each workflow image at the image from step 4.
+Point each workflow image at the image from step 5.
 
 ```sh
 octoba apply
@@ -75,14 +119,45 @@ octoba apply
 
 The command uses the Git origin as the repository. Pass `--repo` to override it. See [Config Image](design/config.md#image), [Config Workflows](design/config.md#workflows), [Apply](design/commands.md#octoba-apply), and [Argo Workflows](design/argo.md#workflows).
 
-### 6. Run `octoba webhooks` when the cluster receives GitHub webhooks
+### 7. Enable webhooks when the cluster receives GitHub webhooks
 
-Create the TLS Secret and one Secret per repository, then run:
+Create one Secret per repository. For TLS, use cert-manager when it is installed, or create the TLS Secret yourself.
 
-```sh
-octoba webhooks webhooks.yaml \
-  --image-repository ghcr.io/zon/octoba \
-  --image-tag 1.2.3
+With cert-manager, set `webhooks.enabled: true` and add the gateway config:
+
+```yaml
+certManager:
+  enabled: true
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+webhooks:
+  enabled: true
+  tls:
+    secret: octoba-webhooks-tls
+    dnsNames:
+      - webhooks.example.com
+  repos:
+    - uri: github.com/zon/octoba
+      events: [push]
+      secret: octoba-webhooks
 ```
 
-Use the release version without `v` as the image tag. See [Webhooks Config TLS](design/webhooks-config.md#tls), [Webhooks Config Repos](design/webhooks-config.md#repos), [Webhook TLS](design/webhooks.md#tls), and [Webhooks Command](design/commands.md#octoba-webhooks-config).
+The chart creates a `Certificate` and cert-manager writes the TLS Secret. Wait for cert-manager to write the Secret before the next step. Use `certManager.enabled: auto` to create the `Certificate` only when cert-manager is present. Without cert-manager, create the TLS Secret and set `certManager.enabled: false`.
+
+Upgrade the chart to deploy the gateway:
+
+```sh
+helm upgrade octoba oci://ghcr.io/zon/octoba/charts/octoba \
+  --version 1.2.3 \
+  --namespace octoba \
+  --values values.yaml
+```
+
+Add the webhook subjects to the stream:
+
+```sh
+octoba webhooks
+```
+
+See [Webhooks Config](design/webhooks-config.md), [Webhook TLS](design/webhooks.md#tls), [Webhooks Command](design/commands.md#octoba-webhooks), and [Helm](design/helm.md#webhooks).
