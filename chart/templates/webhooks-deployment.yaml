@@ -1,0 +1,80 @@
+{{- if .Values.webhooks.enabled }}
+{{- $repoSecrets := list -}}
+{{- range .Values.webhooks.repos -}}
+{{- if not (has .secret $repoSecrets) -}}
+{{- $repoSecrets = append $repoSecrets .secret -}}
+{{- end -}}
+{{- end -}}
+{{- $repoSecrets = sortAlpha $repoSecrets -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: webhooks
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "octoba.webhooksLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "octoba.webhooksSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "octoba.webhooksLabels" . | nindent 8 }}
+    spec:
+      volumes:
+        - name: config
+          configMap:
+            name: webhooks
+        - name: nats
+          secret:
+            secretName: {{ .Values.nats.secret }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.webhooks.tls.secret }}
+{{- range $index, $secret := $repoSecrets }}
+        - name: repo-{{ $index }}
+          secret:
+            secretName: {{ $secret }}
+{{- end }}
+      containers:
+        - name: webhooks
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["octoba", "gateway"]
+          ports:
+            - name: https
+              containerPort: 8443
+              protocol: TCP
+          env:
+            - name: NATS_URL
+              value: {{ .Values.nats.url | quote }}
+            - name: NATS_AUTH
+              value: {{ .Values.nats.auth | default "basic" | quote }}
+            - name: NATS_TLS
+              value: {{ .Values.nats.tls | quote }}
+            - name: NATS_STREAM
+              value: {{ .Values.nats.stream | quote }}
+            - name: NATS_MAX_PAYLOAD
+              value: {{ .Values.limits.natsPayload | toString | quote }}
+          readinessProbe:
+            tcpSocket:
+              port: 8443
+          volumeMounts:
+            - name: config
+              mountPath: /etc/octoba
+              readOnly: true
+            - name: nats
+              mountPath: /etc/octoba/nats
+              readOnly: true
+            - name: tls
+              mountPath: /etc/octoba/tls
+              readOnly: true
+{{- range $index, $secret := $repoSecrets }}
+            - name: repo-{{ $index }}
+              mountPath: /etc/octoba/repos/{{ $secret }}
+              readOnly: true
+{{- end }}
+{{- end }}

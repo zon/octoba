@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dispatcher
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "octoba.commonLabels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "octoba.commonSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "octoba.commonLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: dispatcher
+      volumes:
+        - name: nats
+          secret:
+            secretName: {{ .Values.nats.secret }}
+      containers:
+        - name: dispatcher
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          command: ["octoba", "dispatcher"]
+          env:
+            - name: NATS_URL
+              value: {{ .Values.nats.url | quote }}
+            - name: NATS_SECRET
+              value: {{ .Values.nats.secret | quote }}
+            - name: NATS_AUTH
+              value: {{ .Values.nats.auth | default "basic" | quote }}
+            - name: NATS_TLS
+              value: {{ .Values.nats.tls | quote }}
+            - name: NATS_STREAM
+              value: {{ .Values.nats.stream | quote }}
+            - name: NATS_MAX_PAYLOAD
+              value: {{ .Values.limits.natsPayload | toString | quote }}
+            - name: DISPATCH_ATTEMPTS
+              value: {{ .Values.limits.dispatchAttempts | toString | quote }}
+            - name: DISPATCH_TIMEOUT
+              value: {{ .Values.limits.dispatchTimeout | quote }}
+            - name: WORKFLOW_TTL
+              value: {{ .Values.limits.workflowTTL | quote }}
+          volumeMounts:
+            - name: nats
+              mountPath: /etc/octoba/nats
+              readOnly: true

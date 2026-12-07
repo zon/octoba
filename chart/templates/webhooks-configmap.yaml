@@ -1,0 +1,28 @@
+{{- if .Values.webhooks.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: webhooks
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "octoba.webhooksLabels" . | nindent 4 }}
+data:
+  webhooks.yaml: |
+    tls:
+      secret: {{ .Values.webhooks.tls.secret | quote }}
+{{- if .Values.webhooks.repos }}
+    repos:
+{{- range .Values.webhooks.repos }}
+      - uri: {{ .uri | toString | quote }}
+        secret: {{ .secret | toString | quote }}
+{{- if .events }}
+        events:
+{{- range .events }}
+          - {{ . | toString | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- else }}
+    repos: []
+{{- end }}
+{{- end }}

@@ -1,0 +1,44 @@
+# Namespaces that hold Octoba workflows. Every entry must already exist.
+repoNamespaces: []
+
+nats:
+  # NATS server URLs. Required.
+  url: ""
+  # Existing Secret in the release namespace. Its data is copied to every
+  # repo namespace as octoba-nats.
+  secret: nats
+  # basic | token | credential | nkey
+  auth: basic
+  tls: false
+  # JetStream stream carrying application messages. Required.
+  stream: ""
+
+limits:
+  # Maximum NATS payload. Required. A Kubernetes quantity.
+  natsPayload: ""
+  dispatchAttempts: 5
+  dispatchTimeout: 1h
+  workflowTTL: 168h
+
+image:
+  # Required.
+  repository: ""
+  # Required. The release version without the v.
+  tag: ""
+
+certManager:
+  # auto | true | false. auto creates the Certificate only when the
+  # cert-manager.io/v1 API exists.
+  enabled: auto
+  issuerRef:
+    name: ""
+    kind: ClusterIssuer
+    group: cert-manager.io
+
+webhooks:
+  enabled: false
+  tls:
+    # Existing Secret, or the Secret cert-manager writes.
+    secret: ""
+    dnsNames: []
+  repos: []
