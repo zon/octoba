@@ -199,6 +199,12 @@ func (r Repo) SSHURL() (string, error) {
 	return "git@" + host + ":" + path, nil
 }
 
+// HostPath returns the host and path for the repository URI.
+func (r Repo) HostPath() (string, string, error) {
+	host, path, _, err := parseRepoURI(r.URI)
+	return host, path, err
+}
+
 func cleanRepoHostPath(host, path, raw string) (string, string, error) {
 	host = strings.Trim(host, "/")
 	path = strings.Trim(path, "/")

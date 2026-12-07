@@ -32,3 +32,28 @@ func TestRepoSSHURLRejectsInvalidURI(t *testing.T) {
 		t.Fatal("SSHURL() error = nil, want an invalid URI error")
 	}
 }
+
+func TestRepoHostPath(t *testing.T) {
+	tests := []struct {
+		uri      string
+		wantHost string
+		wantPath string
+	}{
+		{uri: "github.com/zon/octoba", wantHost: "github.com", wantPath: "zon/octoba"},
+		{uri: "https://github.com/zon/octoba.git", wantHost: "github.com", wantPath: "zon/octoba.git"},
+		{uri: "https://github.example.com/zon/octoba", wantHost: "github.example.com", wantPath: "zon/octoba"},
+		{uri: "ssh://git@github.com/zon/octoba", wantHost: "github.com", wantPath: "zon/octoba"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.uri, func(t *testing.T) {
+			host, path, err := (Repo{URI: tt.uri}).HostPath()
+			if err != nil {
+				t.Fatalf("HostPath() error = %v", err)
+			}
+			if host != tt.wantHost || path != tt.wantPath {
+				t.Errorf("HostPath() = %q, %q, want %q, %q", host, path, tt.wantHost, tt.wantPath)
+			}
+		})
+	}
+}
