@@ -27,6 +27,7 @@ import (
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/client-go/util/retry"
 )
 
 const bootstrapTimeout = 2 * time.Minute
@@ -628,62 +629,79 @@ func markResourcesStale(t *testing.T, ctx context.Context, namespace string) {
 
 	label := map[string]string{"stale": "true"}
 
-	configMap, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Get(ctx, bootstrap.ConfigMapName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get cluster ConfigMap: %v", err)
-	}
-	configMap.Labels = label
-	configMap.Data = map[string]string{bootstrap.ConfigMapKey: "stale"}
-	if _, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Update(ctx, configMap, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("mark cluster ConfigMap stale: %v", err)
-	}
+	retryUpdate(t, "cluster ConfigMap", func() error {
+		configMap, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Get(ctx, bootstrap.ConfigMapName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		configMap.Labels = label
+		configMap.Data = map[string]string{bootstrap.ConfigMapKey: "stale"}
+		_, err = e2eCluster.client.CoreV1().ConfigMaps(namespace).Update(ctx, configMap, metav1.UpdateOptions{})
+		return err
+	})
 
-	deployment, err := e2eCluster.client.AppsV1().Deployments(namespace).Get(ctx, bootstrap.DeploymentName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher Deployment: %v", err)
-	}
-	deployment.Labels = label
-	deployment.Spec.Template.Spec.Containers[0].Image = "stale:image"
-	if _, err := e2eCluster.client.AppsV1().Deployments(namespace).Update(ctx, deployment, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("mark dispatcher Deployment stale: %v", err)
-	}
+	retryUpdate(t, "dispatcher Deployment", func() error {
+		deployment, err := e2eCluster.client.AppsV1().Deployments(namespace).Get(ctx, bootstrap.DeploymentName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		deployment.Labels = label
+		deployment.Spec.Template.Spec.Containers[0].Image = "stale:image"
+		_, err = e2eCluster.client.AppsV1().Deployments(namespace).Update(ctx, deployment, metav1.UpdateOptions{})
+		return err
+	})
 
-	serviceAccount, err := e2eCluster.client.CoreV1().ServiceAccounts(namespace).Get(ctx, bootstrap.ServiceAccountName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher ServiceAccount: %v", err)
-	}
-	serviceAccount.Labels = label
-	if _, err := e2eCluster.client.CoreV1().ServiceAccounts(namespace).Update(ctx, serviceAccount, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("mark dispatcher ServiceAccount stale: %v", err)
-	}
+	retryUpdate(t, "dispatcher ServiceAccount", func() error {
+		serviceAccount, err := e2eCluster.client.CoreV1().ServiceAccounts(namespace).Get(ctx, bootstrap.ServiceAccountName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		serviceAccount.Labels = label
+		_, err = e2eCluster.client.CoreV1().ServiceAccounts(namespace).Update(ctx, serviceAccount, metav1.UpdateOptions{})
+		return err
+	})
 
-	clusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, bootstrap.ClusterRoleName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher ClusterRole: %v", err)
-	}
-	clusterRole.Labels = label
-	clusterRole.Rules = nil
-	if _, err := e2eCluster.client.RbacV1().ClusterRoles().Update(ctx, clusterRole, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("mark dispatcher ClusterRole stale: %v", err)
-	}
+	retryUpdate(t, "dispatcher ClusterRole", func() error {
+		clusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, bootstrap.ClusterRoleName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		clusterRole.Labels = label
+		clusterRole.Rules = nil
+		_, err = e2eCluster.client.RbacV1().ClusterRoles().Update(ctx, clusterRole, metav1.UpdateOptions{})
+		return err
+	})
 
-	workflowClusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, bootstrap.WorkflowClusterRoleName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get workflow ClusterRole: %v", err)
-	}
-	workflowClusterRole.Labels = label
-	workflowClusterRole.Rules = nil
-	if _, err := e2eCluster.client.RbacV1().ClusterRoles().Update(ctx, workflowClusterRole, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("mark workflow ClusterRole stale: %v", err)
-	}
+	retryUpdate(t, "workflow ClusterRole", func() error {
+		workflowClusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, bootstrap.WorkflowClusterRoleName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		workflowClusterRole.Labels = label
+		workflowClusterRole.Rules = nil
+		_, err = e2eCluster.client.RbacV1().ClusterRoles().Update(ctx, workflowClusterRole, metav1.UpdateOptions{})
+		return err
+	})
 
-	roleBinding, err := e2eCluster.client.RbacV1().RoleBindings(namespace).Get(ctx, bootstrap.RoleBindingName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher RoleBinding: %v", err)
-	}
-	roleBinding.Labels = label
-	if _, err := e2eCluster.client.RbacV1().RoleBindings(namespace).Update(ctx, roleBinding, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("mark dispatcher RoleBinding stale: %v", err)
+	retryUpdate(t, "dispatcher RoleBinding", func() error {
+		roleBinding, err := e2eCluster.client.RbacV1().RoleBindings(namespace).Get(ctx, bootstrap.RoleBindingName, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		roleBinding.Labels = label
+		_, err = e2eCluster.client.RbacV1().RoleBindings(namespace).Update(ctx, roleBinding, metav1.UpdateOptions{})
+		return err
+	})
+}
+
+// retryUpdate runs update until it succeeds, transparently re-reading the
+// object after a resourceVersion conflict. Controllers may update an object's
+// status between our read and write, so a single Get then Update can race.
+func retryUpdate(t *testing.T, what string, update func() error) {
+	t.Helper()
+
+	if err := retry.RetryOnConflict(retry.DefaultRetry, update); err != nil {
+		t.Fatalf("mark %s stale: %v", what, err)
 	}
 }
 
