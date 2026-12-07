@@ -66,11 +66,15 @@ A scalar value SHALL resolve as its text. An object or array SHALL resolve as co
 
 ### Requirement: Repository Cloning
 
-`octoba work` SHALL read the repo list from the work ConfigMap. Before it runs the command, it SHALL clone each repo over SSH into `/workspace/<dir>`, where `<dir>` is the repo directory. It SHALL use `git@<host>:<path>` for the clone.
+`octoba work` SHALL read the repo list from the work ConfigMap. Before it runs the command, it SHALL clone each repo into `/workspace/<dir>`, where `<dir>` is the repo directory. It SHALL choose the transport from the repo `uri`. See [Git Auth](../docs/design/git-auth.md).
 
-It SHALL use the SSH private key at `/etc/octoba/git/ssh-privatekey`. When the mounted Secret has `ssh-knownhosts`, it SHALL verify the host keys with that file. Otherwise it SHALL use the work image's known hosts. It MUST NOT prompt for credentials.
+For an SSH repo, it SHALL clone `git@<host>:<path>` with the private key at `/etc/octoba/git/ssh-privatekey`. When the mounted Secret has `ssh-knownhosts`, it SHALL verify the host keys with that file. Otherwise it SHALL use the work image's known hosts.
 
-A clone failure SHALL make `octoba work` exit with code 1. It MUST NOT run the command or publish output.
+For an HTTPS repo, it SHALL read `github-app-id` and `github-app-private-key` from `/etc/octoba/git`. It SHALL use `githubInstallationId` from the repo when set. Otherwise it SHALL resolve the installation with `GET /repos/<owner>/<repo>/installation`. It SHALL sign a JWT with the private key, exchange it for an installation token, configure `gh` as the Git credential helper for the host, and clone with the token in `GH_TOKEN`. It MUST NOT write the token to a clone URL, the work ConfigMap, or output. It SHALL use a temporary `GH_CONFIG_DIR`.
+
+It MUST NOT prompt for credentials.
+
+A clone, installation lookup, or token exchange failure SHALL make `octoba work` exit with code 1. It MUST NOT run the command or publish output.
 
 The command SHALL run in `/workspace` by default. When a repo sets `workingDir: true`, the command SHALL run in that repo's directory.
 
@@ -86,6 +90,40 @@ The command SHALL run in `/workspace` by default. When a repo sets `workingDir: 
 - GIVEN a repo with `dir: service`
 - WHEN `octoba work` clones it
 - THEN it clones into `/workspace/service`
+
+#### Scenario: HTTPS repository is cloned
+
+- GIVEN a work ConfigMap with an HTTPS repo and GitHub App credentials
+- WHEN `octoba work` clones it
+- THEN it mints an installation token
+- AND it configures `gh` as the Git credential helper
+- AND it does not prompt
+
+#### Scenario: Pinned installation ID
+
+- GIVEN an HTTPS repo with `githubInstallationId`
+- WHEN `octoba work` mints the token
+- THEN it uses that installation ID
+- AND it does not look up the installation
+
+#### Scenario: Installation ID is resolved
+
+- GIVEN an HTTPS repo without `githubInstallationId`
+- WHEN `octoba work` mints the token
+- THEN it reads the installation for the repository
+
+#### Scenario: Mixed transports
+
+- GIVEN a work ConfigMap with an SSH repo and an HTTPS repo
+- WHEN `octoba work` clones them
+- THEN both repositories are cloned into their directories
+
+#### Scenario: Installation lookup failure
+
+- GIVEN an HTTPS repo whose installation cannot be read
+- WHEN `octoba work` starts
+- THEN it exits with code 1
+- AND it does not run the command
 
 #### Scenario: Known hosts are optional
 

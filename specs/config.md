@@ -49,9 +49,13 @@ Each config file MUST set `namespace`. It MUST be a namespace the [Helm chart](c
 
 A config file MAY set `repos` as a list. Every workflow in the file MUST use the same list.
 
-Each entry MUST set `uri` with a host and a path. Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config file MUST NOT use the same `dir`.
+Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git@<host>:<path>` value MUST use SSH. An `ssh://` value MUST use SSH. An `https://` value MUST use HTTPS. Octoba MUST reject `http://` and any other scheme. See [Git Auth](../docs/design/git-auth.md#transport).
+
+Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config file MUST NOT use the same `dir`.
 
 An entry MAY set `workingDir`. It MUST default to `false`. At most one entry in one config file MAY set it to `true`. A second entry that sets it to `true` MUST be an error.
+
+An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUST be set only on an HTTPS repo. Without it, the work step resolves the installation. See [Git Auth](../docs/design/git-auth.md#installation).
 
 #### Scenario: Default repository directory
 
@@ -64,6 +68,37 @@ An entry MAY set `workingDir`. It MUST default to `false`. At most one entry in 
 - GIVEN a repo with `uri: github.com/zon/octoba` and `dir: service`
 - WHEN the config is validated
 - THEN its directory is `service`
+
+#### Scenario: HTTPS repository
+
+- GIVEN a repo with `uri: https://github.com/zon/octoba`
+- WHEN the config is validated
+- THEN the repo uses HTTPS
+- AND its directory is `octoba`
+
+#### Scenario: Plain HTTP repository is rejected
+
+- GIVEN a repo with `uri: http://github.com/zon/octoba`
+- WHEN the config is validated
+- THEN the command reports an error naming the repo `uri`
+
+#### Scenario: Installation ID is accepted
+
+- GIVEN an HTTPS repo with `githubInstallationId: "7890"`
+- WHEN the config is validated
+- THEN the repo keeps the installation ID
+
+#### Scenario: Invalid installation ID
+
+- GIVEN a repo with a `githubInstallationId` that is not a positive integer
+- WHEN the config is validated
+- THEN the command reports an error naming the field
+
+#### Scenario: Installation ID on an SSH repo
+
+- GIVEN an SSH repo with `githubInstallationId: "7890"`
+- WHEN the config is validated
+- THEN the command reports an error naming the field
 
 #### Scenario: Duplicate repository directory
 

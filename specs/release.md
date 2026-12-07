@@ -23,12 +23,17 @@ The first release SHALL target linux/amd64 only. The image SHALL use a multi-sta
 
 ### Requirement: Work Image
 
-A work image SHALL include the `octoba` binary from a release image. It SHALL keep its own base and tools. Octoba SHALL NOT check the image for the binary. A workflow whose image lacks it SHALL fail when the container starts. See [Work](../docs/design/work.md#step).
+A work image SHALL include the `octoba` binary from a release image, `git`, and the `gh` CLI on `PATH`. It SHALL keep its own base and tools. Octoba SHALL NOT check the image for the binary or tools. A workflow whose image lacks them SHALL fail when it uses them. See [Work](../docs/design/work.md#step) and [Git Auth](../docs/design/git-auth.md#work).
 
 #### Scenario: Work image copies the binary
 - GIVEN a work image that copies `/usr/local/bin/octoba` from a release image
 - WHEN the workflow step runs
 - THEN `octoba work` runs in the step
+
+#### Scenario: Work image has the clone tools
+- GIVEN a work image built for Octoba
+- WHEN an HTTPS clone runs
+- THEN `git` and `gh` are available on `PATH`
 
 ### Requirement: Chart
 
@@ -292,7 +297,7 @@ Install SHALL follow these steps:
 2. Create the Octoba namespace, the repo namespaces, the NATS Secret, and the stream.
 3. Run `octoba bootstrap` to check the Secret and stream.
 4. Install the Helm chart with `repoNamespaces`, NATS, limits, image, and optional cert-manager and webhooks values.
-5. Build each workflow image with the `octoba` binary.
+5. Build each workflow image with the `octoba` binary, `git`, and `gh`.
 6. Add `.octoba/*.yaml` to each repository and run `octoba apply`.
 7. Enable webhooks in the chart and run `octoba webhooks` when the cluster receives GitHub webhooks.
 
@@ -355,13 +360,14 @@ The chart and commands SHALL replace resources in place. Workflows already creat
 
 ### Requirement: Release Verification
 
-The kind suite SHALL build the image, load it into the cluster, install the chart, and run the CLI. It SHALL prove chart install, bootstrap check, apply, dispatch, work, webhooks subjects, delete, and replay as one flow. It SHALL use the built image for the dispatcher and the webhook gateway. Its work image SHALL include the binary from the built image. See [Testing](../docs/testing.md).
+The kind suite SHALL build the image, load it into the cluster, install the chart, and run the CLI. It SHALL prove chart install, bootstrap check, apply, dispatch, work, webhooks subjects, delete, and replay as one flow. It SHALL use the built image for the dispatcher and the webhook gateway. Its work image SHALL include the binary from the built image, `git`, and `gh`. See [Testing](../docs/testing.md).
 
 #### Scenario: Suite uses the built image
 - GIVEN the kind suite
 - WHEN it installs Octoba
 - THEN the dispatcher and webhook gateway run the built image
 - AND the work image holds the same binary
+- AND the work image holds `git` and `gh`
 
 #### Scenario: Full flow passes
 - GIVEN the kind suite

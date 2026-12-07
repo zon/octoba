@@ -10,7 +10,7 @@ Apply and delete the repository-specific Kubernetes and NATS resources for a rep
 
 `octoba apply` SHALL apply every config file in the repository config set. It SHALL read the cluster config from the shared Octoba namespace and use it for the stream, limits, and rendered NATS connection.
 
-It SHALL accept `--context`, `--repo`, `--git-private-key`, `--git-known-hosts`, and `--nats-url`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
+It SHALL accept `--context`, `--repo`, `--git-private-key`, `--git-known-hosts`, `--github-app-id`, `--github-app-private-key`, and `--nats-url`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
 
 `--nats-url` SHALL override the cluster config URL for the command's own connection. Apply MUST render the cluster config URL into the resources it writes.
 
@@ -156,46 +156,92 @@ The dispatcher ConfigMap name MUST include the repository identifier and the con
 
 ### Requirement: Git Credentials
 
-When a config file has a non-empty `repos` list, apply MUST require the `octoba-git` Secret in that config file's namespace. The Secret MUST have `ssh-privatekey`. One Secret SHALL serve every repository and config in the namespace.
+When a config file has a non-empty `repos` list, apply MUST require the `octoba-git` Secret in that config file's namespace. One Secret SHALL serve every repository and config in the namespace.
 
-When the Secret or `ssh-privatekey` is missing, apply MUST fail before it changes any resource unless `--git-private-key` is set. With a path in `--git-private-key`, apply SHALL create or fill the Secret as `kubernetes.io/ssh-auth` with the file contents under `ssh-privatekey`. When `--git-known-hosts` is set, it SHALL write the file contents under `ssh-knownhosts`. It MUST NOT change a Secret that has `ssh-privatekey`.
+The Secret MUST have `ssh-privatekey` when any repo uses SSH. It MUST have `github-app-id` and `github-app-private-key` when any repo uses HTTPS. It MAY have `ssh-knownhosts`.
+
+When a required key is missing, apply MUST fail before it changes any resource unless the matching option is set. `--git-private-key` fills `ssh-privatekey`, `--git-known-hosts` fills `ssh-knownhosts`, `--github-app-id` fills `github-app-id`, and `--github-app-private-key` fills `github-app-private-key`. Apply SHALL create or fill the Secret in each repo namespace that needs it. It MUST fill only absent keys and MUST NOT change a key that exists.
+
+An SSH-only Secret SHALL use type `kubernetes.io/ssh-auth`. A Secret with GitHub App keys SHALL use type `Opaque`.
+
+Apply MUST NOT resolve installation IDs or call the GitHub API.
 
 Apply MUST NOT label or manage the Secret. Delete MUST NOT remove it.
 
-#### Scenario: Existing credentials are accepted
+#### Scenario: Existing SSH credentials are accepted
 
-- GIVEN a config file with `repos`
+- GIVEN a config file with an SSH repo
 - AND an `octoba-git` Secret with `ssh-privatekey` in its namespace
 - WHEN the user runs `octoba apply`
 - THEN the command succeeds
 - AND the Secret is unchanged
 
-#### Scenario: Missing credentials fail before changes
+#### Scenario: Existing app credentials are accepted
 
-- GIVEN a config file with `repos`
-- AND no `octoba-git` Secret in its namespace
+- GIVEN a config file with an HTTPS repo
+- AND an `octoba-git` Secret with `github-app-id` and `github-app-private-key` in its namespace
 - WHEN the user runs `octoba apply`
-- THEN the command exits non-zero with an error naming the namespace, Secret, and `--git-private-key`
-- AND it changes no resource
+- THEN the command succeeds
+- AND the Secret is unchanged
 
-#### Scenario: Missing private key fails before changes
+#### Scenario: Mixed credentials are accepted
 
-- GIVEN an `octoba-git` Secret without `ssh-privatekey`
+- GIVEN a config file with an SSH repo and an HTTPS repo
+- AND an `octoba-git` Secret with `ssh-privatekey`, `github-app-id`, and `github-app-private-key`
+- WHEN the user runs `octoba apply`
+- THEN the command succeeds
+- AND the Secret is unchanged
+
+#### Scenario: Missing Secret fails before changes
+
+- GIVEN a config file with an SSH repo
+- AND no `octoba-git` Secret
 - WHEN the user runs `octoba apply` without `--git-private-key`
-- THEN the command exits non-zero with an error naming the Secret and key
+- THEN the command exits non-zero with an error naming the namespace, Secret, key, and `--git-private-key`
 - AND it changes no resource
 
-#### Scenario: Credentials are created
+#### Scenario: Missing SSH key fails before changes
 
-- GIVEN a config file with `repos` and no `octoba-git` Secret
+- GIVEN a config file with an SSH repo
+- AND an `octoba-git` Secret without `ssh-privatekey`
+- WHEN the user runs `octoba apply` without `--git-private-key`
+- THEN the command exits non-zero with an error naming the Secret, key, and `--git-private-key`
+- AND it changes no resource
+
+#### Scenario: Missing app ID fails before changes
+
+- GIVEN a config file with an HTTPS repo
+- AND an `octoba-git` Secret without `github-app-id`
+- WHEN the user runs `octoba apply` without `--github-app-id`
+- THEN the command exits non-zero with an error naming the Secret, key, and `--github-app-id`
+- AND it changes no resource
+
+#### Scenario: Missing app key fails before changes
+
+- GIVEN a config file with an HTTPS repo
+- AND an `octoba-git` Secret without `github-app-private-key`
+- WHEN the user runs `octoba apply` without `--github-app-private-key`
+- THEN the command exits non-zero with an error naming the Secret, key, and `--github-app-private-key`
+- AND it changes no resource
+
+#### Scenario: SSH credentials are created
+
+- GIVEN a config file with an SSH repo and no `octoba-git` Secret
 - WHEN the user runs `octoba apply --git-private-key <path>`
 - THEN the namespace holds an `octoba-git` Secret of type `kubernetes.io/ssh-auth`
 - AND the Secret holds the file contents under `ssh-privatekey`
 - AND it has no `ssh-knownhosts` key
 
+#### Scenario: App credentials are created
+
+- GIVEN a config file with an HTTPS repo and no `octoba-git` Secret
+- WHEN the user runs `octoba apply --github-app-id <id> --github-app-private-key <path>`
+- THEN the namespace holds an `octoba-git` Secret of type `Opaque`
+- AND the Secret holds the app ID and private key
+
 #### Scenario: Known hosts are optional
 
-- GIVEN a config file with `repos` and no `octoba-git` Secret
+- GIVEN a config file with an SSH repo and no `octoba-git` Secret
 - WHEN the user runs `octoba apply --git-private-key <path> --git-known-hosts <path>`
 - THEN the Secret holds the known hosts file contents under `ssh-knownhosts`
 
@@ -205,6 +251,14 @@ Apply MUST NOT label or manage the Secret. Delete MUST NOT remove it.
 - WHEN the user runs `octoba apply --git-private-key <path>`
 - THEN the Secret is unchanged
 
+#### Scenario: Only missing keys are filled
+
+- GIVEN an `octoba-git` Secret with `ssh-privatekey`
+- AND a config file with an SSH repo and an HTTPS repo
+- WHEN the user runs `octoba apply --github-app-id <id> --github-app-private-key <path>`
+- THEN the Secret keeps its `ssh-privatekey`
+- AND it gains `github-app-id` and `github-app-private-key`
+
 #### Scenario: No repositories need credentials
 
 - GIVEN every config file without `repos`
@@ -213,9 +267,9 @@ Apply MUST NOT label or manage the Secret. Delete MUST NOT remove it.
 
 #### Scenario: Several namespaces get credentials
 
-- GIVEN config files with `repos` in namespaces `orders` and `billing`
+- GIVEN config files with HTTPS repos in namespaces `orders` and `billing`
 - AND neither namespace holds `octoba-git`
-- WHEN the user runs `octoba apply --git-private-key <path>`
+- WHEN the user runs `octoba apply --github-app-id <id> --github-app-private-key <path>`
 - THEN both namespaces hold the Secret
 
 ### Requirement: Rendered Workflow Resources
@@ -224,7 +278,7 @@ A WorkflowTemplate SHALL run one container with the workflow image. The containe
 
 It SHALL set the retry limit to one less than the workflow's dead-letter `attempts`. A workflow without a dead letter MUST run once. It SHALL set `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`.
 
-The work ConfigMap SHALL hold the workflow command, arguments, repo list, outputs, dead-letter subject and attempts, and output file settings the work step needs. It MUST NOT hold Secret data. The `octoba-nats` Secret SHALL be the chart's copy of the cluster config Secret.
+The work ConfigMap SHALL hold the workflow command, arguments, repo list, outputs, dead-letter subject and attempts, and output file settings the work step needs. The repo list SHALL hold each repo's `githubInstallationId` when set. The ConfigMap MUST NOT hold Secret data. The `octoba-nats` Secret SHALL be the chart's copy of the cluster config Secret.
 
 #### Scenario: Template runs and mounts the work step
 
@@ -285,6 +339,12 @@ The work ConfigMap SHALL hold the workflow command, arguments, repo list, output
 - AND it holds each output's subject and file path
 - AND it holds the dead-letter subject and attempts
 - AND it holds no Secret data
+
+#### Scenario: Work ConfigMap holds installation IDs
+
+- GIVEN a workflow with an HTTPS repo that sets `githubInstallationId`
+- WHEN the work ConfigMap is read
+- THEN the repo entry holds the installation ID
 
 ### Requirement: Dispatcher ConfigMap
 
