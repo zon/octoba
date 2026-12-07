@@ -158,6 +158,162 @@ workflows:
 	}
 }
 
+func TestApplyConfigSetAcceptsMountedSecrets(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+secrets:
+  - name: shared
+    destDir: /run/shared
+workflows:
+  orders.created:
+    command: [run]
+    secrets:
+      - name: orders-token
+        destFile: /run/secrets/token.txt
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	store.addSecret(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: cfg.Namespace},
+		Data:       map[string][]byte{"config": []byte("value")},
+	})
+	store.addSecret(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "orders-token", Namespace: cfg.Namespace},
+		Data:       map[string][]byte{"token.txt": []byte("value")},
+	})
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:      set,
+			Identity: renderTestIdentity(),
+			Cluster:  renderTestClusterConfig(),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+	if len(store.calls) == 0 {
+		t.Error("ApplyConfigSet() made no resource calls")
+	}
+}
+
+func TestApplyConfigSetRequiresMountedSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+secrets:
+  - name: shared
+    destDir: /run/shared
+workflows:
+  orders.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:           set,
+			Identity:      renderTestIdentity(),
+			Cluster:       renderTestClusterConfig(),
+			GitPrivateKey: []byte("key"),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+
+	if err == nil {
+		t.Fatal("ApplyConfigSet() error = nil, want a missing mounted Secret error")
+	}
+	workflow := cfg.Workflows["orders.created"]
+	for _, part := range []string{cfg.File, workflow.Name, "shared"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	if len(store.calls) != 0 {
+		t.Errorf("resource calls = %v, want none before the missing mounted Secret failure", store.calls)
+	}
+	if len(stream.calls) != 0 {
+		t.Errorf("stream calls = %v, want none before the missing mounted Secret failure", stream.calls)
+	}
+}
+
+func TestApplyConfigSetRequiresMountedSecretKey(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+    secrets:
+      - name: orders-token
+        destFile: /run/secrets/token.txt
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	store.addSecret(&corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "orders-token", Namespace: cfg.Namespace},
+		Data:       map[string][]byte{"other": []byte("value")},
+	})
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:      set,
+			Identity: renderTestIdentity(),
+			Cluster:  renderTestClusterConfig(),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+
+	if err == nil {
+		t.Fatal("ApplyConfigSet() error = nil, want a missing mounted key error")
+	}
+	workflow := cfg.Workflows["orders.created"]
+	for _, part := range []string{cfg.File, workflow.Name, "orders-token", "token.txt"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	if len(store.calls) != 0 {
+		t.Errorf("resource calls = %v, want none before the missing mounted key failure", store.calls)
+	}
+	if len(stream.calls) != 0 {
+		t.Errorf("stream calls = %v, want none before the missing mounted key failure", stream.calls)
+	}
+}
+
 func TestApplyConfigSetRequiresGitSecretInEveryRepoNamespace(t *testing.T) {
 	orders := renderTestConfig(t, "orders", `
 namespace: orders
