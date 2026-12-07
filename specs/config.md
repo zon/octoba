@@ -201,6 +201,90 @@ A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl
 - AND a workflow without `ttl` uses `limits.workflowTTL`
 - AND a value that is not a duration is rejected
 
+### Requirement: Secret Mounts
+
+A config file MAY set `secrets` at the top level and on a workflow. A top-level entry SHALL mount on every workflow in the file. A workflow entry SHALL add to the top-level entries. When a workflow entry and a top-level entry have the same `name`, the workflow entry SHALL replace the top-level entry. A list MUST NOT name the same Secret twice.
+
+Each entry MUST set `name`. It MAY set `destFile` or `destDir`, but not both.
+
+A `destFile` value MUST name a file. It SHALL mount the Secret key named by the file's base name at that path. A `destDir` value SHALL mount every key in the Secret at that directory. Without either, the Secret SHALL mount at `/etc/octoba/secrets/<name>`.
+
+A relative destination SHALL resolve under `/workspace` and MUST NOT escape it. An absolute destination SHALL use the given path. A workflow's destinations MUST be distinct. They MUST NOT equal `/etc/octoba/work.yaml`, `/etc/octoba/nats`, `/etc/octoba/git`, `/inputs`, `/outputs`, or `/workspace`. They MUST NOT equal or fall inside a configured repo directory.
+
+Secret mounts MUST NOT use input mapping.
+
+A violation MUST be an error naming the file and field.
+
+#### Scenario: Top-level Secret mounts on every workflow
+
+- GIVEN a top-level `secrets` entry
+- AND two workflows without their own `secrets`
+- WHEN the config is validated
+- THEN both workflows mount the Secret
+
+#### Scenario: Workflow Secret adds to the top-level mounts
+
+- GIVEN a top-level `secrets` entry
+- AND a workflow with its own `secrets` entry
+- WHEN the config is validated
+- THEN the workflow mounts both Secrets
+
+#### Scenario: Workflow entry replaces a top-level entry
+
+- GIVEN a top-level entry named `orders-token` with `destDir: /run/secrets/orders`
+- AND a workflow entry named `orders-token` with `destFile: /run/secrets/token`
+- WHEN the config is validated
+- THEN the workflow mounts `orders-token` once at `/run/secrets/token`
+
+#### Scenario: Duplicate Secret name
+
+- GIVEN a list with two entries named `orders-token`
+- WHEN the config is validated
+- THEN the command reports an error naming the second entry
+
+#### Scenario: Default destination
+
+- GIVEN an entry named `orders-token` with no destination
+- WHEN the config is validated
+- THEN it mounts at `/etc/octoba/secrets/orders-token`
+
+#### Scenario: Single key mount
+
+- GIVEN `destFile: /run/secrets/token`
+- WHEN the config is validated
+- THEN the mount uses the Secret key `token`
+
+#### Scenario: Both destinations are rejected
+
+- GIVEN an entry with `destFile` and `destDir`
+- WHEN the config is validated
+- THEN the command reports an error naming the entry
+
+#### Scenario: Relative destination
+
+- GIVEN `destDir: secrets`
+- WHEN the config is validated
+- THEN it mounts at `/workspace/secrets`
+
+#### Scenario: Destination conflicts
+
+- GIVEN two entries that resolve to the same destination, or an entry that uses a built-in destination
+- WHEN the config is validated
+- THEN the command reports an error naming the entry
+
+#### Scenario: Destination inside a repository
+
+- GIVEN a repo with `dir: service`
+- AND a mount destination `/workspace/service/secrets`
+- WHEN the config is validated
+- THEN the command reports an error naming the mount
+
+#### Scenario: Mapping in a Secret mount
+
+- GIVEN a `secrets` entry whose `name` or destination contains an input mapping
+- WHEN the config is validated
+- THEN the command reports an error naming the field
+
 ### Requirement: Subject Patterns
 
 A subject pattern MUST be a valid NATS subject pattern. `*` MUST match exactly one token. `>` MUST appear at the end of a pattern and match the rest of the subject.
@@ -264,7 +348,7 @@ Workflow `command`, `args`, and every output `default` MAY contain input mapping
 * `{{header.x}}` reads header `x` from the NATS headers
 * `{{body.order.total}}` reads the dotted path from the JSON body
 
-Input mapping MUST NOT appear in `name`, `subjects`, `image`, `deadLetter`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
+Input mapping MUST NOT appear in `name`, `subjects`, `image`, `deadLetter`, `secrets`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
 
 #### Scenario: Mapping in allowed fields
 
@@ -274,7 +358,7 @@ Input mapping MUST NOT appear in `name`, `subjects`, `image`, `deadLetter`, `rep
 
 #### Scenario: Mapping in a disallowed field
 
-- GIVEN a workflow `name`, `subjects`, `image`, or `deadLetter`, or a `repos` field, that contains an input mapping
+- GIVEN a workflow `name`, `subjects`, `image`, or `deadLetter`, or a `repos` or `secrets` field, that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
 

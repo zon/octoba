@@ -91,6 +91,8 @@ For each config file, apply SHALL generate:
 
 Apply SHALL require the workflow namespace to be one the chart installed access for and the `octoba-nats` Secret to exist there.
 
+Each effective Secret mount SHALL name a Secret that exists in the workflow namespace. For a `destFile` mount, the Secret MUST hold the key named by the file's base name. A missing Secret or key MUST fail before apply changes any resource.
+
 The WorkflowTemplate name MUST be the workflow name. The work ConfigMap name MUST be `<workflow-name>-work` and carry `app.kubernetes.io/component: work`.
 
 The dispatcher ConfigMap name MUST include the repository identifier and the config name, MUST be deterministic, and MUST be at most 63 characters. Two config files MUST produce distinct names.
@@ -114,6 +116,20 @@ The dispatcher ConfigMap name MUST include the repository identifier and the con
 - GIVEN a repo namespace without the chart's `octoba-nats` Secret
 - WHEN the user runs `octoba apply`
 - THEN the command exits non-zero with an error naming the Secret
+- AND it changes no resource
+
+#### Scenario: Missing mounted Secret
+
+- GIVEN a workflow that mounts a Secret that does not exist in its namespace
+- WHEN the user runs `octoba apply`
+- THEN the command exits non-zero with an error naming the workflow and Secret
+- AND it changes no resource
+
+#### Scenario: Missing mounted key
+
+- GIVEN a `destFile` mount for a Secret without the key named by the file's base name
+- WHEN the user runs `octoba apply`
+- THEN the command exits non-zero with an error naming the Secret and key
 - AND it changes no resource
 
 #### Scenario: Several workflow namespaces
@@ -195,11 +211,11 @@ Apply MUST NOT label or manage the Secret. Delete MUST NOT remove it.
 
 ### Requirement: Rendered Workflow Resources
 
-A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap, the `octoba-nats` Secret, and an emptyDir at `/workspace`, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. When the config file has a non-empty `repos` list, it SHALL also mount the `octoba-git` Secret at `/etc/octoba/git`. It SHALL NOT add an init container.
+A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap, the `octoba-nats` Secret, and an emptyDir at `/workspace`, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. When the config file has a non-empty `repos` list, it SHALL also mount the `octoba-git` Secret at `/etc/octoba/git`. It SHALL mount each effective Secret mount read-only at its resolved destination. It SHALL give each Secret volume a unique name derived from the Secret name, so it cannot collide with another volume. It SHALL NOT add an init container.
 
 It SHALL set the retry limit to one less than the workflow's dead-letter `attempts`. A workflow without a dead letter MUST run once. It SHALL set `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`.
 
-The work ConfigMap SHALL hold the workflow command, arguments, repo list, outputs, dead-letter subject and attempts, and output file settings the work step needs. The `octoba-nats` Secret SHALL be the chart's copy of the cluster config Secret.
+The work ConfigMap SHALL hold the workflow command, arguments, repo list, outputs, dead-letter subject and attempts, and output file settings the work step needs. It MUST NOT hold Secret data. The `octoba-nats` Secret SHALL be the chart's copy of the cluster config Secret.
 
 #### Scenario: Template runs and mounts the work step
 
@@ -216,6 +232,19 @@ The work ConfigMap SHALL hold the workflow command, arguments, repo list, output
 - GIVEN a config file with a non-empty `repos` list
 - WHEN the WorkflowTemplate is read
 - THEN it mounts the `octoba-git` Secret at `/etc/octoba/git`
+
+#### Scenario: Template mounts secret credentials
+
+- GIVEN a workflow with a top-level Secret mount and a workflow Secret mount
+- WHEN the WorkflowTemplate is read
+- THEN it mounts both Secrets read-only at their resolved destinations
+- AND every Secret volume has a unique name
+
+#### Scenario: Single key mount
+
+- GIVEN a `destFile` mount at `/run/secrets/token`
+- WHEN the WorkflowTemplate is read
+- THEN the mount uses the Secret key `token`
 
 #### Scenario: Workflow TTL
 
@@ -246,6 +275,7 @@ The work ConfigMap SHALL hold the workflow command, arguments, repo list, output
 - AND it holds the repo list
 - AND it holds each output's subject and file path
 - AND it holds the dead-letter subject and attempts
+- AND it holds no Secret data
 
 ### Requirement: Dispatcher ConfigMap
 
@@ -409,7 +439,7 @@ It SHALL delete in this order:
 
 It SHALL select the WorkflowTemplates and work ConfigMaps by `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. It SHALL find the dispatcher ConfigMap, state ConfigMap, and consumer by the names derived from the repository identifier and config name. With `--config`, it SHALL also select `app.kubernetes.io/instance: <config>` and delete only that config file. Without `--config`, it SHALL delete every config file of the repository.
 
-Delete MUST succeed when a resource is already absent. It MUST NOT remove stream subjects. It MUST NOT delete shared resources, the per-namespace RoleBindings, the `octoba-nats` Secret copies, the `octoba-git` Secrets, the source Secret, or Workflows already created.
+Delete MUST succeed when a resource is already absent. It MUST NOT remove stream subjects. It MUST NOT delete shared resources, the per-namespace RoleBindings, the `octoba-nats` Secret copies, the `octoba-git` Secrets, the Secrets a workflow mounts, the source Secret, or Workflows already created.
 
 #### Scenario: Repository resources are deleted
 
@@ -435,7 +465,7 @@ Delete MUST succeed when a resource is already absent. It MUST NOT remove stream
 
 - GIVEN an applied repository with a running Workflow
 - WHEN the user runs `octoba delete`
-- THEN the dispatcher Deployment, ServiceAccount, ClusterRoles, RoleBindings, cluster ConfigMap, per-namespace RoleBindings, `octoba-nats` Secret copies, `octoba-git` Secrets, stream update lease, and source Secret remain
+- THEN the dispatcher Deployment, ServiceAccount, ClusterRoles, RoleBindings, cluster ConfigMap, per-namespace RoleBindings, `octoba-nats` Secret copies, `octoba-git` Secrets, mounted Secrets, stream update lease, and source Secret remain
 - AND the running Workflow remains
 
 #### Scenario: Stream subjects are kept
