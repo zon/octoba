@@ -76,12 +76,7 @@ func TestDispatchAndWorkOnKind(t *testing.T) {
 		image:           e2eReleaseImage.String(),
 	}
 	installOctoba(t, ctx, expectation, []string{workflowNamespace}, nil)
-	createSecret(t, ctx, workflowNamespace, dispatchE2EOutputSecret, map[string][]byte{
-		dispatchE2EOutputKey: []byte(dispatchE2EOutputBody),
-	})
-	createSecret(t, ctx, workflowNamespace, dispatchE2EMarkerSecret, map[string][]byte{
-		dispatchE2EMarkerKey: []byte(dispatchE2EMarker),
-	})
+	createDispatchE2ESecrets(t, ctx, workflowNamespace)
 
 	root := t.TempDir()
 	writeDispatchE2EFixture(t, root, workflowNamespace, octobaNamespace, stream)
@@ -142,6 +137,17 @@ func TestDispatchAndWorkOnKind(t *testing.T) {
 	if got := string(stored.Data); got != dispatchE2EOutputBody {
 		t.Errorf("output data = %q, want %q", got, dispatchE2EOutputBody)
 	}
+}
+
+func createDispatchE2ESecrets(t *testing.T, ctx context.Context, namespace string) {
+	t.Helper()
+
+	createSecret(t, ctx, namespace, dispatchE2EOutputSecret, map[string][]byte{
+		dispatchE2EOutputKey: []byte(dispatchE2EOutputBody),
+	})
+	createSecret(t, ctx, namespace, dispatchE2EMarkerSecret, map[string][]byte{
+		dispatchE2EMarkerKey: []byte(dispatchE2EMarker),
+	})
 }
 
 func writeDispatchE2EFixture(t *testing.T, root, workflowNamespace, octobaNamespace, stream string) {

@@ -58,6 +58,7 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 		image:           e2eReleaseImage.String(),
 	}
 	installOctoba(t, ctx, expectation, []string{workflowNamespace}, nil)
+	createDispatchE2ESecrets(t, ctx, workflowNamespace)
 
 	root := t.TempDir()
 	writeDispatchE2EFixture(t, root, workflowNamespace, octobaNamespace, stream)
