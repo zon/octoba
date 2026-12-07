@@ -214,6 +214,9 @@ func planDeletions(
 ) []Operation {
 	operations := make([]Operation, 0)
 	for _, resource := range existing.all() {
+		if resource.Kind == SecretKind && resource.Name == GitSecretName {
+			continue
+		}
 		if !managedForConfig(resource, identity, configNames) {
 			continue
 		}

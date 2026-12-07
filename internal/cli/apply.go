@@ -15,7 +15,9 @@ import (
 
 // ApplyCmd creates or updates a repository's resources.
 type ApplyCmd struct {
-	Repo string `help:"Repository host and path. Defaults to the Git origin."`
+	Repo          string `help:"Repository host and path. Defaults to the Git origin."`
+	GitPrivateKey string `help:"Path to the SSH private key for a missing octoba-git Secret."`
+	GitKnownHosts string `help:"Path to the known hosts file for a missing octoba-git Secret."`
 }
 
 func (c *ApplyCmd) Run(app *App) error {
@@ -39,14 +41,18 @@ func (c *ApplyCmd) Run(app *App) error {
 }
 
 type applyOptions struct {
-	Context string
-	Repo    string
+	Context       string
+	Repo          string
+	GitPrivateKey string
+	GitKnownHosts string
 }
 
 func (c *ApplyCmd) options(contextName string) applyOptions {
 	return applyOptions{
-		Context: contextName,
-		Repo:    c.Repo,
+		Context:       contextName,
+		Repo:          c.Repo,
+		GitPrivateKey: c.GitPrivateKey,
+		GitKnownHosts: c.GitKnownHosts,
 	}
 }
 
@@ -105,6 +111,11 @@ func applyConfigSetWith(
 		return err
 	}
 
+	gitCredentials, err := readGitCredentials(options)
+	if err != nil {
+		return err
+	}
+
 	connection, secret, err := bootstrap.Load(
 		ctx,
 		client.CoreV1().Secrets(set.OctobaNamespace),
@@ -124,10 +135,12 @@ func applyConfigSetWith(
 	return apply.ApplyConfigSet(
 		ctx,
 		apply.ApplyInputs{
-			Set:      set,
-			Identity: identity,
-			Cluster:  cluster,
-			Secret:   secret,
+			Set:           set,
+			Identity:      identity,
+			Cluster:       cluster,
+			Secret:        secret,
+			GitPrivateKey: gitCredentials.PrivateKey,
+			GitKnownHosts: gitCredentials.KnownHosts,
 		},
 		apply.ApplyRuntime{
 			Resources:    apply.NewKubernetesResourceStore(client, dynamicClient),
@@ -148,6 +161,25 @@ func kubernetesDynamicClient(contextName string) (dynamic.Interface, error) {
 		return nil, fmt.Errorf("create dynamic Kubernetes client: %w", err)
 	}
 	return client, nil
+}
+
+func readGitCredentials(options applyOptions) (apply.GitCredentials, error) {
+	credentials := apply.GitCredentials{}
+	if options.GitPrivateKey != "" {
+		data, err := os.ReadFile(options.GitPrivateKey)
+		if err != nil {
+			return apply.GitCredentials{}, fmt.Errorf("read --git-private-key %q: %w", options.GitPrivateKey, err)
+		}
+		credentials.PrivateKey = data
+	}
+	if options.GitKnownHosts != "" {
+		data, err := os.ReadFile(options.GitKnownHosts)
+		if err != nil {
+			return apply.GitCredentials{}, fmt.Errorf("read --git-known-hosts %q: %w", options.GitKnownHosts, err)
+		}
+		credentials.KnownHosts = data
+	}
+	return credentials, nil
 }
 
 func applyLeaseHolder() string {

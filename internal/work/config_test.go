@@ -11,6 +11,12 @@ func TestLoadConfig(t *testing.T) {
 	path := writeConfig(t, `
 command: [run, "{{body.order}}"]
 args: ["{{header.tenant}}"]
+repos:
+  - uri: github.com/zon/octoba
+    dir: octoba
+  - uri: gitlab.com/group/service.git
+    dir: service
+    workingDir: true
 attempts: 3
 deadLetter:
   subject: orders.failed
@@ -30,6 +36,15 @@ out:
 	}
 	if strings.Join(work.Args, ",") != "{{header.tenant}}" {
 		t.Errorf("Args = %v", work.Args)
+	}
+	if len(work.Repos) != 2 {
+		t.Fatalf("Repos = %+v, want 2", work.Repos)
+	}
+	if work.Repos[0].URI != "github.com/zon/octoba" || work.Repos[0].Dir != "octoba" || work.Repos[0].WorkingDir {
+		t.Errorf("Repos[0] = %+v", work.Repos[0])
+	}
+	if work.Repos[1].URI != "gitlab.com/group/service.git" || work.Repos[1].Dir != "service" || !work.Repos[1].WorkingDir {
+		t.Errorf("Repos[1] = %+v", work.Repos[1])
 	}
 	if work.Attempts != 3 {
 		t.Errorf("Attempts = %d, want 3", work.Attempts)

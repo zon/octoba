@@ -15,16 +15,19 @@ import (
 
 // Executor performs the side effects for a work plan.
 type Executor struct {
-	Filesystem Filesystem
-	Clock      Clock
-	Runner     Runner
-	Publisher  MessagePublisher
-	Environ    func() []string
-	Executable string
-	Stdin      io.Reader
-	Stdout     io.Writer
-	Stderr     io.Writer
-	Signals    <-chan os.Signal
+	Filesystem   Filesystem
+	Clock        Clock
+	Runner       Runner
+	Cloner       Cloner
+	Publisher    MessagePublisher
+	Environ      func() []string
+	Executable   string
+	WorkspaceDir string
+	GitDir       string
+	Stdin        io.Reader
+	Stdout       io.Writer
+	Stderr       io.Writer
+	Signals      <-chan os.Signal
 }
 
 // Execute writes every input file and runs the work command.
@@ -41,6 +44,10 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 		if err := filesystem.WriteFile(input.Path, input.Data, 0o644); err != nil {
 			return fmt.Errorf("write input file %q: %w", input.Path, err)
 		}
+	}
+
+	if err := e.clone(ctx, plan); err != nil {
+		return e.fail(ctx, plan, err)
 	}
 
 	command, err := e.command(plan)
@@ -78,6 +85,36 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 	return nil
 }
 
+func (e *Executor) clone(ctx context.Context, plan *Plan) error {
+	if len(plan.Config.Repos) == 0 {
+		return nil
+	}
+
+	workspace := e.WorkspaceDir
+	if workspace == "" {
+		workspace = WorkspaceDir
+	}
+	gitDir := e.GitDir
+	if gitDir == "" {
+		gitDir = GitDir
+	}
+	clones, err := cloneSpecs(plan.Config.Repos, workspace, gitDir)
+	if err != nil {
+		return err
+	}
+
+	cloner := e.Cloner
+	if cloner == nil {
+		cloner = GitCloner{}
+	}
+	for _, clone := range clones {
+		if err := cloner.Clone(ctx, clone); err != nil {
+			return fmt.Errorf("clone repository %q: %w", clone.URL, err)
+		}
+	}
+	return nil
+}
+
 func (e *Executor) fail(ctx context.Context, plan *Plan, failure error) error {
 	if err := publishWorkDeadLetter(ctx, e.Publisher, plan, failure, e.now()); err != nil {
 		return errors.Join(failure, err)
@@ -101,6 +138,7 @@ func (e *Executor) command(plan *Plan) (Command, error) {
 		Name:    plan.Config.Command[0],
 		Args:    append(append([]string(nil), plan.Config.Command[1:]...), plan.Config.Args...),
 		Env:     commandEnvironment(e.Environ, e.Executable, plan.Config.Out),
+		Dir:     repositoryWorkingDirectory(e.WorkspaceDir, plan.Config.Repos),
 		Stdin:   e.Stdin,
 		Stdout:  writerOrStdout(e.Stdout),
 		Stderr:  writerOrStderr(e.Stderr),

@@ -24,6 +24,7 @@ const (
 type Config struct {
 	Command    []string           `yaml:"command"`
 	Args       []string           `yaml:"args,omitempty"`
+	Repos      []config.Repo      `yaml:"repos,omitempty"`
 	Out        []config.Output    `yaml:"out,omitempty"`
 	DeadLetter *config.DeadLetter `yaml:"deadLetter,omitempty"`
 	Attempts   int                `yaml:"attempts"`

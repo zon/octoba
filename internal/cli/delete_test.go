@@ -125,6 +125,9 @@ func TestDeleteRemovesRepositoryResources(t *testing.T) {
 		t.Errorf("repo NATS Secret was deleted: %v", err)
 	}
 	for _, namespace := range []string{"orders", "billing"} {
+		if _, err := client.CoreV1().Secrets(namespace).Get(context.Background(), apply.GitSecretName, metav1.GetOptions{}); err != nil {
+			t.Errorf("git Secret in %q was deleted: %v", namespace, err)
+		}
 		templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace(namespace).List(context.Background(), metav1.ListOptions{})
 		if err != nil {
 			t.Fatalf("list WorkflowTemplates in %q: %v", namespace, err)
@@ -190,6 +193,9 @@ func TestDeleteOneConfigKeepsTheOther(t *testing.T) {
 	}
 	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.NATSSecretName, metav1.GetOptions{}); err != nil {
 		t.Errorf("orders repo NATS Secret was deleted: %v", err)
+	}
+	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.GitSecretName, metav1.GetOptions{}); err != nil {
+		t.Errorf("orders git Secret was deleted: %v", err)
 	}
 	templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace("billing").List(context.Background(), metav1.ListOptions{})
 	if err != nil {
@@ -278,6 +284,19 @@ func seedDeleteResources(t *testing.T, client *fake.Clientset, dynamicClient dyn
 		}}
 		if _, err := client.CoreV1().Secrets(cfg.namespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
 			t.Fatalf("create repo NATS Secret: %v", err)
+		}
+
+		gitSecret := &corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      apply.GitSecretName,
+				Namespace: cfg.namespace,
+				Labels:    labels,
+			},
+			Type: corev1.SecretTypeSSHAuth,
+			Data: map[string][]byte{apply.GitPrivateKey: []byte("key")},
+		}
+		if _, err := client.CoreV1().Secrets(cfg.namespace).Create(ctx, gitSecret, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("create git Secret: %v", err)
 		}
 
 		template := &apply.WorkflowTemplate{

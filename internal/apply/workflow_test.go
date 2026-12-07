@@ -110,11 +110,52 @@ workflows:
 	if !hasMount(step.Container, "nats", "/etc/octoba/nats") {
 		t.Errorf("work container mounts = %v, want the copied Secret", step.Container.VolumeMounts)
 	}
+	if !hasEmptyDirVolume(step.Volumes, "workspace") {
+		t.Errorf("volumes = %v, want an emptyDir for the workspace", step.Volumes)
+	}
+	if !hasMount(step.Container, "workspace", "/workspace") {
+		t.Errorf("work container mounts = %v, want the workspace emptyDir at /workspace", step.Container.VolumeMounts)
+	}
+	if hasSecretVolume(step.Volumes, "git", GitSecretName) {
+		t.Errorf("volumes = %v, want no git Secret without repos", step.Volumes)
+	}
 	if !hasEnv(step.Container, "NATS_URL", "nats://nats.octoba.svc:4222") {
 		t.Errorf("work container environment = %v", step.Container.Env)
 	}
 	if !hasEnv(step.Container, "NATS_SECRET", NATSSecretName) {
 		t.Errorf("work container NATS Secret = %v, want %q", step.Container.Env, NATSSecretName)
+	}
+}
+
+func TestRenderWorkflowTemplateMountsGitCredentials(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+workflows:
+  orders.created:
+    command: [run]
+`)
+
+	template, err := RenderWorkflowTemplate(
+		cfg.Namespace,
+		cfg.Workflows["orders.created"],
+		renderTestIdentity(),
+		cfg.Name,
+		renderTestClusterConfig(),
+	)
+	if err != nil {
+		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
+	}
+
+	step := template.Spec.Templates[0]
+	if !hasSecretVolume(step.Volumes, "git", GitSecretName) {
+		t.Errorf("volumes = %v, want the %q Secret", step.Volumes, GitSecretName)
+	}
+	if !hasMount(step.Container, "git", "/etc/octoba/git") {
+		t.Errorf("work container mounts = %v, want the git Secret at /etc/octoba/git", step.Container.VolumeMounts)
 	}
 }
 
@@ -152,6 +193,11 @@ func TestRenderWorkConfigMap(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+  - uri: gitlab.com/group/service.git
+    dir: service
+    workingDir: true
 deadLetter:
   subject: orders.failed
   attempts: 4
@@ -181,9 +227,10 @@ workflows:
 	assertApplyIdentity(t, configMap.Labels, configMap.Annotations, cfg.Name)
 
 	var work struct {
-		Command    []string `yaml:"command"`
-		Args       []string `yaml:"args"`
-		Attempts   int      `yaml:"attempts"`
+		Command    []string      `yaml:"command"`
+		Args       []string      `yaml:"args"`
+		Repos      []config.Repo `yaml:"repos"`
+		Attempts   int           `yaml:"attempts"`
 		DeadLetter struct {
 			Subject  string `yaml:"subject"`
 			Attempts int    `yaml:"attempts"`
@@ -208,6 +255,19 @@ workflows:
 	}
 	if strings.Join(work.Args, " ") != `{{body.order}}` {
 		t.Errorf("args = %v", work.Args)
+	}
+	wantRepos := []config.Repo{
+		{URI: "github.com/zon/octoba", Dir: "octoba"},
+		{URI: "gitlab.com/group/service.git", Dir: "service", WorkingDir: true},
+	}
+	if len(work.Repos) != len(wantRepos) {
+		t.Fatalf("repos = %+v, want %+v", work.Repos, wantRepos)
+	}
+	for index, want := range wantRepos {
+		got := work.Repos[index]
+		if got.URI != want.URI || got.Dir != want.Dir || got.WorkingDir != want.WorkingDir {
+			t.Errorf("repos[%d] = %+v, want %+v", index, got, want)
+		}
 	}
 	if work.Attempts != 4 {
 		t.Errorf("attempts = %d, want 4", work.Attempts)
@@ -312,6 +372,8 @@ func TestRenderWorkflowResources(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
 workflows:
   orders.created:
     command: [run]
@@ -345,6 +407,18 @@ workflows:
 	for _, template := range resources.WorkflowTemplates {
 		if !hasSecretVolume(template.Spec.Templates[0].Volumes, "nats", NATSSecretName) {
 			t.Errorf("WorkflowTemplate %q does not mount the %q Secret", template.Name, NATSSecretName)
+		}
+		if !hasSecretVolume(template.Spec.Templates[0].Volumes, "git", GitSecretName) {
+			t.Errorf("WorkflowTemplate %q does not mount the %q Secret", template.Name, GitSecretName)
+		}
+	}
+	for _, configMap := range resources.WorkConfigMaps {
+		var work WorkConfig
+		if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
+			t.Fatalf("decode work ConfigMap %q: %v", configMap.Name, err)
+		}
+		if len(work.Repos) != 1 || work.Repos[0].URI != "github.com/zon/octoba" || work.Repos[0].Dir != "octoba" {
+			t.Errorf("work ConfigMap %q repos = %+v, want the config repo list", configMap.Name, work.Repos)
 		}
 	}
 }
@@ -529,6 +603,15 @@ func hasSecretVolume(volumes []corev1.Volume, name, secret string) bool {
 			continue
 		}
 		return volume.Secret.SecretName == secret
+	}
+	return false
+}
+
+func hasEmptyDirVolume(volumes []corev1.Volume, name string) bool {
+	for _, volume := range volumes {
+		if volume.Name == name && volume.EmptyDir != nil {
+			return true
+		}
 	}
 	return false
 }

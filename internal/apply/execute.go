@@ -9,6 +9,7 @@ import (
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/repository"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	typedcoordv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 )
 
@@ -70,10 +71,18 @@ func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {
 
 // ApplyInputs are the validated inputs for applying a config set.
 type ApplyInputs struct {
-	Set      *config.Set
-	Identity repository.Identity
-	Cluster  *ClusterConfig
-	Secret   *corev1.Secret
+	Set           *config.Set
+	Identity      repository.Identity
+	Cluster       *ClusterConfig
+	Secret        *corev1.Secret
+	GitPrivateKey []byte
+	GitKnownHosts []byte
+}
+
+// GitCredentials are the SSH files apply writes to a missing git Secret.
+type GitCredentials struct {
+	PrivateKey []byte
+	KnownHosts []byte
 }
 
 // ApplyRuntime holds the clients apply uses.
@@ -109,6 +118,10 @@ func ApplyConfigSet(ctx context.Context, inputs ApplyInputs, runtime ApplyRuntim
 		return err
 	}
 	if err := requireNATSSecrets(inputs.Set, existing); err != nil {
+		return err
+	}
+	credentials := GitCredentials{PrivateKey: inputs.GitPrivateKey, KnownHosts: inputs.GitKnownHosts}
+	if err := ensureGitSecrets(ctx, inputs.Set, existing, credentials, runtime.Resources); err != nil {
 		return err
 	}
 
@@ -245,6 +258,85 @@ func requireNATSSecrets(set *config.Set, existing ExistingResources) error {
 		)
 	}
 	return nil
+}
+
+func ensureGitSecrets(
+	ctx context.Context,
+	set *config.Set,
+	existing ExistingResources,
+	credentials GitCredentials,
+	store ResourceStore,
+) error {
+	required := make(map[string]struct{})
+	for _, cfg := range set.Configs {
+		if cfg == nil || len(cfg.Repos) == 0 {
+			continue
+		}
+		required[cfg.Namespace] = struct{}{}
+	}
+
+	present := make(map[string]*corev1.Secret)
+	for _, secret := range existing.Secrets {
+		if secret != nil && secret.Name == GitSecretName {
+			present[secret.Namespace] = secret
+		}
+	}
+
+	namespaces := make([]string, 0, len(required))
+	for namespace := range required {
+		namespaces = append(namespaces, namespace)
+	}
+	sort.Strings(namespaces)
+	for _, namespace := range namespaces {
+		secret, ok := present[namespace]
+		if ok && len(secret.Data[GitPrivateKey]) > 0 {
+			continue
+		}
+		if len(credentials.PrivateKey) == 0 {
+			if !ok {
+				return fmt.Errorf(
+					"apply: namespace %q is missing the %q Secret with an %q key; create it or pass --git-private-key",
+					namespace,
+					GitSecretName,
+					GitPrivateKey,
+				)
+			}
+			return fmt.Errorf(
+				"apply: %q Secret in namespace %q is missing the %q key; add it or pass --git-private-key",
+				GitSecretName,
+				namespace,
+				GitPrivateKey,
+			)
+		}
+
+		desired := renderGitSecret(namespace, secret, credentials)
+		if ok {
+			if err := store.Update(ctx, secretResource(desired)); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := store.Create(ctx, secretResource(desired)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderGitSecret(namespace string, existing *corev1.Secret, credentials GitCredentials) *corev1.Secret {
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: GitSecretName, Namespace: namespace}}
+	if existing != nil {
+		secret = existing.DeepCopy()
+	}
+	if secret.Data == nil {
+		secret.Data = make(map[string][]byte)
+	}
+	secret.Data[GitPrivateKey] = append([]byte(nil), credentials.PrivateKey...)
+	if credentials.KnownHosts != nil {
+		secret.Data[GitKnownHosts] = append([]byte(nil), credentials.KnownHosts...)
+	}
+	secret.Type = corev1.SecretTypeSSHAuth
+	return secret
 }
 
 func resourceNamespaces(set *config.Set) []string {

@@ -12,6 +12,9 @@ func (c *Config) validateInputMappings() error {
 	if err := validateDeadLetterMappings(c.DeadLetter, c.File, "deadLetter"); err != nil {
 		return err
 	}
+	if err := validateRepoMappings(c.Repos, c.File); err != nil {
+		return err
+	}
 
 	for _, pattern := range workflowPatterns(c.Workflows) {
 		workflow := c.Workflows[pattern]
@@ -100,6 +103,19 @@ func validateDeadLetterMappings(deadLetter *DeadLetter, file, field string) erro
 		return nil
 	}
 	return validateDisallowedInputMapping(file, field+".subject", deadLetter.Subject)
+}
+
+func validateRepoMappings(repos []Repo, file string) error {
+	for index, repo := range repos {
+		field := fmt.Sprintf("repos[%d]", index)
+		if err := validateDisallowedInputMapping(file, field+".uri", repo.URI); err != nil {
+			return err
+		}
+		if err := validateDisallowedInputMapping(file, field+".dir", repo.Dir); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateDisallowedInputMapping(file, field, value string) error {

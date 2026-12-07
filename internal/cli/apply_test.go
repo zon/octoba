@@ -43,10 +43,14 @@ func TestApplyFlags(t *testing.T) {
 			args: []string{
 				"--context", "kind-test",
 				"--repo", "github.com/zon/octoba",
+				"--git-private-key", "id_ed25519",
+				"--git-known-hosts", "known_hosts",
 			},
 			want: applyOptions{
-				Context: "kind-test",
-				Repo:    "github.com/zon/octoba",
+				Context:       "kind-test",
+				Repo:          "github.com/zon/octoba",
+				GitPrivateKey: "id_ed25519",
+				GitKnownHosts: "known_hosts",
 			},
 		},
 	}
@@ -83,6 +87,8 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 	for _, flag := range []string{
 		"--context",
 		"--repo",
+		"--git-private-key",
+		"--git-known-hosts",
 	} {
 		if !strings.Contains(stdout.String(), flag) {
 			t.Errorf("apply help does not list %q:\n%s", flag, stdout.String())
@@ -230,6 +236,192 @@ func TestApplyFailsWhenRepoNamespaceLacksNATSSecret(t *testing.T) {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing Secret error")
 	}
 	for _, part := range []string{"orders", apply.NATSSecretName} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
+}
+
+func TestApplyFailsWhenRepoNamespaceLacksGitSecret(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, applyOptions{Repo: "github.com/zon/orders"})
+
+	if err == nil {
+		t.Fatal("applyRepositoryAtWith() error = nil, want a missing git Secret error")
+	}
+	for _, part := range []string{"orders", apply.GitSecretName, "--git-private-key"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
+}
+
+func TestApplyCreatesGitSecretFromFiles(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, "id_ed25519", "private-key")
+	writeApplyFile(t, root, "known_hosts", "known-hosts")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+	options := applyOptions{
+		Repo:          "github.com/zon/orders",
+		GitPrivateKey: filepath.Join(root, "id_ed25519"),
+		GitKnownHosts: filepath.Join(root, "known_hosts"),
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	if err != nil {
+		t.Fatalf("applyRepositoryAtWith() error = %v", err)
+	}
+
+	secret, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.GitSecretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get git Secret: %v", err)
+	}
+	if secret.Type != corev1.SecretTypeSSHAuth {
+		t.Errorf("git Secret type = %q, want %q", secret.Type, corev1.SecretTypeSSHAuth)
+	}
+	if got := string(secret.Data[apply.GitPrivateKey]); got != "private-key" {
+		t.Errorf("git Secret %q = %q, want private-key", apply.GitPrivateKey, got)
+	}
+	if got := string(secret.Data[apply.GitKnownHosts]); got != "known-hosts" {
+		t.Errorf("git Secret %q = %q, want known-hosts", apply.GitKnownHosts, got)
+	}
+}
+
+func TestApplyFillsGitSecretFromPrivateKey(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, "id_ed25519", "private-key")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: apply.GitSecretName, Namespace: "orders"},
+			Data:       map[string][]byte{"extra": []byte("keep")},
+		},
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+	options := applyOptions{
+		Repo:          "github.com/zon/orders",
+		GitPrivateKey: filepath.Join(root, "id_ed25519"),
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	if err != nil {
+		t.Fatalf("applyRepositoryAtWith() error = %v", err)
+	}
+
+	secret, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.GitSecretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get git Secret: %v", err)
+	}
+	if secret.Type != corev1.SecretTypeSSHAuth {
+		t.Errorf("git Secret type = %q, want %q", secret.Type, corev1.SecretTypeSSHAuth)
+	}
+	if got := string(secret.Data[apply.GitPrivateKey]); got != "private-key" {
+		t.Errorf("git Secret %q = %q, want private-key", apply.GitPrivateKey, got)
+	}
+	if got := string(secret.Data["extra"]); got != "keep" {
+		t.Errorf("git Secret extra data = %q, want keep", got)
+	}
+}
+
+func TestApplyKeepsCompleteGitSecret(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, "id_ed25519", "new-key")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: apply.GitSecretName, Namespace: "orders"},
+			Type:       corev1.SecretTypeOpaque,
+			Data:       map[string][]byte{apply.GitPrivateKey: []byte("existing-key")},
+		},
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+	options := applyOptions{
+		Repo:          "github.com/zon/orders",
+		GitPrivateKey: filepath.Join(root, "id_ed25519"),
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	if err != nil {
+		t.Fatalf("applyRepositoryAtWith() error = %v", err)
+	}
+
+	secret, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.GitSecretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get git Secret: %v", err)
+	}
+	if secret.Type != corev1.SecretTypeOpaque {
+		t.Errorf("git Secret type = %q, want unchanged %q", secret.Type, corev1.SecretTypeOpaque)
+	}
+	if got := string(secret.Data[apply.GitPrivateKey]); got != "existing-key" {
+		t.Errorf("git Secret %q = %q, want existing-key", apply.GitPrivateKey, got)
+	}
+}
+
+func TestApplyRejectsUnreadableGitPrivateKey(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+	keyPath := filepath.Join(root, "missing-key")
+	options := applyOptions{Repo: "github.com/zon/orders", GitPrivateKey: keyPath}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+
+	if err == nil {
+		t.Fatal("applyRepositoryAtWith() error = nil, want a missing private key file error")
+	}
+	for _, part := range []string{"--git-private-key", keyPath} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error = %q, want it to contain %q", err, part)
 		}
