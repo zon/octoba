@@ -71,18 +71,22 @@ func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {
 
 // ApplyInputs are the validated inputs for applying a config set.
 type ApplyInputs struct {
-	Set           *config.Set
-	Identity      repository.Identity
-	Cluster       *ClusterConfig
-	Secret        *corev1.Secret
-	GitPrivateKey []byte
-	GitKnownHosts []byte
+	Set                 *config.Set
+	Identity            repository.Identity
+	Cluster             *ClusterConfig
+	Secret              *corev1.Secret
+	GitPrivateKey       []byte
+	GitKnownHosts       []byte
+	GitHubAppID         []byte
+	GitHubAppPrivateKey []byte
 }
 
-// GitCredentials are the SSH files apply writes to a missing git Secret.
+// GitCredentials are the credential values apply writes to a missing git Secret.
 type GitCredentials struct {
-	PrivateKey []byte
-	KnownHosts []byte
+	PrivateKey          []byte
+	KnownHosts          []byte
+	GitHubAppID         []byte
+	GitHubAppPrivateKey []byte
 }
 
 // ApplyRuntime holds the clients apply uses.
@@ -123,7 +127,12 @@ func ApplyConfigSet(ctx context.Context, inputs ApplyInputs, runtime ApplyRuntim
 	if err := requireMountedSecrets(inputs.Set, existing); err != nil {
 		return err
 	}
-	credentials := GitCredentials{PrivateKey: inputs.GitPrivateKey, KnownHosts: inputs.GitKnownHosts}
+	credentials := GitCredentials{
+		PrivateKey:          inputs.GitPrivateKey,
+		KnownHosts:          inputs.GitKnownHosts,
+		GitHubAppID:         inputs.GitHubAppID,
+		GitHubAppPrivateKey: inputs.GitHubAppPrivateKey,
+	}
 	if err := ensureGitSecrets(ctx, inputs.Set, existing, credentials, runtime.Resources); err != nil {
 		return err
 	}
@@ -311,6 +320,11 @@ func requireMountedSecrets(set *config.Set, existing ExistingResources) error {
 	return nil
 }
 
+type gitSecretRequirements struct {
+	ssh   bool
+	https bool
+}
+
 func ensureGitSecrets(
 	ctx context.Context,
 	set *config.Set,
@@ -318,12 +332,20 @@ func ensureGitSecrets(
 	credentials GitCredentials,
 	store ResourceStore,
 ) error {
-	required := make(map[string]struct{})
+	required := make(map[string]gitSecretRequirements)
 	for _, cfg := range set.Configs {
 		if cfg == nil || len(cfg.Repos) == 0 {
 			continue
 		}
-		required[cfg.Namespace] = struct{}{}
+		needs := required[cfg.Namespace]
+		for _, repo := range cfg.Repos {
+			if repo.Transport == config.HTTPSTransport {
+				needs.https = true
+			} else {
+				needs.ssh = true
+			}
+		}
+		required[cfg.Namespace] = needs
 	}
 
 	present := make(map[string]*corev1.Secret)
@@ -338,43 +360,43 @@ func ensureGitSecrets(
 		namespaces = append(namespaces, namespace)
 	}
 	sort.Strings(namespaces)
+
+	type change struct {
+		resource Resource
+		create   bool
+	}
+	changes := make([]change, 0, len(namespaces))
 	for _, namespace := range namespaces {
 		secret, ok := present[namespace]
-		if ok && len(secret.Data[GitPrivateKey]) > 0 {
-			continue
+		desired, changed, err := renderGitSecret(namespace, secret, required[namespace], credentials)
+		if err != nil {
+			return err
 		}
-		if len(credentials.PrivateKey) == 0 {
-			if !ok {
-				return fmt.Errorf(
-					"apply: namespace %q is missing the %q Secret with an %q key; create it or pass --git-private-key",
-					namespace,
-					GitSecretName,
-					GitPrivateKey,
-				)
-			}
-			return fmt.Errorf(
-				"apply: %q Secret in namespace %q is missing the %q key; add it or pass --git-private-key",
-				GitSecretName,
-				namespace,
-				GitPrivateKey,
-			)
+		if changed {
+			changes = append(changes, change{resource: secretResource(desired), create: !ok})
 		}
+	}
 
-		desired := renderGitSecret(namespace, secret, credentials)
-		if ok {
-			if err := store.Update(ctx, secretResource(desired)); err != nil {
+	for _, change := range changes {
+		if change.create {
+			if err := store.Create(ctx, change.resource); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := store.Create(ctx, secretResource(desired)); err != nil {
+		if err := store.Update(ctx, change.resource); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func renderGitSecret(namespace string, existing *corev1.Secret, credentials GitCredentials) *corev1.Secret {
+func renderGitSecret(
+	namespace string,
+	existing *corev1.Secret,
+	needs gitSecretRequirements,
+	credentials GitCredentials,
+) (*corev1.Secret, bool, error) {
 	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: GitSecretName, Namespace: namespace}}
 	if existing != nil {
 		secret = existing.DeepCopy()
@@ -382,12 +404,57 @@ func renderGitSecret(namespace string, existing *corev1.Secret, credentials GitC
 	if secret.Data == nil {
 		secret.Data = make(map[string][]byte)
 	}
-	secret.Data[GitPrivateKey] = append([]byte(nil), credentials.PrivateKey...)
-	if credentials.KnownHosts != nil {
-		secret.Data[GitKnownHosts] = append([]byte(nil), credentials.KnownHosts...)
+
+	changed := false
+	fill := func(key string, value []byte, option string) error {
+		if len(secret.Data[key]) > 0 {
+			return nil
+		}
+		if len(value) == 0 {
+			return fmt.Errorf(
+				"apply: namespace %q: Secret %q is missing the %q key; add it or pass %s",
+				namespace,
+				GitSecretName,
+				key,
+				option,
+			)
+		}
+		secret.Data[key] = append([]byte(nil), value...)
+		changed = true
+		return nil
 	}
-	secret.Type = corev1.SecretTypeSSHAuth
-	return secret
+
+	if needs.ssh {
+		if err := fill(GitPrivateKey, credentials.PrivateKey, "--git-private-key"); err != nil {
+			return nil, false, err
+		}
+	}
+	if needs.https {
+		if err := fill(GitHubAppID, credentials.GitHubAppID, "--github-app-id"); err != nil {
+			return nil, false, err
+		}
+		if err := fill(GitHubAppPrivateKey, credentials.GitHubAppPrivateKey, "--github-app-private-key"); err != nil {
+			return nil, false, err
+		}
+	}
+	if len(credentials.KnownHosts) > 0 && len(secret.Data[GitKnownHosts]) == 0 {
+		secret.Data[GitKnownHosts] = append([]byte(nil), credentials.KnownHosts...)
+		changed = true
+	}
+
+	if !changed {
+		return secret, false, nil
+	}
+	if needs.https || hasGitHubAppKeys(secret) {
+		secret.Type = corev1.SecretTypeOpaque
+	} else {
+		secret.Type = corev1.SecretTypeSSHAuth
+	}
+	return secret, true, nil
+}
+
+func hasGitHubAppKeys(secret *corev1.Secret) bool {
+	return len(secret.Data[GitHubAppID]) > 0 || len(secret.Data[GitHubAppPrivateKey]) > 0
 }
 
 func resourceNamespaces(set *config.Set) []string {
