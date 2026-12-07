@@ -325,6 +325,8 @@ repos:
   - uri: gitlab.com/group/service.git
     dir: service
     workingDir: true
+  - uri: https://github.com/zon/other.git
+    githubInstallationId: "7890"
 deadLetter:
   subject: orders.failed
   attempts: 4
@@ -386,13 +388,14 @@ workflows:
 	wantRepos := []config.Repo{
 		{URI: "github.com/zon/octoba", Dir: "octoba"},
 		{URI: "gitlab.com/group/service.git", Dir: "service", WorkingDir: true},
+		{URI: "https://github.com/zon/other.git", Dir: "other", GitHubInstallationID: "7890"},
 	}
 	if len(work.Repos) != len(wantRepos) {
 		t.Fatalf("repos = %+v, want %+v", work.Repos, wantRepos)
 	}
 	for index, want := range wantRepos {
 		got := work.Repos[index]
-		if got.URI != want.URI || got.Dir != want.Dir || got.WorkingDir != want.WorkingDir {
+		if got.URI != want.URI || got.Dir != want.Dir || got.WorkingDir != want.WorkingDir || got.GitHubInstallationID != want.GitHubInstallationID {
 			t.Errorf("repos[%d] = %+v, want %+v", index, got, want)
 		}
 	}

@@ -3,22 +3,40 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
 
+// Transport is how the work step clones a repository.
+type Transport string
+
+const (
+	// SSHTransport clones over SSH.
+	SSHTransport Transport = "ssh"
+	// HTTPSTransport clones over HTTPS.
+	HTTPSTransport Transport = "https"
+
+	// TransportSSH and TransportHTTPS are aliases for the transport values.
+	TransportSSH   = SSHTransport
+	TransportHTTPS = HTTPSTransport
+)
+
 // Repo is one Git repository the work step clones before it runs a workflow.
 type Repo struct {
-	URI        string `yaml:"uri"`
-	Dir        string `yaml:"dir"`
-	WorkingDir bool   `yaml:"workingDir"`
+	URI                  string    `yaml:"uri"`
+	Dir                  string    `yaml:"dir"`
+	WorkingDir           bool      `yaml:"workingDir"`
+	GitHubInstallationID string    `yaml:"githubInstallationId,omitempty"`
+	Transport            Transport `yaml:"-"`
 
-	dirSet bool
+	dirSet            bool
+	installationIDSet bool
 }
 
-// UnmarshalYAML records whether an entry sets dir, so an explicit empty value
-// is not replaced by the default directory.
+// UnmarshalYAML records whether an entry sets dir or githubInstallationId, so
+// an explicit empty value is not treated as an omitted field.
 func (r *Repo) UnmarshalYAML(value *yaml.Node) error {
 	type repo Repo
 	var parsed repo
@@ -27,8 +45,10 @@ func (r *Repo) UnmarshalYAML(value *yaml.Node) error {
 	}
 	*r = Repo(parsed)
 	r.dirSet = hasMappingKey(value, "dir")
-	if !r.dirSet && r.Dir == "" {
-		if _, path, err := parseRepoURI(r.URI); err == nil {
+	r.installationIDSet = hasMappingKey(value, "githubInstallationId")
+	if _, path, transport, err := parseRepoURI(r.URI); err == nil {
+		r.Transport = transport
+		if !r.dirSet && r.Dir == "" {
 			r.Dir = repoDirectory(path)
 		}
 	}
@@ -40,7 +60,7 @@ func (c *Config) resolveRepos() error {
 	workingDirOwner := -1
 	for index := range c.Repos {
 		repo := &c.Repos[index]
-		_, path, err := parseRepoURI(repo.URI)
+		_, path, transport, err := parseRepoURI(repo.URI)
 		if err != nil {
 			return &Error{
 				File:    c.File,
@@ -50,6 +70,7 @@ func (c *Config) resolveRepos() error {
 		}
 
 		repo.URI = strings.TrimSpace(repo.URI)
+		repo.Transport = transport
 		if !repo.dirSet && repo.Dir == "" {
 			repo.Dir = repoDirectory(path)
 		}
@@ -57,6 +78,13 @@ func (c *Config) resolveRepos() error {
 			return &Error{
 				File:    c.File,
 				Field:   fmt.Sprintf("repos[%d].dir", index),
+				Message: err.Error(),
+			}
+		}
+		if err := validateGitHubInstallationID(repo); err != nil {
+			return &Error{
+				File:    c.File,
+				Field:   fmt.Sprintf("repos[%d].githubInstallationId", index),
 				Message: err.Error(),
 			}
 		}
@@ -93,6 +121,21 @@ func (c *Config) resolveRepos() error {
 	return nil
 }
 
+func validateGitHubInstallationID(repo *Repo) error {
+	if !repo.installationIDSet && repo.GitHubInstallationID == "" {
+		return nil
+	}
+	if repo.Transport != HTTPSTransport {
+		return fmt.Errorf("githubInstallationId is only allowed on HTTPS repositories")
+	}
+
+	id, err := strconv.ParseInt(strings.TrimSpace(repo.GitHubInstallationID), 10, 64)
+	if err != nil || id <= 0 {
+		return fmt.Errorf("githubInstallationId must be a positive integer, got %q", repo.GitHubInstallationID)
+	}
+	return nil
+}
+
 func validateRepoDir(repo *Repo) error {
 	switch {
 	case repo.Dir == "":
@@ -105,37 +148,51 @@ func validateRepoDir(repo *Repo) error {
 	return nil
 }
 
-func parseRepoURI(raw string) (string, string, error) {
+func parseRepoURI(raw string) (string, string, Transport, error) {
 	uri := strings.TrimSpace(raw)
 	if uri == "" {
-		return "", "", fmt.Errorf("required")
+		return "", "", "", fmt.Errorf("required")
 	}
 
 	if strings.Contains(uri, "://") {
 		parsed, err := url.Parse(uri)
 		if err != nil {
-			return "", "", fmt.Errorf("invalid uri %q", raw)
+			return "", "", "", fmt.Errorf("invalid uri %q", raw)
 		}
-		return cleanRepoHostPath(parsed.Host, parsed.Path, raw)
+
+		var transport Transport
+		switch strings.ToLower(parsed.Scheme) {
+		case "ssh":
+			transport = SSHTransport
+		case "https":
+			transport = HTTPSTransport
+		default:
+			return "", "", "", fmt.Errorf("invalid uri %q: unsupported scheme %q", raw, parsed.Scheme)
+		}
+
+		host, path, err := cleanRepoHostPath(parsed.Host, parsed.Path, raw)
+		return host, path, transport, err
 	}
 
 	if at := strings.Index(uri, "@"); at >= 0 {
 		rest := uri[at+1:]
 		if colon := strings.Index(rest, ":"); colon >= 0 {
-			return cleanRepoHostPath(rest[:colon], rest[colon+1:], raw)
+			host, path, err := cleanRepoHostPath(rest[:colon], rest[colon+1:], raw)
+			return host, path, SSHTransport, err
 		}
 	}
 
 	host, path, found := strings.Cut(uri, "/")
 	if !found {
-		return "", "", fmt.Errorf("invalid uri %q: missing path", raw)
+		return "", "", "", fmt.Errorf("invalid uri %q: missing path", raw)
 	}
-	return cleanRepoHostPath(host, path, raw)
+	host, path, err := cleanRepoHostPath(host, path, raw)
+	return host, path, SSHTransport, err
 }
 
 // SSHURL returns the SSH clone URL for the repository.
 func (r Repo) SSHURL() (string, error) {
-	host, path, err := parseRepoURI(r.URI)
+	host, path, _, err := parseRepoURI(r.URI)
 	if err != nil {
 		return "", err
 	}
