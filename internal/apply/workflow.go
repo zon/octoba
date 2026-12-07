@@ -41,6 +41,8 @@ const (
 	WorkflowTemplateKind = "WorkflowTemplate"
 	// NATSSecretName is the chart-created NATS Secret in each repo namespace.
 	NATSSecretName = "octoba-nats"
+	// GitSecretName is the SSH credential Secret in each repo namespace.
+	GitSecretName = "octoba-git"
 
 	managedByValue = "Octoba"
 	maxNameLength  = 63
@@ -171,6 +173,7 @@ func RenderWorkflowTemplate(
 	ttlSeconds := int32(ttl / time.Second)
 	workName := workflow.Name + "-work"
 	secretName := NATSSecretName
+	hasRepos := len(workflow.Repos) > 0
 
 	template := &WorkflowTemplate{
 		TypeMeta: metav1.TypeMeta{
@@ -197,8 +200,8 @@ func RenderWorkflowTemplate(
 					RetryPolicy: "OnFailure",
 					Expression:  "asInt(lastRetry.exitCode) != 3",
 				},
-				Container: workContainer(workflow, cluster, workName, secretName),
-				Volumes:   workVolumes(workName, secretName),
+				Container: workContainer(workflow, cluster, secretName, hasRepos),
+				Volumes:   workVolumes(workName, secretName, hasRepos),
 			}},
 		},
 	}
@@ -412,25 +415,30 @@ func retryLimit(deadLetter *config.DeadLetter) *intstr.IntOrString {
 	return &value
 }
 
-func workContainer(workflow *config.Workflow, cluster *ClusterConfig, workName, secretName string) *corev1.Container {
-	container := &corev1.Container{
-		Name:    "main",
-		Image:   workflowImage(workflow.Image),
-		Command: []string{"octoba", "work"},
-		Args:    workArguments(),
-		Env:     workEnvironment(cluster, secretName),
-		VolumeMounts: []corev1.VolumeMount{
-			{Name: "work", MountPath: "/etc/octoba/work.yaml", SubPath: WorkConfigMapKey, ReadOnly: true},
-			{Name: "nats", MountPath: "/etc/octoba/nats", ReadOnly: true},
-			{Name: "inputs", MountPath: "/inputs"},
-			{Name: "outputs", MountPath: "/outputs"},
-		},
+func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName string, git bool) *corev1.Container {
+	mounts := []corev1.VolumeMount{
+		{Name: "work", MountPath: "/etc/octoba/work.yaml", SubPath: WorkConfigMapKey, ReadOnly: true},
+		{Name: "nats", MountPath: "/etc/octoba/nats", ReadOnly: true},
+		{Name: "inputs", MountPath: "/inputs"},
+		{Name: "outputs", MountPath: "/outputs"},
+		{Name: "workspace", MountPath: "/workspace"},
 	}
-	return container
+	if git {
+		mounts = append(mounts, corev1.VolumeMount{Name: "git", MountPath: "/etc/octoba/git", ReadOnly: true})
+	}
+
+	return &corev1.Container{
+		Name:         "main",
+		Image:        workflowImage(workflow.Image),
+		Command:      []string{"octoba", "work"},
+		Args:         workArguments(),
+		Env:          workEnvironment(cluster, secretName),
+		VolumeMounts: mounts,
+	}
 }
 
-func workVolumes(workName, secretName string) []corev1.Volume {
-	return []corev1.Volume{
+func workVolumes(workName, secretName string, git bool) []corev1.Volume {
+	volumes := []corev1.Volume{
 		{
 			Name: "work",
 			VolumeSource: corev1.VolumeSource{
@@ -457,7 +465,22 @@ func workVolumes(workName, secretName string) []corev1.Volume {
 				EmptyDir: &corev1.EmptyDirVolumeSource{},
 			},
 		},
+		{
+			Name: "workspace",
+			VolumeSource: corev1.VolumeSource{
+				EmptyDir: &corev1.EmptyDirVolumeSource{},
+			},
+		},
 	}
+	if git {
+		volumes = append(volumes, corev1.Volume{
+			Name: "git",
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{SecretName: GitSecretName},
+			},
+		})
+	}
+	return volumes
 }
 
 func workEnvironment(cluster *ClusterConfig, secretName string) []corev1.EnvVar {

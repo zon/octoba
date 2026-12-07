@@ -110,11 +110,52 @@ workflows:
 	if !hasMount(step.Container, "nats", "/etc/octoba/nats") {
 		t.Errorf("work container mounts = %v, want the copied Secret", step.Container.VolumeMounts)
 	}
+	if !hasEmptyDirVolume(step.Volumes, "workspace") {
+		t.Errorf("volumes = %v, want an emptyDir for the workspace", step.Volumes)
+	}
+	if !hasMount(step.Container, "workspace", "/workspace") {
+		t.Errorf("work container mounts = %v, want the workspace emptyDir at /workspace", step.Container.VolumeMounts)
+	}
+	if hasSecretVolume(step.Volumes, "git", GitSecretName) {
+		t.Errorf("volumes = %v, want no git Secret without repos", step.Volumes)
+	}
 	if !hasEnv(step.Container, "NATS_URL", "nats://nats.octoba.svc:4222") {
 		t.Errorf("work container environment = %v", step.Container.Env)
 	}
 	if !hasEnv(step.Container, "NATS_SECRET", NATSSecretName) {
 		t.Errorf("work container NATS Secret = %v, want %q", step.Container.Env, NATSSecretName)
+	}
+}
+
+func TestRenderWorkflowTemplateMountsGitCredentials(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+workflows:
+  orders.created:
+    command: [run]
+`)
+
+	template, err := RenderWorkflowTemplate(
+		cfg.Namespace,
+		cfg.Workflows["orders.created"],
+		renderTestIdentity(),
+		cfg.Name,
+		renderTestClusterConfig(),
+	)
+	if err != nil {
+		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
+	}
+
+	step := template.Spec.Templates[0]
+	if !hasSecretVolume(step.Volumes, "git", GitSecretName) {
+		t.Errorf("volumes = %v, want the %q Secret", step.Volumes, GitSecretName)
+	}
+	if !hasMount(step.Container, "git", "/etc/octoba/git") {
+		t.Errorf("work container mounts = %v, want the git Secret at /etc/octoba/git", step.Container.VolumeMounts)
 	}
 }
 
@@ -367,6 +408,9 @@ workflows:
 		if !hasSecretVolume(template.Spec.Templates[0].Volumes, "nats", NATSSecretName) {
 			t.Errorf("WorkflowTemplate %q does not mount the %q Secret", template.Name, NATSSecretName)
 		}
+		if !hasSecretVolume(template.Spec.Templates[0].Volumes, "git", GitSecretName) {
+			t.Errorf("WorkflowTemplate %q does not mount the %q Secret", template.Name, GitSecretName)
+		}
 	}
 	for _, configMap := range resources.WorkConfigMaps {
 		var work WorkConfig
@@ -559,6 +603,15 @@ func hasSecretVolume(volumes []corev1.Volume, name, secret string) bool {
 			continue
 		}
 		return volume.Secret.SecretName == secret
+	}
+	return false
+}
+
+func hasEmptyDirVolume(volumes []corev1.Volume, name string) bool {
+	for _, volume := range volumes {
+		if volume.Name == name && volume.EmptyDir != nil {
+			return true
+		}
 	}
 	return false
 }
