@@ -199,6 +199,18 @@ func (r Repo) SSHURL() (string, error) {
 	return "git@" + host + ":" + path, nil
 }
 
+// CloneURL returns the clone URL for the repository and its transport.
+func (r Repo) CloneURL() (string, Transport, error) {
+	host, path, transport, err := parseRepoURI(r.URI)
+	if err != nil {
+		return "", "", err
+	}
+	if transport == HTTPSTransport {
+		return "https://" + host + "/" + path, transport, nil
+	}
+	return "git@" + host + ":" + path, transport, nil
+}
+
 // HostPath returns the host and path for the repository URI.
 func (r Repo) HostPath() (string, string, error) {
 	host, path, _, err := parseRepoURI(r.URI)

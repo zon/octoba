@@ -28,6 +28,7 @@ type Runtime struct {
 	Clock         Clock
 	Runner        Runner
 	Cloner        Cloner
+	Tokens        TokenSource
 	Stdin         io.Reader
 	Stdout        io.Writer
 	Stderr        io.Writer
@@ -119,6 +120,7 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 		Clock:        runtime.Clock,
 		Runner:       runtime.Runner,
 		Cloner:       runtime.Cloner,
+		Tokens:       runtime.Tokens,
 		Publisher:    publisher,
 		Environ:      runtime.Environ,
 		Executable:   runtime.Executable,

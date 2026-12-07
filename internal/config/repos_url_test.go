@@ -33,6 +33,35 @@ func TestRepoSSHURLRejectsInvalidURI(t *testing.T) {
 	}
 }
 
+func TestRepoCloneURL(t *testing.T) {
+	tests := []struct {
+		uri           string
+		wantURL       string
+		wantTransport Transport
+	}{
+		{uri: "github.com/zon/octoba", wantURL: "git@github.com:zon/octoba", wantTransport: TransportSSH},
+		{uri: "git@github.com:zon/octoba.git", wantURL: "git@github.com:zon/octoba.git", wantTransport: TransportSSH},
+		{uri: "ssh://git@github.com/zon/octoba", wantURL: "git@github.com:zon/octoba", wantTransport: TransportSSH},
+		{uri: "https://github.com/zon/octoba", wantURL: "https://github.com/zon/octoba", wantTransport: TransportHTTPS},
+		{uri: "https://github.example.com/zon/octoba.git", wantURL: "https://github.example.com/zon/octoba.git", wantTransport: TransportHTTPS},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.uri, func(t *testing.T) {
+			gotURL, gotTransport, err := (Repo{URI: tt.uri}).CloneURL()
+			if err != nil {
+				t.Fatalf("CloneURL() error = %v", err)
+			}
+			if gotURL != tt.wantURL {
+				t.Errorf("CloneURL() = %q, want %q", gotURL, tt.wantURL)
+			}
+			if gotTransport != tt.wantTransport {
+				t.Errorf("CloneURL() transport = %q, want %q", gotTransport, tt.wantTransport)
+			}
+		})
+	}
+}
+
 func TestRepoHostPath(t *testing.T) {
 	tests := []struct {
 		uri      string

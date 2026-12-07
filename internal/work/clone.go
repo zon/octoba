@@ -3,6 +3,7 @@ package work
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,8 +27,11 @@ const (
 type Clone struct {
 	URL        string
 	Directory  string
+	Transport  config.Transport
 	PrivateKey string
 	KnownHosts string
+	Token      string
+	Host       string
 }
 
 // Cloner clones one repository into its work directory.
@@ -43,10 +47,15 @@ func (f ClonerFunc) Clone(ctx context.Context, clone Clone) error {
 	return f(ctx, clone)
 }
 
+// TokenSource mints a GitHub App installation token for a repo.
+type TokenSource interface {
+	Token(ctx context.Context, repo config.Repo) (string, error)
+}
+
 // GitCloner clones repositories with the Git command.
 type GitCloner struct{}
 
-// Clone clones one repository over SSH without prompting.
+// Clone clones one repository without prompting.
 func (GitCloner) Clone(ctx context.Context, clone Clone) error {
 	command, cleanup, err := cloneCommand(ctx, clone)
 	if err != nil {
@@ -56,7 +65,7 @@ func (GitCloner) Clone(ctx context.Context, clone Clone) error {
 
 	output, err := command.CombinedOutput()
 	if err != nil {
-		message := strings.TrimSpace(string(output))
+		message := redactToken(strings.TrimSpace(string(output)), clone.Token)
 		if message == "" {
 			return fmt.Errorf("clone %q into %q: %w", clone.URL, clone.Directory, err)
 		}
@@ -65,25 +74,55 @@ func (GitCloner) Clone(ctx context.Context, clone Clone) error {
 	return nil
 }
 
-func cloneSpecs(repos []config.Repo, workspace, gitDir string) ([]Clone, error) {
+func cloneSpecs(ctx context.Context, repos []config.Repo, workspace, gitDir string, tokens TokenSource) ([]Clone, error) {
 	clones := make([]Clone, 0, len(repos))
+	sshPrepared := false
 	privateKey := filepath.Join(gitDir, GitPrivateKeyFile)
 	knownHosts := ""
-	if _, err := os.Stat(filepath.Join(gitDir, GitKnownHostsFile)); err == nil {
-		knownHosts = filepath.Join(gitDir, GitKnownHostsFile)
-	}
 
 	for _, repo := range repos {
-		url, err := repo.SSHURL()
+		cloneURL, transport, err := repo.CloneURL()
 		if err != nil {
 			return nil, fmt.Errorf("clone repository %q: %w", repo.URI, err)
 		}
-		clones = append(clones, Clone{
-			URL:        url,
-			Directory:  filepath.Join(workspace, repo.Dir),
-			PrivateKey: privateKey,
-			KnownHosts: knownHosts,
-		})
+		clone := Clone{
+			URL:       cloneURL,
+			Directory: filepath.Join(workspace, repo.Dir),
+			Transport: transport,
+		}
+
+		switch transport {
+		case config.SSHTransport:
+			if !sshPrepared {
+				if _, err := os.Stat(privateKey); err != nil {
+					return nil, fmt.Errorf("read SSH private key %q: %w", privateKey, err)
+				}
+				if _, err := os.Stat(filepath.Join(gitDir, GitKnownHostsFile)); err == nil {
+					knownHosts = filepath.Join(gitDir, GitKnownHostsFile)
+				}
+				sshPrepared = true
+			}
+			clone.PrivateKey = privateKey
+			clone.KnownHosts = knownHosts
+		case config.HTTPSTransport:
+			if tokens == nil {
+				return nil, fmt.Errorf("clone repository %q: GitHub App credentials are missing", repo.URI)
+			}
+			token, err := tokens.Token(ctx, repo)
+			if err != nil {
+				return nil, fmt.Errorf("clone repository %q: %w", repo.URI, err)
+			}
+			host, _, err := repo.HostPath()
+			if err != nil {
+				return nil, fmt.Errorf("clone repository %q: %w", repo.URI, err)
+			}
+			clone.Token = token
+			clone.Host = host
+		default:
+			return nil, fmt.Errorf("clone repository %q: unsupported transport %q", repo.URI, transport)
+		}
+
+		clones = append(clones, clone)
 	}
 	return clones, nil
 }
@@ -99,6 +138,23 @@ func cloneCommand(ctx context.Context, clone Clone) (*exec.Cmd, func(), error) {
 		return nil, func() {}, fmt.Errorf("clone repository %q: create workspace: %w", clone.URL, err)
 	}
 
+	if cloneTransport(clone) == config.HTTPSTransport {
+		return httpsCloneCommand(ctx, clone)
+	}
+	return sshCloneCommand(ctx, clone)
+}
+
+func cloneTransport(clone Clone) config.Transport {
+	if clone.Transport != "" {
+		return clone.Transport
+	}
+	if strings.HasPrefix(clone.URL, "https://") {
+		return config.HTTPSTransport
+	}
+	return config.SSHTransport
+}
+
+func sshCloneCommand(ctx context.Context, clone Clone) (*exec.Cmd, func(), error) {
 	privateKey, cleanup, err := preparePrivateKey(clone.PrivateKey)
 	if err != nil {
 		return nil, func() {}, err
@@ -108,6 +164,79 @@ func cloneCommand(ctx context.Context, clone Clone) (*exec.Cmd, func(), error) {
 	command.Env = setEnvironment(os.Environ(), "GIT_TERMINAL_PROMPT", "0")
 	command.Env = setEnvironment(command.Env, "GIT_SSH_COMMAND", sshCommand)
 	return command, cleanup, nil
+}
+
+func httpsCloneCommand(ctx context.Context, clone Clone) (*exec.Cmd, func(), error) {
+	token := strings.TrimSpace(clone.Token)
+	if token == "" {
+		return nil, func() {}, fmt.Errorf("clone repository %q: installation token is empty", clone.URL)
+	}
+
+	host := clone.Host
+	if host == "" {
+		parsed, err := url.Parse(clone.URL)
+		if err != nil || parsed.Host == "" {
+			return nil, func() {}, fmt.Errorf("clone repository %q: cannot determine host", clone.URL)
+		}
+		host = parsed.Host
+	}
+
+	configDir, err := os.MkdirTemp("", "octoba-gh-")
+	if err != nil {
+		return nil, func() {}, fmt.Errorf("create GitHub CLI config directory: %w", err)
+	}
+	cleanup := func() { _ = os.RemoveAll(configDir) }
+
+	environment := append([]string(nil), os.Environ()...)
+	environment = setEnvironment(environment, "GIT_TERMINAL_PROMPT", "0")
+	environment = setEnvironment(environment, "GH_TOKEN", token)
+	if host != "github.com" {
+		environment = setEnvironment(environment, "GH_ENTERPRISE_TOKEN", token)
+	}
+	environment = setEnvironment(environment, "GH_CONFIG_DIR", configDir)
+	environment = configureCredentialHelper(environment, host)
+
+	command := exec.CommandContext(ctx, "git", "clone", clone.URL, clone.Directory)
+	command.Env = environment
+	return command, cleanup, nil
+}
+
+func configureCredentialHelper(environment []string, host string) []string {
+	environment = removeEnvironment(environment, "GIT_CONFIG_COUNT")
+	environment = removeEnvironmentPrefix(environment, "GIT_CONFIG_KEY_")
+	environment = removeEnvironmentPrefix(environment, "GIT_CONFIG_VALUE_")
+	environment = setEnvironment(environment, "GIT_CONFIG_COUNT", "1")
+	environment = setEnvironment(environment, "GIT_CONFIG_KEY_0", "credential.https://"+host+".helper")
+	environment = setEnvironment(environment, "GIT_CONFIG_VALUE_0", "!gh auth git-credential")
+	return environment
+}
+
+func removeEnvironment(environment []string, name string) []string {
+	prefix := name + "="
+	kept := environment[:0]
+	for _, entry := range environment {
+		if !strings.HasPrefix(entry, prefix) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
+}
+
+func removeEnvironmentPrefix(environment []string, prefix string) []string {
+	kept := environment[:0]
+	for _, entry := range environment {
+		if !strings.HasPrefix(entry, prefix) {
+			kept = append(kept, entry)
+		}
+	}
+	return kept
+}
+
+func redactToken(text, token string) string {
+	if token == "" {
+		return text
+	}
+	return strings.ReplaceAll(text, token, "***")
 }
 
 func preparePrivateKey(path string) (string, func(), error) {

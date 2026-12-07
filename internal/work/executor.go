@@ -19,6 +19,7 @@ type Executor struct {
 	Clock        Clock
 	Runner       Runner
 	Cloner       Cloner
+	Tokens       TokenSource
 	Publisher    MessagePublisher
 	Environ      func() []string
 	Executable   string
@@ -98,7 +99,11 @@ func (e *Executor) clone(ctx context.Context, plan *Plan) error {
 	if gitDir == "" {
 		gitDir = GitDir
 	}
-	clones, err := cloneSpecs(plan.Config.Repos, workspace, gitDir)
+	tokens, err := e.tokenSource(plan.Config.Repos, gitDir)
+	if err != nil {
+		return err
+	}
+	clones, err := cloneSpecs(ctx, plan.Config.Repos, workspace, gitDir, tokens)
 	if err != nil {
 		return err
 	}
@@ -113,6 +118,30 @@ func (e *Executor) clone(ctx context.Context, plan *Plan) error {
 		}
 	}
 	return nil
+}
+
+func (e *Executor) tokenSource(repos []config.Repo, gitDir string) (TokenSource, error) {
+	if e.Tokens != nil {
+		return e.Tokens, nil
+	}
+
+	https := false
+	for _, repo := range repos {
+		_, transport, err := repo.CloneURL()
+		if err == nil && transport == config.HTTPSTransport {
+			https = true
+			break
+		}
+	}
+	if !https {
+		return nil, nil
+	}
+
+	credentials, err := LoadGitHubAppCredentials(gitDir)
+	if err != nil {
+		return nil, err
+	}
+	return &GitHubApp{Credentials: credentials, Clock: e.Clock}, nil
 }
 
 func (e *Executor) fail(ctx context.Context, plan *Plan, failure error) error {
