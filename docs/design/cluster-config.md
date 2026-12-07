@@ -30,6 +30,8 @@ limits:
 
 `tls` records the TLS setting. Enable it when the Secret has `ca.crt`. The client verifies the server certificate with `ca.crt`.
 
+[`octoba apply`](commands.md#octoba-apply), [`octoba delete`](commands.md#octoba-delete), and [`octoba webhooks`](commands.md#octoba-webhooks) accept `--nats-url` to override `url` for their own connection. They still use `url` from this config for the resources they write. A local user can port-forward the NATS Service and pass the forwarded URL when the configured URL is only reachable inside the cluster.
+
 See [Secret](#secret) for the required keys.
 
 ## Stream

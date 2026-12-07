@@ -119,6 +119,8 @@ octoba apply
 
 The command uses the Git origin as the repository. Pass `--repo` to override it. See [Config Image](design/config.md#image), [Config Workflows](design/config.md#workflows), [Apply](design/commands.md#octoba-apply), and [Argo Workflows](design/argo.md#workflows).
 
+When `nats.url` is only reachable inside the cluster, pass `--nats-url` with a locally forwarded NATS URL. The resources still use `nats.url`.
+
 ### 7. Enable webhooks when the cluster receives GitHub webhooks
 
 Create one Secret per repository. For TLS, use cert-manager when it is installed, or create the TLS Secret yourself.

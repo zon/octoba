@@ -45,12 +45,14 @@ func TestApplyFlags(t *testing.T) {
 				"--repo", "github.com/zon/octoba",
 				"--git-private-key", "id_ed25519",
 				"--git-known-hosts", "known_hosts",
+				"--nats-url", "nats://127.0.0.1:14222",
 			},
 			want: applyOptions{
 				Context:       "kind-test",
 				Repo:          "github.com/zon/octoba",
 				GitPrivateKey: "id_ed25519",
 				GitKnownHosts: "known_hosts",
+				NATSURL:       "nats://127.0.0.1:14222",
 			},
 		},
 	}
@@ -89,6 +91,7 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 		"--repo",
 		"--git-private-key",
 		"--git-known-hosts",
+		"--nats-url",
 	} {
 		if !strings.Contains(stdout.String(), flag) {
 			t.Errorf("apply help does not list %q:\n%s", flag, stdout.String())
@@ -217,6 +220,63 @@ func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 			t.Errorf("WorkflowTemplates in %q = %d, want 1", namespace, len(templates.Items))
 		}
 	}
+}
+
+func TestApplyNATSURLOverridesConnectionOnly(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	var connected string
+	connect := func(connection bootstrap.Connection, _ *corev1.Secret) (bootstrap.NATSClient, error) {
+		connected = connection.URL
+		return stream, nil
+	}
+	options := applyOptions{
+		Repo:    "github.com/zon/orders",
+		NATSURL: "nats://127.0.0.1:14222",
+	}
+
+	if err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options); err != nil {
+		t.Fatalf("applyRepositoryAtWith() error = %v", err)
+	}
+	if connected != options.NATSURL {
+		t.Errorf("connected to %q, want %q", connected, options.NATSURL)
+	}
+
+	templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace("orders").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list WorkflowTemplates: %v", err)
+	}
+	if len(templates.Items) != 1 {
+		t.Fatalf("WorkflowTemplates = %d, want 1", len(templates.Items))
+	}
+
+	var template apply.WorkflowTemplate
+	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(templates.Items[0].Object, &template); err != nil {
+		t.Fatalf("decode WorkflowTemplate: %v", err)
+	}
+	if len(template.Spec.Templates) != 1 || template.Spec.Templates[0].Container == nil {
+		t.Fatalf("WorkflowTemplate has no container: %+v", template.Spec.Templates)
+	}
+	if !hasEnv(template.Spec.Templates[0].Container, bootstrap.EnvNATSURL, "nats://nats.octoba.svc:4222") {
+		t.Errorf("rendered NATS_URL does not use the cluster config: %+v", template.Spec.Templates[0].Container.Env)
+	}
+}
+
+func hasEnv(container *corev1.Container, name, value string) bool {
+	for _, env := range container.Env {
+		if env.Name == name {
+			return env.Value == value
+		}
+	}
+	return false
 }
 
 func TestApplyFailsWhenRepoNamespaceLacksNATSSecret(t *testing.T) {

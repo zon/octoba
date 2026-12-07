@@ -189,10 +189,18 @@ The chart SHALL record `nats.url`, `nats.secret`, `nats.auth`, `nats.tls`, and `
 
 `octoba bootstrap` SHALL reject a Secret with keys for more than one auth method, incomplete credentials, or an incomplete client certificate.
 
+`octoba apply`, `octoba delete`, and `octoba webhooks` SHALL accept `--nats-url` to override the recorded URL for the command's own connection. They MUST NOT use the override for the resources they write.
+
 #### Scenario: Connection values are recorded
 - GIVEN a NATS Secret with a username and password
 - WHEN the chart installs
 - THEN the cluster config records the URL, `nats` Secret name, `basic` auth method, and TLS off
+
+#### Scenario: Command connection override
+- GIVEN a cluster config URL that is only reachable inside the cluster
+- WHEN the user runs a command with `--nats-url nats://127.0.0.1:14222`
+- THEN the command connects to `nats://127.0.0.1:14222`
+- AND a resource it writes keeps the cluster config URL
 
 #### Scenario: Auth methods from Secret keys
 - GIVEN a NATS Secret with a `token` key

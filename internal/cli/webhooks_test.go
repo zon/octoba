@@ -43,8 +43,8 @@ func TestWebhooksFlags(t *testing.T) {
 		},
 		{
 			name: "every flag",
-			args: []string{"--context", "kind-test", "--namespace", "flows"},
-			want: webhooksOptions{Context: "kind-test", Namespace: "flows"},
+			args: []string{"--context", "kind-test", "--namespace", "flows", "--nats-url", "nats://127.0.0.1:14222"},
+			want: webhooksOptions{Context: "kind-test", Namespace: "flows", NATSURL: "nats://127.0.0.1:14222"},
 		},
 		{
 			name: "short namespace flag",
@@ -85,7 +85,7 @@ func TestWebhooksHelpShowsAcceptedFlags(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("Run() = %d, want 0; stderr: %s", code, stderr.String())
 	}
-	for _, flag := range []string{"--context", "--namespace"} {
+	for _, flag := range []string{"--context", "--namespace", "--nats-url"} {
 		if !strings.Contains(stdout.String(), flag) {
 			t.Errorf("webhooks help does not list %q:\n%s", flag, stdout.String())
 		}
@@ -152,6 +152,25 @@ func TestWebhooksAddsSubjectsFromConfigMap(t *testing.T) {
 
 	assertHookTestSubjects(t, stream.info.Config.Subjects)
 	assertNoHookTestGatewayMutations(t, client)
+}
+
+func TestWebhooksNATSURLOverridesConnection(t *testing.T) {
+	namespace := "octoba"
+	client := fake.NewSimpleClientset(hookTestObjects(t, namespace)...)
+	stream := &hookTestNATS{info: &nats.StreamInfo{Config: nats.StreamConfig{Name: "octoba"}}}
+	options := webhooksOptions{Namespace: namespace, NATSURL: "nats://127.0.0.1:14222"}
+	var connected string
+	connect := func(connection bootstrap.Connection, _ *corev1.Secret) (bootstrap.NATSClient, error) {
+		connected = connection.URL
+		return stream, nil
+	}
+
+	if err := webhooksClusterWith(context.Background(), client, connect, options); err != nil {
+		t.Fatalf("webhooksClusterWith() error = %v", err)
+	}
+	if connected != options.NATSURL {
+		t.Errorf("connected to %q, want %q", connected, options.NATSURL)
+	}
 }
 
 func TestWebhooksUpdatesSubjectsUnderLease(t *testing.T) {

@@ -18,6 +18,7 @@ import (
 // WebhooksCmd adds the webhook subjects to the stream.
 type WebhooksCmd struct {
 	Namespace string `short:"n" default:"octoba" help:"Namespace holding the cluster config and webhooks ConfigMap."`
+	NATSURL   string `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
 }
 
 func (c *WebhooksCmd) Run(app *App) error {
@@ -36,12 +37,14 @@ func (c *WebhooksCmd) Run(app *App) error {
 type webhooksOptions struct {
 	Context   string
 	Namespace string
+	NATSURL   string
 }
 
 func (c *WebhooksCmd) options(contextName string) (webhooksOptions, error) {
 	options := webhooksOptions{
 		Context:   contextName,
 		Namespace: c.Namespace,
+		NATSURL:   c.NATSURL,
 	}
 	if err := options.validate(); err != nil {
 		return webhooksOptions{}, err
@@ -108,7 +111,7 @@ func planWebhooks(ctx context.Context, client kubernetes.Interface, options webh
 	connection, secret, err := bootstrap.Load(
 		ctx,
 		client.CoreV1().Secrets(options.Namespace),
-		cluster.NATS.URL,
+		connectionURL(cluster.NATS.URL, options.NATSURL),
 		cluster.NATS.Secret,
 	)
 	if err != nil {
