@@ -178,6 +178,7 @@ func RenderWorkflowTemplate(
 	workName := workflow.Name + "-work"
 	secretName := NATSSecretName
 	hasRepos := len(workflow.Repos) > 0
+	secrets := workflowSecretMounts(workflow.Secrets)
 
 	template := &WorkflowTemplate{
 		TypeMeta: metav1.TypeMeta{
@@ -204,8 +205,8 @@ func RenderWorkflowTemplate(
 					RetryPolicy: "OnFailure",
 					Expression:  "asInt(lastRetry.exitCode) != 3",
 				},
-				Container: workContainer(workflow, cluster, secretName, hasRepos),
-				Volumes:   workVolumes(workName, secretName, hasRepos),
+				Container: workContainer(workflow, cluster, secretName, hasRepos, secrets),
+				Volumes:   workVolumes(workName, secretName, hasRepos, secrets),
 			}},
 		},
 	}
@@ -419,7 +420,7 @@ func retryLimit(deadLetter *config.DeadLetter) *intstr.IntOrString {
 	return &value
 }
 
-func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName string, git bool) *corev1.Container {
+func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName string, git bool, secrets []workflowSecretMount) *corev1.Container {
 	mounts := []corev1.VolumeMount{
 		{Name: "work", MountPath: "/etc/octoba/work.yaml", SubPath: WorkConfigMapKey, ReadOnly: true},
 		{Name: "nats", MountPath: "/etc/octoba/nats", ReadOnly: true},
@@ -429,6 +430,14 @@ func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName
 	}
 	if git {
 		mounts = append(mounts, corev1.VolumeMount{Name: "git", MountPath: "/etc/octoba/git", ReadOnly: true})
+	}
+	for _, secret := range secrets {
+		mounts = append(mounts, corev1.VolumeMount{
+			Name:      secret.volumeName,
+			MountPath: secret.destination,
+			SubPath:   secret.key,
+			ReadOnly:  true,
+		})
 	}
 
 	return &corev1.Container{
@@ -441,7 +450,7 @@ func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName
 	}
 }
 
-func workVolumes(workName, secretName string, git bool) []corev1.Volume {
+func workVolumes(workName, secretName string, git bool, secrets []workflowSecretMount) []corev1.Volume {
 	volumes := []corev1.Volume{
 		{
 			Name: "work",
@@ -484,7 +493,70 @@ func workVolumes(workName, secretName string, git bool) []corev1.Volume {
 			},
 		})
 	}
+	for _, secret := range secrets {
+		volumes = append(volumes, corev1.Volume{
+			Name: secret.volumeName,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{SecretName: secret.secretName},
+			},
+		})
+	}
 	return volumes
+}
+
+type workflowSecretMount struct {
+	volumeName  string
+	secretName  string
+	destination string
+	key         string
+}
+
+var workVolumeNames = []string{"work", "nats", "git", "inputs", "outputs", "workspace"}
+
+func workflowSecretMounts(secrets []config.Secret) []workflowSecretMount {
+	used := make(map[string]struct{}, len(workVolumeNames)+len(secrets))
+	for _, name := range workVolumeNames {
+		used[name] = struct{}{}
+	}
+
+	mounts := make([]workflowSecretMount, 0, len(secrets))
+	for _, secret := range secrets {
+		mounts = append(mounts, workflowSecretMount{
+			volumeName:  uniqueVolumeName(secret.Name, used),
+			secretName:  secret.Name,
+			destination: secret.Destination(),
+			key:         secret.FileKey(),
+		})
+	}
+	return mounts
+}
+
+func uniqueVolumeName(secretName string, used map[string]struct{}) string {
+	base := truncateVolumeName(normalizeName(secretName), maxNameLength)
+	if base == "" {
+		base = "secret"
+	}
+
+	candidate := base
+	for suffix := 2; ; suffix++ {
+		if _, exists := used[candidate]; !exists {
+			used[candidate] = struct{}{}
+			return candidate
+		}
+
+		suffixText := fmt.Sprintf("-%d", suffix)
+		candidate = truncateVolumeName(base, maxNameLength-len(suffixText)) + suffixText
+	}
+}
+
+func truncateVolumeName(name string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(name) <= limit {
+		return name
+	}
+	return strings.TrimRight(name[:limit], "-")
 }
 
 func workEnvironment(cluster *ClusterConfig, secretName string) []corev1.EnvVar {

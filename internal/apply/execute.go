@@ -120,6 +120,9 @@ func ApplyConfigSet(ctx context.Context, inputs ApplyInputs, runtime ApplyRuntim
 	if err := requireNATSSecrets(inputs.Set, existing); err != nil {
 		return err
 	}
+	if err := requireMountedSecrets(inputs.Set, existing); err != nil {
+		return err
+	}
 	credentials := GitCredentials{PrivateKey: inputs.GitPrivateKey, KnownHosts: inputs.GitKnownHosts}
 	if err := ensureGitSecrets(ctx, inputs.Set, existing, credentials, runtime.Resources); err != nil {
 		return err
@@ -256,6 +259,54 @@ func requireNATSSecrets(set *config.Set, existing ExistingResources) error {
 			namespace,
 			NATSSecretName,
 		)
+	}
+	return nil
+}
+
+func requireMountedSecrets(set *config.Set, existing ExistingResources) error {
+	secrets := make(map[string]map[string]*corev1.Secret)
+	for _, secret := range existing.Secrets {
+		if secret == nil {
+			continue
+		}
+		if secrets[secret.Namespace] == nil {
+			secrets[secret.Namespace] = make(map[string]*corev1.Secret)
+		}
+		secrets[secret.Namespace][secret.Name] = secret
+	}
+
+	for _, cfg := range set.Configs {
+		if cfg == nil {
+			continue
+		}
+		for _, workflow := range sortedWorkflows(cfg) {
+			for _, mount := range workflow.Secrets {
+				secret := secrets[cfg.Namespace][mount.Name]
+				if secret == nil {
+					return fmt.Errorf(
+						"apply: %s: workflow %q: Secret %q is missing from namespace %q",
+						cfg.File,
+						workflow.Name,
+						mount.Name,
+						cfg.Namespace,
+					)
+				}
+				key := mount.FileKey()
+				if key == "" {
+					continue
+				}
+				if _, ok := secret.Data[key]; !ok {
+					return fmt.Errorf(
+						"apply: %s: workflow %q: Secret %q in namespace %q is missing key %q",
+						cfg.File,
+						workflow.Name,
+						mount.Name,
+						cfg.Namespace,
+						key,
+					)
+				}
+			}
+		}
 	}
 	return nil
 }

@@ -159,6 +159,133 @@ workflows:
 	}
 }
 
+func TestRenderWorkflowTemplateMountsSecrets(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+secrets:
+  - name: shared
+    destDir: /run/shared
+  - name: default-token
+workflows:
+  orders.created:
+    command: [run]
+    secrets:
+      - name: orders-token
+        destFile: /run/secrets/token
+`)
+
+	template, err := RenderWorkflowTemplate(
+		cfg.Namespace,
+		cfg.Workflows["orders.created"],
+		renderTestIdentity(),
+		cfg.Name,
+		renderTestClusterConfig(),
+	)
+	if err != nil {
+		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
+	}
+
+	step := template.Spec.Templates[0]
+	tests := []struct {
+		secret  string
+		path    string
+		subPath string
+	}{
+		{secret: "shared", path: "/run/shared"},
+		{secret: "default-token", path: "/etc/octoba/secrets/default-token"},
+		{secret: "orders-token", path: "/run/secrets/token", subPath: "token"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.secret, func(t *testing.T) {
+			volume := findSecretVolume(step.Volumes, tt.secret)
+			if volume == nil {
+				t.Fatalf("volumes = %v, want a volume for Secret %q", step.Volumes, tt.secret)
+			}
+
+			mount := findMount(step.Container, tt.path)
+			if mount == nil {
+				t.Fatalf("mounts = %v, want Secret %q at %q", step.Container.VolumeMounts, tt.secret, tt.path)
+			}
+			if mount.Name != volume.Name {
+				t.Errorf("mount name = %q, want the Secret volume name %q", mount.Name, volume.Name)
+			}
+			if !mount.ReadOnly {
+				t.Errorf("mount %+v is not read-only", mount)
+			}
+			if mount.SubPath != tt.subPath {
+				t.Errorf("mount subPath = %q, want %q", mount.SubPath, tt.subPath)
+			}
+		})
+	}
+
+	configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Workflows["orders.created"], renderTestIdentity(), cfg.Name)
+	var work map[string]interface{}
+	if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
+		t.Fatalf("decode work ConfigMap: %v", err)
+	}
+	if _, ok := work["secrets"]; ok {
+		t.Errorf("work ConfigMap data = %v, want no Secret data", work)
+	}
+}
+
+func TestRenderWorkflowTemplateUsesUniqueSecretVolumeNames(t *testing.T) {
+	longPrefix := strings.Repeat("a", 63)
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+secrets:
+  - name: work
+  - name: nats
+  - name: git
+  - name: orders.token
+  - name: orders-token
+  - name: `+longPrefix+`x
+  - name: `+longPrefix+`y
+workflows:
+  orders.created:
+    command: [run]
+`)
+
+	template, err := RenderWorkflowTemplate(
+		cfg.Namespace,
+		cfg.Workflows["orders.created"],
+		renderTestIdentity(),
+		cfg.Name,
+		renderTestClusterConfig(),
+	)
+	if err != nil {
+		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
+	}
+
+	step := template.Spec.Templates[0]
+	builtin := map[string]bool{
+		"work": true, "nats": true, "git": true,
+		"inputs": true, "outputs": true, "workspace": true,
+	}
+	names := make(map[string]string)
+
+	for _, secret := range cfg.Secrets {
+		volume := findSecretVolume(step.Volumes, secret.Name)
+		if volume == nil {
+			t.Fatalf("volumes = %v, want a volume for Secret %q", step.Volumes, secret.Name)
+		}
+		if builtin[volume.Name] {
+			t.Errorf("Secret %q uses built-in volume name %q", secret.Name, volume.Name)
+		}
+		if len(volume.Name) > maxNameLength {
+			t.Errorf("Secret %q volume name = %q, length %d, want at most %d", secret.Name, volume.Name, len(volume.Name), maxNameLength)
+		}
+		if previous, ok := names[volume.Name]; ok {
+			t.Errorf("Secrets %q and %q share volume name %q", previous, secret.Name, volume.Name)
+		}
+		names[volume.Name] = secret.Name
+	}
+}
+
 func TestRenderWorkflowTemplateWithoutDeadLetter(t *testing.T) {
 	cfg := renderTestConfig(t, "orders", `
 namespace: orders
@@ -605,6 +732,24 @@ func hasSecretVolume(volumes []corev1.Volume, name, secret string) bool {
 		return volume.Secret.SecretName == secret
 	}
 	return false
+}
+
+func findSecretVolume(volumes []corev1.Volume, secret string) *corev1.Volume {
+	for index := range volumes {
+		if volumes[index].Secret != nil && volumes[index].Secret.SecretName == secret {
+			return &volumes[index]
+		}
+	}
+	return nil
+}
+
+func findMount(container *corev1.Container, path string) *corev1.VolumeMount {
+	for index := range container.VolumeMounts {
+		if container.VolumeMounts[index].MountPath == path {
+			return &container.VolumeMounts[index]
+		}
+	}
+	return nil
 }
 
 func hasEmptyDirVolume(volumes []corev1.Volume, name string) bool {

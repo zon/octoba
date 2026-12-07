@@ -15,6 +15,9 @@ func (c *Config) validateInputMappings() error {
 	if err := validateRepoMappings(c.Repos, c.File); err != nil {
 		return err
 	}
+	if err := validateSecretMappings(c.Secrets, c.File, "secrets"); err != nil {
+		return err
+	}
 
 	for _, pattern := range workflowPatterns(c.Workflows) {
 		workflow := c.Workflows[pattern]
@@ -49,6 +52,9 @@ func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) err
 		return err
 	}
 	if err := validateDeadLetterMappings(workflow.DeadLetter, file, field("deadLetter")); err != nil {
+		return err
+	}
+	if err := validateSecretMappings(workflow.Secrets, file, field("secrets")); err != nil {
 		return err
 	}
 
@@ -116,6 +122,34 @@ func validateRepoMappings(repos []Repo, file string) error {
 		}
 	}
 	return nil
+}
+
+func validateSecretMappings(secrets []Secret, file, prefix string) error {
+	for index, secret := range secrets {
+		field := fmt.Sprintf("%s[%d]", prefix, index)
+		if err := validateSecretMapping(file, field, "name", secret.Name); err != nil {
+			return err
+		}
+		if err := validateSecretMapping(file, field, "destFile", secret.DestFile); err != nil {
+			return err
+		}
+		if err := validateSecretMapping(file, field, "destDir", secret.DestDir); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateSecretMapping(file, field, name, value string) error {
+	mappings := inputMappings(value)
+	if len(mappings) == 0 {
+		return nil
+	}
+	return &Error{
+		File:    file,
+		Field:   field,
+		Message: fmt.Sprintf("%s uses input mapping {{%s}}", name, mappings[0]),
+	}
 }
 
 func validateDisallowedInputMapping(file, field, value string) error {

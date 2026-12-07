@@ -32,7 +32,18 @@ const (
 	dispatchE2EWorkflow     = "orders-created"
 	dispatchE2ESourceSuffix = ".created"
 	dispatchE2EOutputSuffix = ".processed"
-	dispatchE2EOutputBody   = `{"order":123}`
+	dispatchE2EInputBody    = `{"order":123}`
+	dispatchE2EOutputBody   = `{"order":456,"source":"mounted-secret"}`
+
+	dispatchE2EOutputSecret = "dispatch-output"
+	dispatchE2EOutputKey    = "body"
+	dispatchE2EOutputDir    = "/run/secrets/output"
+	dispatchE2EOutputPath   = dispatchE2EOutputDir + "/" + dispatchE2EOutputKey
+	dispatchE2EMarkerSecret = "dispatch-marker"
+	dispatchE2EMarkerKey    = "marker"
+	dispatchE2EMarkerPath   = "/run/secrets/marker"
+	dispatchE2EMarker       = "dispatch-marker-value"
+
 	dispatchWorkflowTimeout = 5 * time.Minute
 	dispatchPollInterval    = 200 * time.Millisecond
 )
@@ -65,6 +76,12 @@ func TestDispatchAndWorkOnKind(t *testing.T) {
 		image:           e2eReleaseImage.String(),
 	}
 	installOctoba(t, ctx, expectation, []string{workflowNamespace}, nil)
+	createSecret(t, ctx, workflowNamespace, dispatchE2EOutputSecret, map[string][]byte{
+		dispatchE2EOutputKey: []byte(dispatchE2EOutputBody),
+	})
+	createSecret(t, ctx, workflowNamespace, dispatchE2EMarkerSecret, map[string][]byte{
+		dispatchE2EMarkerKey: []byte(dispatchE2EMarker),
+	})
 
 	root := t.TempDir()
 	writeDispatchE2EFixture(t, root, workflowNamespace, octobaNamespace, stream)
@@ -98,7 +115,7 @@ func TestDispatchAndWorkOnKind(t *testing.T) {
 	published, err := jetstream.PublishMsg(&nats.Msg{
 		Subject: sourceSubject,
 		Header:  nats.Header{"Content-Type": {"application/json"}},
-		Data:    []byte(dispatchE2EOutputBody),
+		Data:    []byte(dispatchE2EInputBody),
 	})
 	if err != nil {
 		t.Fatalf("publish source message: %v", err)
@@ -130,24 +147,38 @@ func TestDispatchAndWorkOnKind(t *testing.T) {
 func writeDispatchE2EFixture(t *testing.T, root, workflowNamespace, octobaNamespace, stream string) {
 	t.Helper()
 
+	command := fmt.Sprintf(
+		`test "$(cat %s)" = %q || exit 1; cat %s > "$RESULT"`,
+		dispatchE2EMarkerPath, dispatchE2EMarker, dispatchE2EOutputPath,
+	)
+
 	contents := fmt.Sprintf(`namespace: %s
 octobaNamespace: %s
 image:
   repository: %s
   tag: %q
+secrets:
+  - name: %s
+    destDir: %s
 workflows:
   %s:
     name: %s
+    secrets:
+      - name: %s
+        destFile: %s
     command:
       - sh
       - -c
-      - "cat /inputs/body.json > \"$RESULT\""
+      - %q
     out:
       - subject: %s
         env: RESULT
         file: /outputs/processed.json
 `, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag,
-		stream+dispatchE2ESourceSuffix, dispatchE2EWorkflow, stream+dispatchE2EOutputSuffix)
+		dispatchE2EOutputSecret, dispatchE2EOutputDir,
+		stream+dispatchE2ESourceSuffix, dispatchE2EWorkflow,
+		dispatchE2EMarkerSecret, dispatchE2EMarkerPath,
+		command, stream+dispatchE2EOutputSuffix)
 
 	dir := filepath.Join(root, ".octoba")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
