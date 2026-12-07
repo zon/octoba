@@ -27,6 +27,11 @@ func (r *Repo) UnmarshalYAML(value *yaml.Node) error {
 	}
 	*r = Repo(parsed)
 	r.dirSet = hasMappingKey(value, "dir")
+	if !r.dirSet && r.Dir == "" {
+		if _, path, err := parseRepoURI(r.URI); err == nil {
+			r.Dir = repoDirectory(path)
+		}
+	}
 	return nil
 }
 
@@ -126,6 +131,15 @@ func parseRepoURI(raw string) (string, string, error) {
 		return "", "", fmt.Errorf("invalid uri %q: missing path", raw)
 	}
 	return cleanRepoHostPath(host, path, raw)
+}
+
+// SSHURL returns the SSH clone URL for the repository.
+func (r Repo) SSHURL() (string, error) {
+	host, path, err := parseRepoURI(r.URI)
+	if err != nil {
+		return "", err
+	}
+	return "git@" + host + ":" + path, nil
 }
 
 func cleanRepoHostPath(host, path, raw string) (string, string, error) {

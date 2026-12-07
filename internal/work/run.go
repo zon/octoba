@@ -17,6 +17,8 @@ type Runtime struct {
 	ConfigPath    string
 	CredentialDir string
 	InputDir      string
+	WorkspaceDir  string
+	GitDir        string
 	Getenv        func(string) string
 	Environ       func() []string
 	Executable    string
@@ -25,6 +27,7 @@ type Runtime struct {
 	Publisher     MessagePublisher
 	Clock         Clock
 	Runner        Runner
+	Cloner        Cloner
 	Stdin         io.Reader
 	Stdout        io.Writer
 	Stderr        io.Writer
@@ -42,6 +45,12 @@ func (r Runtime) withDefaults() Runtime {
 	}
 	if r.InputDir == "" {
 		r.InputDir = InputDir
+	}
+	if r.WorkspaceDir == "" {
+		r.WorkspaceDir = WorkspaceDir
+	}
+	if r.GitDir == "" {
+		r.GitDir = GitDir
 	}
 	if r.Getenv == nil {
 		r.Getenv = os.Getenv
@@ -106,16 +115,19 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 	}
 
 	executor := &Executor{
-		Filesystem: runtime.Filesystem,
-		Clock:      runtime.Clock,
-		Runner:     runtime.Runner,
-		Publisher:  publisher,
-		Environ:    runtime.Environ,
-		Executable: runtime.Executable,
-		Stdin:      runtime.Stdin,
-		Stdout:     runtime.Stdout,
-		Stderr:     runtime.Stderr,
-		Signals:    runtime.Signals,
+		Filesystem:   runtime.Filesystem,
+		Clock:        runtime.Clock,
+		Runner:       runtime.Runner,
+		Cloner:       runtime.Cloner,
+		Publisher:    publisher,
+		Environ:      runtime.Environ,
+		Executable:   runtime.Executable,
+		WorkspaceDir: runtime.WorkspaceDir,
+		GitDir:       runtime.GitDir,
+		Stdin:        runtime.Stdin,
+		Stdout:       runtime.Stdout,
+		Stderr:       runtime.Stderr,
+		Signals:      runtime.Signals,
 	}
 	return executor.Execute(ctx, plan)
 }
