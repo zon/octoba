@@ -22,7 +22,6 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
-	"github.com/zon/octoba/internal/repository"
 	"github.com/zon/octoba/internal/work"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -58,20 +57,16 @@ func TestWebhookWorkflowOnKind(t *testing.T) {
 		auth:            "token",
 		stream:          stream,
 		payload:         serverPayload(t, server),
-		attempts:        "5",
+		attempts:        5,
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
 		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
+	installOctoba(t, ctx, expectation, []string{workflowNamespace}, nil)
 
 	outputFile := filepath.Join(t.TempDir(), "processed.json")
 	root := t.TempDir()
 	writeWebhookWorkE2EFixture(t, root, workflowNamespace, octobaNamespace, outputFile)
-	identity, err := repository.Resolve(root, webhooksE2ERepo)
-	if err != nil {
-		t.Fatalf("resolve repository: %v", err)
-	}
 
 	runOctoba(t, root, repositoryApplyTimeout, withContext(
 		"apply",
@@ -143,7 +138,7 @@ func TestWebhookWorkflowOnKind(t *testing.T) {
 		t.Errorf("stored body after repeated delivery = %q, want %q", repeated.Data, body)
 	}
 
-	runRenderedWebhookWork(t, ctx, server, stream, workflowNamespace, identity, expectation.payload, stored)
+	runRenderedWebhookWork(t, ctx, server, stream, workflowNamespace, expectation.payload, stored)
 }
 
 func writeWebhookWorkE2EFixture(t *testing.T, root, workflowNamespace, octobaNamespace, outputFile string) {
@@ -381,7 +376,6 @@ func runRenderedWebhookWork(
 	ctx context.Context,
 	server *natsServer,
 	stream, namespace string,
-	identity repository.Identity,
 	payload string,
 	source *nats.RawStreamMsg,
 ) {
@@ -400,10 +394,9 @@ func runRenderedWebhookWork(
 		t.Fatalf("work ConfigMap missing key %q", apply.WorkConfigMapKey)
 	}
 
-	secretName := apply.RenderSecretCopyName(identity.Identifier, webhookWorkE2EConfig)
-	copied, err := e2eCluster.client.CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
+	copied, err := e2eCluster.client.CoreV1().Secrets(namespace).Get(ctx, apply.NATSSecretName, metav1.GetOptions{})
 	if err != nil {
-		t.Fatalf("get copied Secret %q: %v", secretName, err)
+		t.Fatalf("get chart NATS Secret %q: %v", apply.NATSSecretName, err)
 	}
 
 	connection := server.connect(t)

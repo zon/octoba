@@ -69,7 +69,7 @@ Add one path test that applies a fixture, dispatches a message, runs work, and c
 
 ## End-to-End Tests
 
-Run a small smoke suite on kind with Argo Workflows installed:
+Run a small smoke suite on kind with Argo Workflows and Helm installed:
 
 * Install the Helm chart with `webhooks.enabled` and a webhook TLS Secret
 * `octoba webhooks`

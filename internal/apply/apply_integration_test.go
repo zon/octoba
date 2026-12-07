@@ -20,6 +20,7 @@ import (
 	"github.com/zon/octoba/internal/repository"
 	"go.yaml.in/yaml/v3"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -125,9 +126,6 @@ func TestApplyIntegration(t *testing.T) {
 			"create/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-removed",
 			"create/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
 			"create/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-removed-work",
-			"create/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
-			"create/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
-			"create/" + SecretKind + "/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 			"create/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
 		})
 
@@ -138,9 +136,6 @@ func TestApplyIntegration(t *testing.T) {
 			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
 			"ConfigMap/" + env.workflowNamespace + "/orders-removed-work",
-			"RoleBinding/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
-			"RoleBinding/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
-			"Secret/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-created",
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-removed",
 		})
@@ -166,9 +161,6 @@ func TestApplyIntegration(t *testing.T) {
 		assertApplyIntegrationEvents(t, secondEvents, []string{
 			"update/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-created",
 			"update/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
-			"update/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
-			"update/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
-			"update/" + SecretKind + "/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 			"update/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
 			"delete/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-removed",
 			"delete/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-removed-work",
@@ -179,9 +171,6 @@ func TestApplyIntegration(t *testing.T) {
 		assertApplyIntegrationKeys(t, existing, []string{
 			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
-			"RoleBinding/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
-			"RoleBinding/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
-			"Secret/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-created",
 		})
 		assertApplyIntegrationWorkCommand(t, env.workflowNamespace, "orders-created-work", []string{"run", "updated"})
@@ -212,9 +201,6 @@ func TestApplyIntegration(t *testing.T) {
 			"consumer/delete/" + RenderConsumerName(env.identity.Identifier, "orders"),
 			"delete/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-created",
 			"delete/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
-			"delete/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderRoleBindingName(env.identity.Identifier, "orders"),
-			"delete/" + RoleBindingKind + "/" + env.workflowNamespace + "/" + RenderWorkflowExecutorRoleBindingName(env.identity.Identifier, "orders"),
-			"delete/" + SecretKind + "/" + env.workflowNamespace + "/" + RenderSecretCopyName(env.identity.Identifier, "orders"),
 		})
 
 		existing = env.existing(t)
@@ -227,11 +213,49 @@ func TestApplyIntegration(t *testing.T) {
 		if _, err := applyIntegrationClient.CoreV1().Secrets(env.octobaNamespace).Get(context.Background(), env.secret.Name, metav1.GetOptions{}); err != nil {
 			t.Errorf("source Secret was deleted: %v", err)
 		}
+		if _, err := applyIntegrationClient.CoreV1().Secrets(env.workflowNamespace).Get(context.Background(), NATSSecretName, metav1.GetOptions{}); err != nil {
+			t.Errorf("repo NATS Secret was deleted: %v", err)
+		}
+		for _, name := range []string{bootstrap.RoleBindingName, bootstrap.WorkflowClusterRoleName} {
+			if _, err := applyIntegrationClient.RbacV1().RoleBindings(env.workflowNamespace).Get(context.Background(), name, metav1.GetOptions{}); err != nil {
+				t.Errorf("chart RoleBinding %q was deleted: %v", name, err)
+			}
+		}
 		if !reflect.DeepEqual(env.stream.config.Subjects, subjects) {
 			t.Errorf("stream subjects after delete = %v, want unchanged %v", env.stream.config.Subjects, subjects)
 		}
 		if containsApplyIntegrationEvent(deleteEvents, "stream/update") {
 			t.Errorf("delete updated the stream: %v", deleteEvents)
+		}
+	})
+
+	t.Run("missing repo NATS Secret", func(t *testing.T) {
+		env := newApplyIntegrationEnv(t)
+		writeApplyIntegrationConfig(t, env.root, env.octobaNamespace, env.workflowNamespace, `
+  orders.created:
+    name: orders-created
+    command: [run]
+`)
+		if err := applyIntegrationClient.CoreV1().Secrets(env.workflowNamespace).Delete(
+			context.Background(),
+			NATSSecretName,
+			metav1.DeleteOptions{},
+		); err != nil {
+			t.Fatalf("delete repo NATS Secret: %v", err)
+		}
+		set := env.loadSet(t)
+
+		err := ApplyConfigSet(context.Background(), env.inputs(set), env.runtime())
+		if err == nil {
+			t.Fatal("ApplyConfigSet() error = nil, want a missing Secret error")
+		}
+		for _, part := range []string{env.workflowNamespace, NATSSecretName} {
+			if !strings.Contains(err.Error(), part) {
+				t.Errorf("error = %q, want it to contain %q", err, part)
+			}
+		}
+		if writes := applyIntegrationResourceEvents(env.events.snapshot()); len(writes) != 0 {
+			t.Errorf("missing Secret apply wrote resources: %v", writes)
 		}
 	})
 
@@ -331,6 +355,8 @@ func newApplyIntegrationEnv(t *testing.T) *applyIntegrationEnv {
 	workflowNamespace := createApplyIntegrationNamespace(t)
 	cluster := createApplyIntegrationCluster(t, octobaNamespace)
 	secret := createApplyIntegrationSecret(t, octobaNamespace)
+	createApplyIntegrationNATSSecret(t, workflowNamespace)
+	createApplyIntegrationAccess(t, workflowNamespace)
 	identifier := applyIntegrationName("repo")
 	identity := repository.Identity{
 		Identifier: identifier,
@@ -554,6 +580,33 @@ func createApplyIntegrationSecret(t *testing.T, namespace string) *corev1.Secret
 		t.Fatalf("create source Secret: %v", err)
 	}
 	return secret
+}
+
+func createApplyIntegrationNATSSecret(t *testing.T, namespace string) *corev1.Secret {
+	t.Helper()
+
+	secret, err := applyIntegrationClient.CoreV1().Secrets(namespace).Create(context.Background(), &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: NATSSecretName, Namespace: namespace},
+		Data:       map[string][]byte{"token": []byte("secret")},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("create repo NATS Secret: %v", err)
+	}
+	return secret
+}
+
+func createApplyIntegrationAccess(t *testing.T, namespace string) {
+	t.Helper()
+
+	labels := map[string]string{ManagedByLabel: "Helm"}
+	for _, name := range []string{bootstrap.RoleBindingName, bootstrap.WorkflowClusterRoleName} {
+		_, err := applyIntegrationClient.RbacV1().RoleBindings(namespace).Create(context.Background(), &rbacv1.RoleBinding{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: labels},
+		}, metav1.CreateOptions{})
+		if err != nil {
+			t.Fatalf("create %s RoleBinding: %v", name, err)
+		}
+	}
 }
 
 func writeApplyIntegrationConfig(t *testing.T, root, octobaNamespace, workflowNamespace, workflows string) {
@@ -819,6 +872,15 @@ func assertApplyIntegrationWorkflowTemplate(t *testing.T, existing ExistingResou
 		}
 		if got := strings.Join(step.Container.Command, " "); got != "octoba work" {
 			t.Errorf("WorkflowTemplate %q command = %q, want octoba work", name, got)
+		}
+		mounted := false
+		for _, volume := range step.Volumes {
+			if volume.Secret != nil && volume.Secret.SecretName == NATSSecretName {
+				mounted = true
+			}
+		}
+		if !mounted {
+			t.Errorf("WorkflowTemplate %q does not mount the %q Secret", name, NATSSecretName)
 		}
 		return
 	}

@@ -101,8 +101,8 @@ workflows:
 	if !hasVolume(step.Volumes, "work", cfg.Namespace, workflow.Name+"-work") {
 		t.Errorf("work ConfigMap volume = %v, want %q", step.Volumes, workflow.Name+"-work")
 	}
-	if !hasSecretVolume(step.Volumes, "nats", RenderSecretCopyName(renderTestIdentity().Identifier, cfg.Name)) {
-		t.Errorf("NATS Secret volume = %v", step.Volumes)
+	if !hasSecretVolume(step.Volumes, "nats", NATSSecretName) {
+		t.Errorf("NATS Secret volume = %v, want %q", step.Volumes, NATSSecretName)
 	}
 	if !hasMount(step.Container, "work", "/etc/octoba/work.yaml") {
 		t.Errorf("work container mounts = %v, want the work ConfigMap at /etc/octoba/work.yaml", step.Container.VolumeMounts)
@@ -112,6 +112,9 @@ workflows:
 	}
 	if !hasEnv(step.Container, "NATS_URL", "nats://nats.octoba.svc:4222") {
 		t.Errorf("work container environment = %v", step.Container.Env)
+	}
+	if !hasEnv(step.Container, "NATS_SECRET", NATSSecretName) {
+		t.Errorf("work container NATS Secret = %v, want %q", step.Container.Env, NATSSecretName)
 	}
 }
 
@@ -322,7 +325,6 @@ workflows:
 		cfg,
 		renderTestIdentity(),
 		renderTestClusterConfig(),
-		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"}},
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowResources() error = %v", err)
@@ -334,11 +336,16 @@ workflows:
 	if len(resources.WorkConfigMaps) != 2 {
 		t.Errorf("got %d work ConfigMaps, want 2", len(resources.WorkConfigMaps))
 	}
-	if len(resources.RoleBindings) != 2 {
-		t.Errorf("got %d RoleBindings, want 2", len(resources.RoleBindings))
+	if len(resources.RoleBindings) != 0 {
+		t.Errorf("got %d RoleBindings, want none", len(resources.RoleBindings))
 	}
-	if len(resources.Secrets) != 1 {
-		t.Errorf("got %d Secret copies, want 1", len(resources.Secrets))
+	if len(resources.Secrets) != 0 {
+		t.Errorf("got %d Secret copies, want none", len(resources.Secrets))
+	}
+	for _, template := range resources.WorkflowTemplates {
+		if !hasSecretVolume(template.Spec.Templates[0].Volumes, "nats", NATSSecretName) {
+			t.Errorf("WorkflowTemplate %q does not mount the %q Secret", template.Name, NATSSecretName)
+		}
 	}
 }
 
@@ -403,7 +410,6 @@ func TestRenderWorkflowResourcesRejectsMissingInputs(t *testing.T) {
 	}{
 		{name: "missing config", wantErr: "config"},
 		{name: "missing cluster config", config: &config.Config{}, wantErr: "cluster config"},
-		{name: "missing secret", config: &config.Config{}, cluster: renderTestClusterConfig(), wantErr: "Secret"},
 	}
 
 	for _, tt := range tests {

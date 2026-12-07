@@ -39,6 +39,8 @@ const (
 	WorkflowTemplateAPIVersion = "argoproj.io/v1alpha1"
 	// WorkflowTemplateKind is the Argo Workflows template kind.
 	WorkflowTemplateKind = "WorkflowTemplate"
+	// NATSSecretName is the chart-created NATS Secret in each repo namespace.
+	NATSSecretName = "octoba-nats"
 
 	managedByValue = "Octoba"
 	maxNameLength  = 63
@@ -121,11 +123,12 @@ type WorkflowResources struct {
 }
 
 // RenderWorkflowResources renders every workflow resource for one config file.
+// The Helm chart owns the per-repo RoleBindings and NATS Secret copies.
 func RenderWorkflowResources(
 	cfg *config.Config,
 	identity repository.Identity,
 	cluster *ClusterConfig,
-	source *corev1.Secret,
+	_ ...*corev1.Secret,
 ) (*WorkflowResources, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("render workflow resources: config is nil")
@@ -133,17 +136,8 @@ func RenderWorkflowResources(
 	if cluster == nil {
 		return nil, fmt.Errorf("render workflow resources: cluster config is nil")
 	}
-	if source == nil {
-		return nil, fmt.Errorf("render workflow resources: NATS Secret is nil")
-	}
 
-	resources := &WorkflowResources{
-		RoleBindings: []*rbacv1.RoleBinding{
-			RenderRoleBinding(cfg.Namespace, cfg.OctobaNamespace, identity, cfg.Name),
-			RenderWorkflowExecutorRoleBinding(cfg.Namespace, identity, cfg.Name),
-		},
-		Secrets: []*corev1.Secret{RenderSecretCopy(cfg.Namespace, identity, cfg.Name, source)},
-	}
+	resources := &WorkflowResources{}
 
 	for _, workflow := range sortedWorkflows(cfg) {
 		template, err := RenderWorkflowTemplate(cfg.Namespace, workflow, identity, cfg.Name, cluster)
@@ -175,7 +169,7 @@ func RenderWorkflowTemplate(
 	}
 	ttlSeconds := int32(ttl / time.Second)
 	workName := workflow.Name + "-work"
-	secretName := RenderSecretCopyName(identity.Identifier, configName)
+	secretName := NATSSecretName
 
 	template := &WorkflowTemplate{
 		TypeMeta: metav1.TypeMeta{

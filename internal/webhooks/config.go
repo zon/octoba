@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"go.yaml.in/yaml/v3"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // Config is the webhook gateway configuration.
@@ -50,12 +51,29 @@ func Load(path string) (*Config, error) {
 	if err != nil {
 		return nil, &Error{File: path, Message: err.Error()}
 	}
+	return loadConfig(path, data)
+}
 
+// LoadConfigMap reads and validates the config in the webhooks ConfigMap.
+func LoadConfigMap(configMap *corev1.ConfigMap) (*Config, error) {
+	if configMap == nil {
+		return nil, &Error{File: ConfigMapName, Message: "ConfigMap is nil"}
+	}
+
+	source := fmt.Sprintf("ConfigMap %q in namespace %q key %q", configMap.Name, configMap.Namespace, ConfigMapKey)
+	data, ok := configMap.Data[ConfigMapKey]
+	if !ok {
+		return nil, &Error{File: source, Message: fmt.Sprintf("missing key %q", ConfigMapKey)}
+	}
+	return loadConfig(source, []byte(data))
+}
+
+func loadConfig(source string, data []byte) (*Config, error) {
 	var config Config
 	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, &Error{File: path, Message: fmt.Sprintf("parse config: %v", err)}
+		return nil, &Error{File: source, Message: fmt.Sprintf("parse config: %v", err)}
 	}
-	config.File = path
+	config.File = source
 	config.Raw = data
 
 	if err := config.validate(); err != nil {

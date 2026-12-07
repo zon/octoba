@@ -113,8 +113,6 @@ func BuildDeletePlan(inputs DeleteInputs, existing ExistingResources) (*DeletePl
 
 	var workflowTemplates []DeleteOperation
 	var configMaps []DeleteOperation
-	var roleBindings []DeleteOperation
-	var secrets []DeleteOperation
 
 	for _, template := range existing.WorkflowTemplates {
 		if template == nil || !deleteSelected(template.Labels, inputs) {
@@ -148,41 +146,22 @@ func BuildDeletePlan(inputs DeleteInputs, existing ExistingResources) (*DeletePl
 		}
 		configMaps = append(configMaps, DeleteOperation{Action: ActionDeleteResource, Resource: resource})
 	}
-	for _, roleBinding := range existing.RoleBindings {
-		if roleBinding == nil || !deleteSelected(roleBinding.Labels, inputs) {
-			continue
-		}
-		roleBindings = append(roleBindings, DeleteOperation{
-			Action:   ActionDeleteResource,
-			Resource: roleBindingResource(roleBinding),
-		})
-	}
-	for _, secret := range existing.Secrets {
-		if secret == nil || !deleteSelected(secret.Labels, inputs) {
-			continue
-		}
-		secrets = append(secrets, DeleteOperation{
-			Action:   ActionDeleteResource,
-			Resource: secretResource(secret),
-		})
-	}
 
 	operations := make([]DeleteOperation, 0,
-		len(dispatchers)+len(states)+len(consumers)+len(workflowTemplates)+len(configMaps)+len(roleBindings)+len(secrets))
+		len(dispatchers)+len(states)+len(consumers)+len(workflowTemplates)+len(configMaps))
 	operations = append(operations, sortedDeleteOperations(dispatchers)...)
 	operations = append(operations, sortedDeleteOperations(states)...)
 	operations = append(operations, sortedConsumers(consumers)...)
 	operations = append(operations, sortedDeleteOperations(workflowTemplates)...)
 	operations = append(operations, sortedDeleteOperations(configMaps)...)
-	operations = append(operations, sortedDeleteOperations(roleBindings)...)
-	operations = append(operations, sortedDeleteOperations(secrets)...)
 
 	return &DeletePlan{Operations: operations}, nil
 }
 
 // DeleteConfigSet reads the repository's existing resources and removes them in
-// delete order. It leaves stream subjects, shared resources, source Secrets,
-// and existing Workflows alone.
+// delete order. It leaves stream subjects, shared resources, the chart's
+// RoleBindings and NATS Secret copies, source Secrets, and existing Workflows
+// alone.
 func DeleteConfigSet(ctx context.Context, inputs DeleteInputs, runtime DeleteRuntime) error {
 	if runtime.Resources == nil {
 		return fmt.Errorf("delete: resource store is nil")

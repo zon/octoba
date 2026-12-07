@@ -1,0 +1,20 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cluster
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "octoba.commonLabels" . | nindent 4 }}
+data:
+  cluster.yaml: |
+    nats:
+      url: {{ .Values.nats.url | quote }}
+      secret: {{ .Values.nats.secret | quote }}
+      auth: {{ .Values.nats.auth | default "basic" | quote }}
+      tls: {{ .Values.nats.tls }}
+      stream: {{ .Values.nats.stream | quote }}
+    limits:
+      natsPayload: {{ .Values.limits.natsPayload | quote }}
+      dispatchAttempts: {{ .Values.limits.dispatchAttempts }}
+      dispatchTimeout: {{ .Values.limits.dispatchTimeout | quote }}
+      workflowTTL: {{ .Values.limits.workflowTTL | quote }}

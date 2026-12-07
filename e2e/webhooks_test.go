@@ -13,8 +13,6 @@ import (
 	"fmt"
 	"math/big"
 	"net"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +45,11 @@ func TestWebhooksOnKind(t *testing.T) {
 		"token": []byte("secret"),
 	})
 
+	createWebhooksTLSSecret(t, ctx, namespace, webhooksE2ETLSSecret)
+	createSecret(t, ctx, namespace, webhooksE2ERepoSecret, map[string][]byte{
+		"secret": []byte("hook-secret"),
+	})
+
 	expectation := expectedBootstrap{
 		namespace:       namespace,
 		natsURL:         server.url,
@@ -54,37 +57,28 @@ func TestWebhooksOnKind(t *testing.T) {
 		auth:            "token",
 		stream:          stream,
 		payload:         serverPayload(t, server),
-		attempts:        "5",
+		attempts:        5,
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
 		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
-
-	createWebhooksTLSSecret(t, ctx, namespace, webhooksE2ETLSSecret)
-	createSecret(t, ctx, namespace, webhooksE2ERepoSecret, map[string][]byte{
-		"secret": []byte("hook-secret"),
+	installOctoba(t, ctx, expectation, nil, &chartWebhooks{
+		TLSSecret: webhooksE2ETLSSecret,
+		Repos: []chartWebhookRepo{{
+			URI:    webhooksE2ERepo,
+			Secret: webhooksE2ERepoSecret,
+			Events: []string{"push"},
+		}},
 	})
 
-	configData := webhooksConfigData()
-	configPath := filepath.Join(t.TempDir(), "webhooks.yaml")
-	if err := os.WriteFile(configPath, []byte(configData), 0o600); err != nil {
-		t.Fatalf("write webhooks config: %v", err)
-	}
-
-	args := []string{
-		"webhooks", configPath,
-		"--namespace", namespace,
-		"--image-repository", e2eReleaseImage.repository,
-		"--image-tag", e2eReleaseImage.tag,
-	}
+	args := []string{"webhooks", "--namespace", namespace}
 	if e2eCluster.context != "" {
 		args = append(args, "--context", e2eCluster.context)
 	}
 	runOctoba(t, "", webhooksE2ETimeout, args...)
 
 	assertWebhooksStream(t, server, stream, "github.zon/octoba-e2e.push")
-	assertWebhooksResources(t, ctx, namespace, expectation, configData)
+	assertWebhooksResources(t, ctx, namespace, expectation)
 }
 
 func webhooksConfigData() string {
@@ -168,7 +162,6 @@ func assertWebhooksResources(
 	ctx context.Context,
 	namespace string,
 	expectation expectedBootstrap,
-	configData string,
 ) {
 	t.Helper()
 
@@ -177,8 +170,22 @@ func assertWebhooksResources(
 		t.Fatalf("get webhooks ConfigMap: %v", err)
 	}
 	assertWebhooksLabels(t, configMap.Labels, false)
-	if got := configMap.Data[webhooks.ConfigMapKey]; got != configData {
-		t.Errorf("webhooks ConfigMap data = %q, want %q", got, configData)
+	config, err := webhooks.LoadConfigMap(configMap)
+	if err != nil {
+		t.Fatalf("load webhooks ConfigMap: %v", err)
+	}
+	if config.TLS.Secret != webhooksE2ETLSSecret {
+		t.Errorf("webhooks tls.secret = %q, want %q", config.TLS.Secret, webhooksE2ETLSSecret)
+	}
+	if len(config.Repos) != 1 {
+		t.Fatalf("webhooks repos = %+v, want one", config.Repos)
+	}
+	repo := config.Repos[0]
+	if repo.URI != webhooksE2ERepo || repo.Secret != webhooksE2ERepoSecret {
+		t.Errorf("webhooks repo = %+v, want %s with Secret %s", repo, webhooksE2ERepo, webhooksE2ERepoSecret)
+	}
+	if len(repo.Events) != 1 || repo.Events[0] != "push" {
+		t.Errorf("webhooks repo events = %v, want [push]", repo.Events)
 	}
 
 	deployment, err := e2eCluster.client.AppsV1().Deployments(namespace).Get(ctx, webhooks.DeploymentName, metav1.GetOptions{})
@@ -259,8 +266,8 @@ func assertWebhooksResources(
 func assertWebhooksLabels(t *testing.T, labels map[string]string, wantName bool) {
 	t.Helper()
 
-	if got := labels["app.kubernetes.io/managed-by"]; got != "Octoba" {
-		t.Errorf("managed-by label = %q, want Octoba", got)
+	if got := labels["app.kubernetes.io/managed-by"]; got != "Helm" {
+		t.Errorf("managed-by label = %q, want Helm", got)
 	}
 	if got := labels["app.kubernetes.io/component"]; got != webhooks.Component {
 		t.Errorf("component label = %q, want %q", got, webhooks.Component)

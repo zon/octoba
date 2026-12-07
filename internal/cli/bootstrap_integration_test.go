@@ -17,7 +17,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -69,6 +68,7 @@ func TestMain(m *testing.M) {
 func TestBootstrapIntegration(t *testing.T) {
 	t.Run("valid resources", func(t *testing.T) {
 		namespace := createIntegrationNamespace(t)
+		seedIntegrationResources(t, namespace)
 		stream := createIntegrationStream(t, integrationStreamConfig())
 		createIntegrationSecret(t, namespace, map[string][]byte{
 			"username": []byte("octoba"),
@@ -80,7 +80,7 @@ func TestBootstrapIntegration(t *testing.T) {
 			t.Fatalf("bootstrapCluster() error = %v", err)
 		}
 
-		assertIntegrationBootstrap(t, options)
+		assertIntegrationResourcesUnchanged(t, namespace)
 	})
 
 	t.Run("rejected resources", func(t *testing.T) {
@@ -237,15 +237,11 @@ func startIntegrationNATS(storeDir string) (*natsserver.Server, string, error) {
 
 func integrationBootstrapOptions(namespace, stream string) bootstrapOptions {
 	return bootstrapOptions{
-		Namespace:        namespace,
-		NATSURL:          integrationNATSURL,
-		NATSSecret:       "nats",
-		NATSStream:       stream,
-		DispatchAttempts: 5,
-		DispatchTimeout:  time.Hour,
-		WorkflowTTL:      168 * time.Hour,
-		ImageRepository:  "ghcr.io/zon/octoba",
-		ImageTag:         "1.0.0",
+		Namespace:       namespace,
+		NATSURL:         integrationNATSURL,
+		NATSSecret:      "nats",
+		NATSStream:      stream,
+		DispatchTimeout: time.Hour,
 	}
 }
 
@@ -325,93 +321,6 @@ type integrationStreamNATS struct {
 
 func (c *integrationStreamNATS) StreamInfo(string) (*nats.StreamInfo, error) {
 	return &nats.StreamInfo{Config: c.config}, nil
-}
-
-func assertIntegrationBootstrap(t *testing.T, options bootstrapOptions) {
-	t.Helper()
-
-	configMap, err := integrationClient.CoreV1().ConfigMaps(options.Namespace).Get(context.Background(), bootstrap.ConfigMapName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get cluster ConfigMap: %v", err)
-	}
-	assertBootstrapLabels(t, configMap.Labels)
-	config := decodeBootstrapClusterConfig(t, configMap)
-	if config.NATS.URL != options.NATSURL {
-		t.Errorf("nats.url = %q, want %q", config.NATS.URL, options.NATSURL)
-	}
-	if config.NATS.Secret != options.NATSSecret {
-		t.Errorf("nats.secret = %q, want %q", config.NATS.Secret, options.NATSSecret)
-	}
-	if config.NATS.Auth != "basic" {
-		t.Errorf("nats.auth = %q, want basic", config.NATS.Auth)
-	}
-	if config.NATS.TLS {
-		t.Error("nats.tls = true, want false")
-	}
-	if config.NATS.Stream != options.NATSStream {
-		t.Errorf("nats.stream = %q, want %q", config.NATS.Stream, options.NATSStream)
-	}
-	assertBootstrapLimits(t, config, options, integrationPayloadLimit(t))
-
-	deployment, err := integrationClient.AppsV1().Deployments(options.Namespace).Get(context.Background(), bootstrap.DeploymentName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher Deployment: %v", err)
-	}
-	assertBootstrapLabels(t, deployment.Labels)
-	if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 1 {
-		t.Errorf("Deployment replicas = %v, want 1", deployment.Spec.Replicas)
-	}
-	if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
-		t.Errorf("Deployment strategy = %q, want %q", deployment.Spec.Strategy.Type, appsv1.RecreateDeploymentStrategyType)
-	}
-	if len(deployment.Spec.Template.Spec.Containers) != 1 {
-		t.Fatalf("got %d containers, want 1", len(deployment.Spec.Template.Spec.Containers))
-	}
-	container := deployment.Spec.Template.Spec.Containers[0]
-	if container.Image != "ghcr.io/zon/octoba:1.0.0" {
-		t.Errorf("container image = %q, want %q", container.Image, "ghcr.io/zon/octoba:1.0.0")
-	}
-	if len(container.Command) != 2 || container.Command[0] != "octoba" || container.Command[1] != "dispatcher" {
-		t.Errorf("container command = %v, want [octoba dispatcher]", container.Command)
-	}
-
-	serviceAccount, err := integrationClient.CoreV1().ServiceAccounts(options.Namespace).Get(context.Background(), bootstrap.ServiceAccountName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher ServiceAccount: %v", err)
-	}
-	assertBootstrapLabels(t, serviceAccount.Labels)
-
-	clusterRole, err := integrationClient.RbacV1().ClusterRoles().Get(context.Background(), bootstrap.ClusterRoleName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher ClusterRole: %v", err)
-	}
-	assertBootstrapLabels(t, clusterRole.Labels)
-	assertPolicyRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
-	assertPolicyRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
-
-	roleBinding, err := integrationClient.RbacV1().RoleBindings(options.Namespace).Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher RoleBinding: %v", err)
-	}
-	assertBootstrapLabels(t, roleBinding.Labels)
-	if roleBinding.RoleRef.Kind != "ClusterRole" || roleBinding.RoleRef.Name != bootstrap.ClusterRoleName {
-		t.Errorf("RoleRef = %+v, want ClusterRole %q", roleBinding.RoleRef, bootstrap.ClusterRoleName)
-	}
-	if len(roleBinding.Subjects) != 1 || roleBinding.Subjects[0].Name != bootstrap.ServiceAccountName {
-		t.Errorf("Subjects = %+v, want the dispatcher ServiceAccount", roleBinding.Subjects)
-	}
-}
-
-func integrationPayloadLimit(t *testing.T) string {
-	t.Helper()
-
-	connection, err := nats.Connect(integrationNATSURL)
-	if err != nil {
-		t.Fatalf("connect to NATS: %v", err)
-	}
-	defer connection.Close()
-
-	return resource.NewQuantity(connection.MaxPayload(), resource.BinarySI).String()
 }
 
 func seedIntegrationResources(t *testing.T, namespace string) {

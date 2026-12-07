@@ -15,12 +15,9 @@ import (
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
 )
 
-// WebhooksCmd deploys the webhook gateway.
+// WebhooksCmd adds the webhook subjects to the stream.
 type WebhooksCmd struct {
-	Config          string `arg:"" help:"Webhooks config file."`
-	Namespace       string `short:"n" default:"octoba" help:"Target this Kubernetes namespace."`
-	ImageRepository string `name:"image-repository" required:"" help:"Webhook gateway image repository."`
-	ImageTag        string `name:"image-tag" required:"" help:"Webhook gateway image tag."`
+	Namespace string `short:"n" default:"octoba" help:"Namespace holding the cluster config and webhooks ConfigMap."`
 }
 
 func (c *WebhooksCmd) Run(app *App) error {
@@ -37,20 +34,14 @@ func (c *WebhooksCmd) Run(app *App) error {
 }
 
 type webhooksOptions struct {
-	Config          string
-	Context         string
-	Namespace       string
-	ImageRepository string
-	ImageTag        string
+	Context   string
+	Namespace string
 }
 
 func (c *WebhooksCmd) options(contextName string) (webhooksOptions, error) {
 	options := webhooksOptions{
-		Config:          c.Config,
-		Context:         contextName,
-		Namespace:       c.Namespace,
-		ImageRepository: c.ImageRepository,
-		ImageTag:        c.ImageTag,
+		Context:   contextName,
+		Namespace: c.Namespace,
 	}
 	if err := options.validate(); err != nil {
 		return webhooksOptions{}, err
@@ -59,18 +50,8 @@ func (c *WebhooksCmd) options(contextName string) (webhooksOptions, error) {
 }
 
 func (o webhooksOptions) validate() error {
-	for _, required := range []struct {
-		flag  string
-		value string
-	}{
-		{flag: "config", value: o.Config},
-		{flag: "--namespace", value: o.Namespace},
-		{flag: "--image-repository", value: o.ImageRepository},
-		{flag: "--image-tag", value: o.ImageTag},
-	} {
-		if strings.TrimSpace(required.value) == "" {
-			return fmt.Errorf("%s: required", required.flag)
-		}
+	if strings.TrimSpace(o.Namespace) == "" {
+		return fmt.Errorf("--namespace: required")
 	}
 	return nil
 }
@@ -80,7 +61,6 @@ type webhooksPlan struct {
 	Secret     *corev1.Secret
 	Stream     string
 	Subjects   []string
-	Resources  *webhooks.Resources
 }
 
 func webhooksCluster(ctx context.Context, client kubernetes.Interface, options webhooksOptions) error {
@@ -107,14 +87,20 @@ func webhooksClusterWith(ctx context.Context, client kubernetes.Interface, conne
 }
 
 // planWebhooks reads the config, cluster settings, and referenced Secrets and
-// renders every resource before the caller changes anything in the cluster.
+// renders the subjects before the caller changes the stream.
 func planWebhooks(ctx context.Context, client kubernetes.Interface, options webhooksOptions) (*webhooksPlan, error) {
-	config, err := webhooks.Load(options.Config)
+	configMaps := client.CoreV1().ConfigMaps(options.Namespace)
+	configMap, err := configMaps.Get(ctx, webhooks.ConfigMapName, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("webhooks ConfigMap %q in namespace %q: %w", webhooks.ConfigMapName, options.Namespace, err)
+	}
+
+	config, err := webhooks.LoadConfigMap(configMap)
 	if err != nil {
 		return nil, err
 	}
 
-	cluster, err := apply.LoadClusterConfig(ctx, client.CoreV1().ConfigMaps(options.Namespace), options.Namespace)
+	cluster, err := apply.LoadClusterConfig(ctx, configMaps, options.Namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -139,29 +125,11 @@ func planWebhooks(ctx context.Context, client kubernetes.Interface, options webh
 		}
 	}
 
-	resources, err := webhooks.RenderResources(
-		options.Namespace,
-		config,
-		webhooks.NATSConfig{
-			URL:     connection.URL,
-			Secret:  connection.Secret,
-			Auth:    connection.Auth,
-			TLS:     connection.TLS,
-			Stream:  cluster.NATS.Stream,
-			Payload: cluster.Limits.NATSPayload,
-		},
-		options.ImageRepository+":"+options.ImageTag,
-	)
-	if err != nil {
-		return nil, err
-	}
-
 	return &webhooksPlan{
 		Connection: connection,
 		Secret:     secret,
 		Stream:     cluster.NATS.Stream,
 		Subjects:   config.StreamSubjects(),
-		Resources:  resources,
 	}, nil
 }
 
@@ -179,7 +147,7 @@ func requireSecretKeys(ctx context.Context, secrets typedcorev1.SecretInterface,
 }
 
 func applyWebhooks(ctx context.Context, client kubernetes.Interface, stream apply.StreamClient, plan *webhooksPlan, options webhooksOptions) error {
-	if _, err := apply.AddStreamSubjects(
+	_, err := apply.AddStreamSubjects(
 		ctx,
 		stream,
 		client.CoordinationV1().Leases(options.Namespace),
@@ -187,17 +155,8 @@ func applyWebhooks(ctx context.Context, client kubernetes.Interface, stream appl
 		plan.Stream,
 		plan.Subjects,
 		apply.StreamLeaseOptions{Holder: webhooksLeaseHolder()},
-	); err != nil {
-		return err
-	}
-
-	if err := bootstrap.ApplyConfigMap(ctx, client.CoreV1().ConfigMaps(options.Namespace), plan.Resources.ConfigMap); err != nil {
-		return err
-	}
-	if err := bootstrap.ApplyDeployment(ctx, client.AppsV1().Deployments(options.Namespace), plan.Resources.Deployment); err != nil {
-		return err
-	}
-	return webhooks.ApplyService(ctx, client.CoreV1().Services(options.Namespace), plan.Resources.Service)
+	)
+	return err
 }
 
 func webhooksLeaseHolder() string {

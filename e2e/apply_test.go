@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 	"time"
 
@@ -57,12 +56,12 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 		auth:            "token",
 		stream:          stream,
 		payload:         serverPayload(t, server),
-		attempts:        "5",
+		attempts:        5,
 		dispatchTimeout: "1h",
 		workflowTTL:     "168h",
 		image:           e2eReleaseImage.String(),
 	}
-	runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
+	installOctoba(t, ctx, expectation, []string{workflowNamespace}, nil)
 
 	root := t.TempDir()
 	writeRepositoryApplyFixture(t, root, workflowNamespace, octobaNamespace)
@@ -77,9 +76,6 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 	)...)
 
 	dispatcherName := apply.RenderDispatcherConfigMapName(identity.Identifier, repositoryApplyConfig)
-	secretName := apply.RenderSecretCopyName(identity.Identifier, repositoryApplyConfig)
-	roleBindingName := apply.RenderRoleBindingName(identity.Identifier, repositoryApplyConfig)
-	executorRoleBindingName := apply.RenderWorkflowExecutorRoleBindingName(identity.Identifier, repositoryApplyConfig)
 	workflowNames := []string{"orders-created", "orders-reviewed"}
 
 	assertRepositoryApplyDispatcher(t, ctx, octobaNamespace, workflowNamespace, dispatcherName, identity)
@@ -96,38 +92,6 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 		assertRepositoryApplyWorkflowTemplate(t, template)
 	}
 
-	source, err := e2eCluster.client.CoreV1().Secrets(octobaNamespace).Get(ctx, "nats", metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get source Secret: %v", err)
-	}
-	copied, err := e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, secretName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get copied Secret: %v", err)
-	}
-	assertRepositoryApplyIdentity(
-		t,
-		copied.Labels,
-		copied.Annotations,
-		identity,
-		repositoryApplyConfig,
-		"Secret "+copied.Name,
-	)
-	if !reflect.DeepEqual(copied.Data, source.Data) {
-		t.Errorf("copied Secret data = %v, want %v", copied.Data, source.Data)
-	}
-	if _, err := e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, roleBindingName, metav1.GetOptions{}); err != nil {
-		t.Fatalf("get RoleBinding %q: %v", roleBindingName, err)
-	}
-	executorRoleBinding, err := e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, executorRoleBindingName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get executor RoleBinding %q: %v", executorRoleBindingName, err)
-	}
-	if executorRoleBinding.RoleRef.Kind != "ClusterRole" || executorRoleBinding.RoleRef.Name != bootstrap.WorkflowClusterRoleName {
-		t.Errorf("executor RoleBinding RoleRef = %+v, want ClusterRole %q", executorRoleBinding.RoleRef, bootstrap.WorkflowClusterRoleName)
-	}
-	if len(executorRoleBinding.Subjects) != 1 || executorRoleBinding.Subjects[0].Name != "default" {
-		t.Errorf("executor RoleBinding subjects = %+v, want the default ServiceAccount", executorRoleBinding.Subjects)
-	}
 	if _, err := e2eCluster.client.CoreV1().ConfigMaps(workflowNamespace).Get(ctx, "orders-created-work", metav1.GetOptions{}); err != nil {
 		t.Fatalf("get work ConfigMap: %v", err)
 	}
@@ -137,13 +101,21 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 		"--repo", repositoryApplyRepo,
 	)...)
 
-	assertRepositoryApplyDeleted(t, ctx, octobaNamespace, workflowNamespace, dispatcherName, secretName, roleBindingName, executorRoleBindingName)
+	assertRepositoryApplyDeleted(t, ctx, octobaNamespace, workflowNamespace, dispatcherName)
 	for _, name := range workflowNames {
 		_, err := e2eCluster.dynamic.Resource(workflowTemplateResource).Namespace(workflowNamespace).Get(ctx, name, metav1.GetOptions{})
 		assertRepositoryApplyNotFound(t, "WorkflowTemplate", name, err)
 	}
 	if _, err := e2eCluster.client.CoreV1().Secrets(octobaNamespace).Get(ctx, "nats", metav1.GetOptions{}); err != nil {
 		t.Errorf("source Secret was deleted: %v", err)
+	}
+	if _, err := e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, apply.NATSSecretName, metav1.GetOptions{}); err != nil {
+		t.Errorf("chart NATS Secret copy was deleted: %v", err)
+	}
+	for _, name := range []string{bootstrap.RoleBindingName, chartWorkflowBinding} {
+		if _, err := e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, name, metav1.GetOptions{}); err != nil {
+			t.Errorf("chart RoleBinding %q was deleted: %v", name, err)
+		}
 	}
 }
 
@@ -280,7 +252,7 @@ func assertRepositoryApplyIdentity(
 func assertRepositoryApplyDeleted(
 	t *testing.T,
 	ctx context.Context,
-	octobaNamespace, workflowNamespace, dispatcherName, secretName, roleBindingName, executorRoleBindingName string,
+	octobaNamespace, workflowNamespace, dispatcherName string,
 ) {
 	t.Helper()
 
@@ -289,15 +261,6 @@ func assertRepositoryApplyDeleted(
 
 	_, err = e2eCluster.client.CoreV1().ConfigMaps(workflowNamespace).Get(ctx, "orders-created-work", metav1.GetOptions{})
 	assertRepositoryApplyNotFound(t, "ConfigMap", "orders-created-work", err)
-
-	_, err = e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, roleBindingName, metav1.GetOptions{})
-	assertRepositoryApplyNotFound(t, "RoleBinding", roleBindingName, err)
-
-	_, err = e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, executorRoleBindingName, metav1.GetOptions{})
-	assertRepositoryApplyNotFound(t, "RoleBinding", executorRoleBindingName, err)
-
-	_, err = e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, secretName, metav1.GetOptions{})
-	assertRepositoryApplyNotFound(t, "Secret", secretName, err)
 }
 
 func assertRepositoryApplyNotFound(t *testing.T, kind, name string, err error) {

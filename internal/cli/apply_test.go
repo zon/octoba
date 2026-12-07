@@ -140,7 +140,12 @@ func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
 	writeApplyFile(t, root, ".octoba/billing.yaml", "namespace: billing\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  billing.created:\n    command: [run]\n")
 
-	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"), applyNATSSecret("octoba"))
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+		applyRepoNATSSecret("billing"),
+	)
 	dynamicClient := fakeApplyDynamicClient()
 	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
 	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
@@ -186,16 +191,16 @@ func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 		if err != nil {
 			t.Fatalf("list RoleBindings in %q: %v", namespace, err)
 		}
-		if len(roleBindings.Items) != 2 {
-			t.Errorf("RoleBindings in %q = %d, want 2", namespace, len(roleBindings.Items))
+		if len(roleBindings.Items) != 0 {
+			t.Errorf("RoleBindings in %q = %d, want none", namespace, len(roleBindings.Items))
 		}
 
 		secrets, err := client.CoreV1().Secrets(namespace).List(context.Background(), metav1.ListOptions{})
 		if err != nil {
 			t.Fatalf("list Secrets in %q: %v", namespace, err)
 		}
-		if len(secrets.Items) != 1 {
-			t.Errorf("Secrets in %q = %d, want 1", namespace, len(secrets.Items))
+		if len(secrets.Items) != 1 || secrets.Items[0].Name != apply.NATSSecretName {
+			t.Errorf("Secrets in %q = %+v, want only %q", namespace, secrets.Items, apply.NATSSecretName)
 		}
 
 		templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace(namespace).List(context.Background(), metav1.ListOptions{})
@@ -206,6 +211,30 @@ func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 			t.Errorf("WorkflowTemplates in %q = %d, want 1", namespace, len(templates.Items))
 		}
 	}
+}
+
+func TestApplyFailsWhenRepoNamespaceLacksNATSSecret(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"), applyNATSSecret("octoba"))
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, applyOptions{Repo: "github.com/zon/orders"})
+
+	if err == nil {
+		t.Fatal("applyRepositoryAtWith() error = nil, want a missing Secret error")
+	}
+	for _, part := range []string{"orders", apply.NATSSecretName} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
 }
 
 func TestApplyMissingClusterConfig(t *testing.T) {
@@ -300,6 +329,13 @@ func applyClusterConfigMap(namespace string) *corev1.ConfigMap {
 func applyNATSSecret(namespace string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: namespace},
+		Data:       map[string][]byte{"token": []byte("secret")},
+	}
+}
+
+func applyRepoNATSSecret(namespace string) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: apply.NATSSecretName, Namespace: namespace},
 		Data:       map[string][]byte{"token": []byte("secret")},
 	}
 }

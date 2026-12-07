@@ -1,0 +1,25 @@
+{{- if eq (include "octoba.certificateEnabled" .) "true" }}
+{{- $certManager := default (dict) .Values.certManager -}}
+{{- $issuer := default (dict) $certManager.issuerRef -}}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.webhooks.tls.secret }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "octoba.webhooksLabels" . | nindent 4 }}
+spec:
+  secretName: {{ .Values.webhooks.tls.secret }}
+{{- if .Values.webhooks.tls.dnsNames }}
+  dnsNames:
+{{- range .Values.webhooks.tls.dnsNames }}
+    - {{ . | quote }}
+{{- end }}
+{{- else }}
+  dnsNames: []
+{{- end }}
+  issuerRef:
+    name: {{ $issuer.name | default "" | quote }}
+    kind: {{ $issuer.kind | default "ClusterIssuer" | quote }}
+    group: {{ $issuer.group | default "cert-manager.io" | quote }}
+{{- end }}

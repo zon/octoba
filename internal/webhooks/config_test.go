@@ -7,6 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestLoadAcceptsValidConfig(t *testing.T) {
@@ -335,6 +338,85 @@ func TestNormalizeURI(t *testing.T) {
 				t.Errorf("normalizeURI(%q) = %q, want %q", tt.uri, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestLoadConfigMap(t *testing.T) {
+	valid := `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+    events: [push]
+`
+	tests := []struct {
+		name      string
+		configMap *corev1.ConfigMap
+		wantTLS   string
+		wantErr   []string
+	}{
+		{
+			name:      "valid config",
+			configMap: configMapWith(configMapKeyData(valid)),
+			wantTLS:   "octoba-webhooks-tls",
+		},
+		{
+			name:    "missing ConfigMap",
+			wantErr: []string{ConfigMapName, "nil"},
+		},
+		{
+			name:      "missing key",
+			configMap: configMapWith(map[string]string{"other": valid}),
+			wantErr:   []string{ConfigMapKey, "missing key"},
+		},
+		{
+			name:      "invalid field",
+			configMap: configMapWith(configMapKeyData("repos:\n  - uri: github.com/zon/octoba\n    secret: hook\n")),
+			wantErr:   []string{ConfigMapKey, "tls.secret", "required"},
+		},
+		{
+			name:      "invalid YAML",
+			configMap: configMapWith(configMapKeyData("tls: [unclosed\n")),
+			wantErr:   []string{ConfigMapKey, "parse config"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config, err := LoadConfigMap(tt.configMap)
+
+			if len(tt.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("LoadConfigMap() error = nil, want an error containing %v", tt.wantErr)
+				}
+				for _, part := range tt.wantErr {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("error = %q, want it to contain %q", err, part)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("LoadConfigMap() error = %v", err)
+			}
+			if config.TLS.Secret != tt.wantTLS {
+				t.Errorf("TLS.Secret = %q, want %q", config.TLS.Secret, tt.wantTLS)
+			}
+			if len(config.Repos) != 1 || config.Repos[0].URI != "github.com/zon/octoba" {
+				t.Errorf("Repos = %#v, want the ConfigMap config", config.Repos)
+			}
+		})
+	}
+}
+
+func configMapKeyData(data string) map[string]string {
+	return map[string]string{ConfigMapKey: data}
+}
+
+func configMapWith(data map[string]string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: ConfigMapName, Namespace: "octoba"},
+		Data:       data,
 	}
 }
 

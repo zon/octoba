@@ -1,0 +1,2 @@
+{{- include "octoba.validate" . -}}
+{{- include "octoba.validateNamespaces" . -}}
