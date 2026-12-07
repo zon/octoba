@@ -147,8 +147,7 @@ func plannedWorkflowResources(resources *WorkflowResources) ([]Resource, error) 
 		return nil, fmt.Errorf("build apply plan: workflow resources are nil")
 	}
 
-	planned := make([]Resource, 0,
-		len(resources.WorkflowTemplates)+len(resources.WorkConfigMaps)+len(resources.RoleBindings)+len(resources.Secrets))
+	planned := make([]Resource, 0, len(resources.WorkflowTemplates)+len(resources.WorkConfigMaps))
 	for _, template := range resources.WorkflowTemplates {
 		if template == nil {
 			return nil, fmt.Errorf("build apply plan: WorkflowTemplate is nil")
@@ -168,18 +167,6 @@ func plannedWorkflowResources(resources *WorkflowResources) ([]Resource, error) 
 			return nil, fmt.Errorf("build apply plan: work ConfigMap is nil")
 		}
 		planned = append(planned, configMapResource(configMap))
-	}
-	for _, roleBinding := range resources.RoleBindings {
-		if roleBinding == nil {
-			return nil, fmt.Errorf("build apply plan: RoleBinding is nil")
-		}
-		planned = append(planned, roleBindingResource(roleBinding))
-	}
-	for _, secret := range resources.Secrets {
-		if secret == nil {
-			return nil, fmt.Errorf("build apply plan: Secret is nil")
-		}
-		planned = append(planned, secretResource(secret))
 	}
 	return planned, nil
 }

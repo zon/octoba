@@ -108,6 +108,9 @@ func ApplyConfigSet(ctx context.Context, inputs ApplyInputs, runtime ApplyRuntim
 	if err != nil {
 		return err
 	}
+	if err := requireNATSSecrets(inputs.Set, existing); err != nil {
+		return err
+	}
 
 	stream, err := ReadStream(
 		ctx,
@@ -208,6 +211,40 @@ func previousDispatcherState(
 		return state, true, err
 	}
 	return DispatcherState{}, false, nil
+}
+
+func requireNATSSecrets(set *config.Set, existing ExistingResources) error {
+	required := make(map[string]struct{})
+	for _, cfg := range set.Configs {
+		if cfg == nil || cfg.Namespace == "" {
+			continue
+		}
+		required[cfg.Namespace] = struct{}{}
+	}
+
+	present := make(map[string]struct{})
+	for _, secret := range existing.Secrets {
+		if secret != nil && secret.Name == NATSSecretName {
+			present[secret.Namespace] = struct{}{}
+		}
+	}
+
+	namespaces := make([]string, 0, len(required))
+	for namespace := range required {
+		namespaces = append(namespaces, namespace)
+	}
+	sort.Strings(namespaces)
+	for _, namespace := range namespaces {
+		if _, ok := present[namespace]; ok {
+			continue
+		}
+		return fmt.Errorf(
+			"apply: namespace %q is missing the %q Secret; install or upgrade the Helm chart to create it",
+			namespace,
+			NATSSecretName,
+		)
+	}
+	return nil
 }
 
 func resourceNamespaces(set *config.Set) []string {

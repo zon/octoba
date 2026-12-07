@@ -77,7 +77,7 @@ workflows:
     command: [run]
 `)
 	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
-	store := newMemoryResourceStore()
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
 	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
 	stream := &fakeStreamClient{
 		config:    nats.StreamConfig{Name: "octoba", Subjects: []string{"orders.existing"}},
@@ -108,6 +108,100 @@ workflows:
 	}
 }
 
+func TestApplyConfigSetRequiresNATSSecretInEveryRepoNamespace(t *testing.T) {
+	orders := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+`)
+	billing := renderTestConfig(t, "billing", `
+namespace: billing
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  billing.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{orders, billing}, OctobaNamespace: orders.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(orders.Namespace)
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(orders.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:      set,
+			Identity: renderTestIdentity(),
+			Cluster:  renderTestClusterConfig(),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+
+	if err == nil {
+		t.Fatal("ApplyConfigSet() error = nil, want a missing Secret error")
+	}
+	for _, part := range []string{"billing", NATSSecretName} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	if len(store.calls) != 0 {
+		t.Errorf("resource calls = %v, want none before the missing Secret failure", store.calls)
+	}
+}
+
+func TestApplyConfigSetCreatesNoRoleBindingsOrSecretCopies(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:      set,
+			Identity: renderTestIdentity(),
+			Cluster:  renderTestClusterConfig(),
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+
+	for _, resource := range store.objects {
+		switch resource.Kind {
+		case RoleBindingKind:
+			t.Errorf("apply created RoleBinding %q", resource.Name)
+		case SecretKind:
+			if resource.Name != NATSSecretName {
+				t.Errorf("apply created Secret %q, want only the chart's %q", resource.Name, NATSSecretName)
+			}
+		}
+	}
+}
+
 func TestApplyConfigSetReapplyConverges(t *testing.T) {
 	cfg := renderTestConfig(t, "orders", `
 namespace: orders
@@ -118,7 +212,7 @@ workflows:
     command: [run]
 `)
 	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
-	store := newMemoryResourceStore()
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
 	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
 	stream := &fakeStreamClient{
 		config: nats.StreamConfig{Name: "octoba"},
@@ -190,7 +284,7 @@ workflows:
     name: orders-created
     command: [run]
 `)
-	store := newMemoryResourceStore()
+	store := newMemoryResourceStoreWithNATSSecret(oldConfig.Namespace)
 	leases := fake.NewSimpleClientset().CoordinationV1().Leases(oldConfig.OctobaNamespace)
 	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
 	runtime := ApplyRuntime{
@@ -364,6 +458,14 @@ func (s *memoryResourceStore) ListExisting(context.Context, []string) (ExistingR
 		}
 	}
 	return existing, nil
+}
+
+func newMemoryResourceStoreWithNATSSecret(namespace string) *memoryResourceStore {
+	store := newMemoryResourceStore()
+	secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: NATSSecretName, Namespace: namespace}}
+	resource := secretResource(secret)
+	store.objects[resource.key()] = resource
+	return store
 }
 
 func (s *memoryResourceStore) Create(_ context.Context, resource Resource) error {

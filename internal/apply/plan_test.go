@@ -57,7 +57,7 @@ workflows:
 		t.Fatal("plan has no dispatcher ConfigMap")
 	}
 
-	wantWorkflowKinds := []string{WorkflowTemplateKind, ConfigMapKind, RoleBindingKind, RoleBindingKind, SecretKind}
+	wantWorkflowKinds := []string{WorkflowTemplateKind, ConfigMapKind}
 	var workflowKinds []string
 	for _, operation := range plan.Operations[1:dispatcherIndex] {
 		if operation.Action != ActionCreate {
@@ -70,6 +70,11 @@ workflows:
 	}
 	if !reflect.DeepEqual(workflowKinds, wantWorkflowKinds) {
 		t.Errorf("workflow resource kinds = %v, want %v", workflowKinds, wantWorkflowKinds)
+	}
+	for _, operation := range plan.Operations {
+		if operation.Resource.Kind == RoleBindingKind || operation.Resource.Kind == SecretKind {
+			t.Errorf("plan contains %s %q, want no per-repo RoleBindings or Secrets", operation.Resource.Kind, operation.Resource.Name)
+		}
 	}
 
 	for _, operation := range plan.Operations[dispatcherIndex+1:] {

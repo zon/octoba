@@ -298,6 +298,7 @@ func newStreamIntegrationEnv(t *testing.T) *streamIntegrationEnv {
 	workflowNamespace := createApplyIntegrationNamespace(t)
 	cluster := createApplyIntegrationCluster(t, octobaNamespace)
 	secret := createApplyIntegrationSecret(t, octobaNamespace)
+	createApplyIntegrationNATSSecret(t, workflowNamespace)
 	stream := applyIntegrationName("stream")
 	cluster.NATS.Stream = stream
 	identifier := applyIntegrationName("repo")
