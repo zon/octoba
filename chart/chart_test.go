@@ -153,18 +153,18 @@ func TestRenderRepoResources(t *testing.T) {
 
 	for _, namespace := range []string{"shop", "billing"} {
 		binding := roleBinding(t, resources, namespace, "dispatcher")
-		if binding.RoleRef.Name != "dispatcher" {
+		if binding.RoleRef.Name != "dispatcher" || binding.RoleRef.Kind != "ClusterRole" || binding.RoleRef.APIGroup != rbacv1.GroupName {
 			t.Errorf("%s dispatcher roleRef = %+v", namespace, binding.RoleRef)
 		}
-		if len(binding.Subjects) != 1 || binding.Subjects[0].Namespace != releaseNamespace {
-			t.Errorf("%s dispatcher subjects = %+v, want %s", namespace, binding.Subjects, releaseNamespace)
+		if len(binding.Subjects) != 1 || binding.Subjects[0].Kind != rbacv1.ServiceAccountKind || binding.Subjects[0].Name != "dispatcher" || binding.Subjects[0].Namespace != releaseNamespace {
+			t.Errorf("%s dispatcher subjects = %+v, want dispatcher in %s", namespace, binding.Subjects, releaseNamespace)
 		}
 
 		workflow := roleBinding(t, resources, namespace, "workflow")
-		if workflow.RoleRef.Name != "workflow" {
+		if workflow.RoleRef.Name != "workflow" || workflow.RoleRef.Kind != "ClusterRole" || workflow.RoleRef.APIGroup != rbacv1.GroupName {
 			t.Errorf("%s workflow roleRef = %+v", namespace, workflow.RoleRef)
 		}
-		if len(workflow.Subjects) != 1 || workflow.Subjects[0].Name != "default" || workflow.Subjects[0].Namespace != namespace {
+		if len(workflow.Subjects) != 1 || workflow.Subjects[0].Kind != rbacv1.ServiceAccountKind || workflow.Subjects[0].Name != "default" || workflow.Subjects[0].Namespace != namespace {
 			t.Errorf("%s workflow subjects = %+v, want default in %s", namespace, workflow.Subjects, namespace)
 		}
 
@@ -177,8 +177,79 @@ func TestRenderRepoResources(t *testing.T) {
 	if got := count(resources, "RoleBinding", "dispatcher"); got != 3 {
 		t.Errorf("dispatcher RoleBindings = %d, want 3 (release and two unique repo namespaces)", got)
 	}
+	if got := count(resources, "RoleBinding", "workflow"); got != 2 {
+		t.Errorf("workflow RoleBindings = %d, want 2", got)
+	}
 	if got := count(resources, "Secret", "octoba-nats"); got != 2 {
 		t.Errorf("octoba-nats Secrets = %d, want 2", got)
+	}
+}
+
+func TestRenderCopiesNATSSecretToEveryRepoNamespace(t *testing.T) {
+	values := baseValues("shop", "billing", "shop")
+	values["nats"].(map[string]any)["secret"] = "cluster-nats"
+	sourceData := map[string]any{
+		"username": "b2N0b2Jh",
+		"password": "cGFzcw==",
+	}
+
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+		namespaceObject("billing"),
+		natsSecretObject(releaseNamespace, "cluster-nats", sourceData),
+	)
+	resources, err := renderWithProvider(values, provider)
+	if err != nil {
+		t.Fatalf("render chart: %v", err)
+	}
+
+	wantData := map[string]string{
+		"username": "octoba",
+		"password": "pass",
+	}
+	for _, namespace := range []string{"shop", "billing"} {
+		copy := secret(t, resources, namespace, "octoba-nats")
+		if copy.Type != corev1.SecretTypeOpaque {
+			t.Errorf("%s secret type = %q, want Opaque", namespace, copy.Type)
+		}
+		if got := secretStringData(copy); !equalStringMap(got, wantData) {
+			t.Errorf("%s secret data = %v, want %v", namespace, got, wantData)
+		}
+	}
+
+	if got := count(resources, "Secret", "octoba-nats"); got != 2 {
+		t.Errorf("octoba-nats Secrets = %d, want 2 for two unique namespaces", got)
+	}
+	assertChartLabels(t, resources)
+}
+
+func TestRenderRefreshesNATSSecretCopies(t *testing.T) {
+	values := baseValues("shop")
+	provider := func(username string) fakeProvider {
+		return newFakeProvider(
+			namespaceObject("default"),
+			namespaceObject(releaseNamespace),
+			namespaceObject("shop"),
+			natsSecretObject(releaseNamespace, "nats", map[string]any{"username": username}),
+		)
+	}
+
+	resources, err := renderWithProvider(values, provider("b2xk"))
+	if err != nil {
+		t.Fatalf("render chart: %v", err)
+	}
+	if got := string(secret(t, resources, "shop", "octoba-nats").Data["username"]); got != "old" {
+		t.Errorf("initial copied username = %q, want old", got)
+	}
+
+	resources, err = renderWithProvider(values, provider("bmV3"))
+	if err != nil {
+		t.Fatalf("render upgraded chart: %v", err)
+	}
+	if got := string(secret(t, resources, "shop", "octoba-nats").Data["username"]); got != "new" {
+		t.Errorf("upgraded copied username = %q, want new", got)
 	}
 }
 
@@ -700,6 +771,14 @@ func secret(t *testing.T, resources map[string]*unstructured.Unstructured, names
 	var value corev1.Secret
 	decode(t, find(t, resources, "Secret", namespace, name), &value)
 	return &value
+}
+
+func secretStringData(secret *corev1.Secret) map[string]string {
+	data := make(map[string]string, len(secret.Data))
+	for key, value := range secret.Data {
+		data[key] = string(value)
+	}
+	return data
 }
 
 func serviceFixture(t *testing.T, resources map[string]*unstructured.Unstructured, namespace, name string) *corev1.Service {
