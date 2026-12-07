@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zon/octoba/internal/config"
 )
 
 func TestCloneCommandUsesMountedCredentials(t *testing.T) {
@@ -160,6 +162,48 @@ func TestCloneCommandErrors(t *testing.T) {
 			_, _, err := cloneCommand(context.Background(), tt.clone)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("cloneCommand() error = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestCommandWorkingDirectory(t *testing.T) {
+	tests := []struct {
+		name      string
+		workspace string
+		repos     []config.Repo
+		want      string
+	}{
+		{
+			name: "default working directory",
+			repos: []config.Repo{
+				{URI: "github.com/zon/octoba", Dir: "octoba"},
+			},
+			want: "/workspace",
+		},
+		{
+			name:      "default when workspace is empty",
+			workspace: "",
+			repos: []config.Repo{
+				{URI: "github.com/zon/octoba", Dir: "octoba"},
+			},
+			want: "/workspace",
+		},
+		{
+			name:      "repository working directory",
+			workspace: "/work",
+			repos: []config.Repo{
+				{URI: "github.com/zon/octoba", Dir: "octoba"},
+				{URI: "gitlab.com/group/service.git", Dir: "service", WorkingDir: true},
+			},
+			want: "/work/service",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := repositoryWorkingDirectory(tt.workspace, tt.repos); got != tt.want {
+				t.Errorf("repositoryWorkingDirectory() = %q, want %q", got, tt.want)
 			}
 		})
 	}
