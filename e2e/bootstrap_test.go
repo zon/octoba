@@ -22,6 +22,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -134,13 +135,13 @@ func TestBootstrapOnKind(t *testing.T) {
 		t.Skipf("end-to-end environment unavailable: %s", e2eSetupError)
 	}
 
-	t.Run("shared resources are created", func(t *testing.T) {
+	t.Run("valid cluster changes no resources", func(t *testing.T) {
 		ctx := context.Background()
 		namespace := newTestNamespace(t, ctx)
 		unmanaged := createUnmanagedConfigMap(t, ctx, namespace)
 
-		first := startNATS(t, natsAuth{username: "octoba", password: "secret"})
-		stream := addStream(t, first, "orders")
+		server := startNATS(t, natsAuth{username: "octoba", password: "secret"})
+		stream := addStream(t, server, "orders")
 		createSecret(t, ctx, namespace, "nats", map[string][]byte{
 			"username": []byte("octoba"),
 			"password": []byte("secret"),
@@ -148,77 +149,34 @@ func TestBootstrapOnKind(t *testing.T) {
 
 		expectation := expectedBootstrap{
 			namespace:       namespace,
-			natsURL:         first.url,
+			natsURL:         server.url,
 			natsSecret:      "nats",
-			auth:            "basic",
 			stream:          stream,
-			payload:         serverPayload(t, first),
-			attempts:        "5",
 			dispatchTimeout: "1h",
-			workflowTTL:     "168h",
-			image:           e2eReleaseImage.String(),
 		}
 
-		runBootstrap(t, bootstrapArgs(expectation, first, e2eReleaseImage.repository, e2eReleaseImage.tag))
+		runBootstrap(t, bootstrapArgs(expectation, server, e2eReleaseImage.repository, e2eReleaseImage.tag))
 
-		assertSharedResources(t, ctx, expectation)
 		assertUnmanagedConfigMap(t, ctx, unmanaged)
+		assertBootstrapCreatesNoResources(t, ctx, namespace)
 	})
+}
 
-	t.Run("rerun updates shared resources", func(t *testing.T) {
-		ctx := context.Background()
-		namespace := newTestNamespace(t, ctx)
-		unmanaged := createUnmanagedConfigMap(t, ctx, namespace)
+func assertBootstrapCreatesNoResources(t *testing.T, ctx context.Context, namespace string) {
+	t.Helper()
 
-		first := startNATS(t, natsAuth{username: "octoba", password: "secret"})
-		stream := addStream(t, first, "orders")
-		createSecret(t, ctx, namespace, "nats", map[string][]byte{
-			"username": []byte("octoba"),
-			"password": []byte("secret"),
-		})
-		initial := expectedBootstrap{
-			namespace:       namespace,
-			natsURL:         first.url,
-			natsSecret:      "nats",
-			auth:            "basic",
-			stream:          stream,
-			payload:         serverPayload(t, first),
-			attempts:        "5",
-			dispatchTimeout: "1h",
-			workflowTTL:     "168h",
-			image:           e2eReleaseImage.String(),
-		}
-
-		runBootstrap(t, bootstrapArgs(initial, first, e2eReleaseImage.repository, e2eReleaseImage.tag))
-		assertSharedResources(t, ctx, initial)
-		markResourcesStale(t, ctx, namespace)
-
-		second := startNATS(t, natsAuth{token: "renewed-secret"})
-		renewedStream := addStream(t, second, "events")
-		createSecret(t, ctx, namespace, "nats-renewed", map[string][]byte{
-			"token": []byte("renewed-secret"),
-		})
-		renewedImage := e2eReleaseImage.withTag(e2eReleaseImage.tag + "-renewed")
-		renewed := expectedBootstrap{
-			namespace:       namespace,
-			natsURL:         second.url,
-			natsSecret:      "nats-renewed",
-			auth:            "token",
-			stream:          renewedStream,
-			payload:         "512k",
-			attempts:        "3",
-			dispatchTimeout: "30m",
-			workflowTTL:     "24h",
-			image:           renewedImage.String(),
-		}
-
-		args := bootstrapArgs(renewed, second, renewedImage.repository, renewedImage.tag)
-		args = append(args, "--nats-max-payload", "512K")
-		runBootstrap(t, args)
-
-		assertSharedResources(t, ctx, renewed)
-		assertUnmanagedConfigMap(t, ctx, unmanaged)
-	})
+	if _, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Get(ctx, bootstrap.ConfigMapName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("cluster ConfigMap error = %v, want not found", err)
+	}
+	if _, err := e2eCluster.client.AppsV1().Deployments(namespace).Get(ctx, bootstrap.DeploymentName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("dispatcher Deployment error = %v, want not found", err)
+	}
+	if _, err := e2eCluster.client.CoreV1().ServiceAccounts(namespace).Get(ctx, bootstrap.ServiceAccountName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("dispatcher ServiceAccount error = %v, want not found", err)
+	}
+	if _, err := e2eCluster.client.RbacV1().RoleBindings(namespace).Get(ctx, bootstrap.RoleBindingName, metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("dispatcher RoleBinding error = %v, want not found", err)
+	}
 }
 
 func newTestNamespace(t *testing.T, ctx context.Context) string {
@@ -543,17 +501,13 @@ func serverPayload(t *testing.T, server *natsServer) string {
 	return resource.NewQuantity(connection.MaxPayload(), resource.BinarySI).String()
 }
 
-func bootstrapArgs(expectation expectedBootstrap, server *natsServer, repository, tag string) []string {
+func bootstrapArgs(expectation expectedBootstrap, server *natsServer, _ string, _ string) []string {
 	args := []string{
 		"--namespace", expectation.namespace,
 		"--nats-url", server.url,
 		"--nats-secret", expectation.natsSecret,
 		"--nats-stream", expectation.stream,
-		"--dispatch-attempts", expectation.attempts,
 		"--dispatch-timeout", expectation.dispatchTimeout,
-		"--workflow-ttl", expectation.workflowTTL,
-		"--image-repository", repository,
-		"--image-tag", tag,
 	}
 	if e2eCluster.context != "" {
 		args = append([]string{"--context", e2eCluster.context}, args...)
