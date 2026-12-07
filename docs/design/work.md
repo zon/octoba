@@ -4,7 +4,7 @@ How [`octoba work`](commands.md#octoba-work) runs a work step.
 
 ## Step
 
-The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. It mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, and emptyDirs at `/inputs` and `/outputs`. The work ConfigMap holds the generated command, args, output mapping, and dead-letter settings from the [repository config](config.md). See [Release](release.md#work-image) for the binary.
+The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. It mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, and emptyDirs at `/inputs`, `/outputs`, and `/workspace`. When the config lists `repos`, it also mounts the `octoba-git` Secret at `/etc/octoba/git`. The work ConfigMap holds the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). See [Release](release.md#work-image) for the binary.
 
 The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The `octoba-nats` Secret contains the shared NATS credentials. See [Trust](cluster-config.md#trust).
 
@@ -14,13 +14,23 @@ The Workflow passes the stream name, stream epoch, message sequence, source subj
 
 `octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds its own directory to `PATH` for [`octoba validate`](commands.md#octoba-validate-subject-file).
 
+## Repositories
+
+The work ConfigMap holds the `repos` list from the [repository config](config.md#repos). `octoba work` clones each repository into the `/workspace` work directory before it runs the command. The clone uses the configured `dir` or the repository base name.
+
+It reads the SSH private key from the `octoba-git` Secret at `/etc/octoba/git`. When the Secret holds `ssh-knownhosts`, it verifies the host keys with that file. Otherwise it uses the work image's known hosts. It does not prompt. See [Config](config.md#repos) for the Secret.
+
+A clone failure fails the step. It follows the [Failure](#failure) rules.
+
+The command runs in `/workspace` by default. When one repository sets `workingDir: true`, the command runs in that repository directory.
+
 ## Run
 
 `octoba work` runs the configured command as a child process. It forwards signals and waits for the command to exit. It maps a non-zero child exit to exit code 1. The dead-letter error text holds the child exit code. It does not publish output when the command fails or Argo cancels the step.
 
 ## Failure
 
-The step fails on a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures and with 3 when it cannot fetch the source message or the epoch differs. See [Dead Letter](dead-letter.md#work) for retry and dead-letter behavior.
+The step fails on a clone failure, a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures and with 3 when it cannot fetch the source message or the epoch differs. See [Dead Letter](dead-letter.md#work) for retry and dead-letter behavior.
 
 ## Output
 

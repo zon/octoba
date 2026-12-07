@@ -97,7 +97,7 @@ The chart does not add the webhook subjects to the stream. Run [`octoba webhooks
 
 The chart owns the resources it creates. [`octoba apply`](commands.md#octoba-apply) and [`octoba delete`](commands.md#octoba-delete) do not change them.
 
-`octoba apply` creates the per-repo dispatcher ConfigMaps in the Octoba namespace and the WorkflowTemplates and work ConfigMaps in the repo namespaces. It requires the chart's `octoba-nats` Secret in each repo namespace. It fails when a repository targets a namespace outside `repoNamespaces`.
+`octoba apply` creates the per-repo dispatcher ConfigMaps in the Octoba namespace and the WorkflowTemplates and work ConfigMaps in the repo namespaces. It requires the chart's `octoba-nats` Secret in each repo namespace. When a config lists `repos`, it also requires the `octoba-git` Secret in that repo namespace. It fails when a repository targets a namespace outside `repoNamespaces`.
 
 `octoba webhooks` adds the webhook subjects to the stream. It changes no Kubernetes resource. See [Commands](commands.md#octoba-webhooks).
 
@@ -108,6 +108,7 @@ The chart does not create or change:
 * Namespaces
 * cert-manager and its CRDs
 * The source NATS Secret, the stream, the cert-manager-owned webhook TLS Secret, or the repo Secrets
+* The `octoba-git` Secrets
 * The webhook subjects
 * The per-repo dispatcher ConfigMaps and state ConfigMaps
 * The WorkflowTemplates and work ConfigMaps

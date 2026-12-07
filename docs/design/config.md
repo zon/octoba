@@ -7,6 +7,10 @@ namespace: string       # required
 octobaNamespace: string
 image: <image>
 deadLetter: <subject | <dead-letter>> # default for every workflow
+repos:
+- uri: string        # required
+  dir: string        # default: base name of uri
+  workingDir: bool   # default: false
 workflows:
   <subject-pattern>: <workflow>
 ```
@@ -15,6 +19,7 @@ workflows:
 * `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. It is the chart's release namespace. Defaults to `octoba`. All config files must use the same value.
 * `<image>` — Defines the default container [image](#image) for each workflow
 * `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](dead-letter.md)
+* `<repos>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
 * `<workflows>` — Maps a NATS subject pattern to a [workflow](#workflows)
 
 ## Image
@@ -31,6 +36,44 @@ See [Work Image](release.md#work-image) for the image convention and build steps
 ## Dead Letter
 
 `deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `null` to disable it. The `attempts` value sets work step attempts. Dispatch attempts come from the [cluster config](cluster-config.md#limits). See [Dead Letter](dead-letter.md).
+
+## Repos
+
+`repos` lists Git repositories that [`octoba work`](commands.md#octoba-work) clones before it runs the workflow command. Every workflow in the config file uses the same list.
+
+```yaml
+repos:
+- uri: github.com/zon/octoba
+  dir: octoba
+  workingDir: true
+```
+
+`uri` is the repository host and path, for example `github.com/zon/octoba`. It must have a host and a path. Octoba clones it over SSH as `git@<host>:<path>`. See [Commands](commands.md#octoba-apply) for the repository option form.
+
+The repository goes into the work directory under its base name. The base name is the last part of the `uri` path without `.git`. For `github.com/zon/octoba`, the default `dir` is `octoba`.
+
+`dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`. Two repositories in one config file must not use the same directory.
+
+`workingDir` makes the repository directory the working directory for the workflow command. It defaults to `false`. At most one repository in a config file may set it to `true`. A config file with more than one fails validation.
+
+Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. Octoba uses SSH key pair authentication. The Secret holds the private key. It may also hold known host keys. One Secret serves every repository and config in the namespace.
+
+```yaml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: octoba-git
+  namespace: shop
+type: kubernetes.io/ssh-auth
+stringData:
+  ssh-privatekey: |
+    -----BEGIN OPENSSH PRIVATE KEY-----
+    ...
+  ssh-knownhosts: | # optional
+    github.com ssh-ed25519 AAAA...
+```
+
+[`octoba apply`](commands.md#octoba-apply) checks the Secret has `ssh-privatekey`. When the Secret or the key is missing, apply requires `--git-private-key`. It writes `ssh-knownhosts` when `--git-known-hosts` is set. It does not change a Secret that has `ssh-privatekey`. See [Work](work.md#repositories) for how the work step uses the credentials.
 
 ## Workflows
 
@@ -65,7 +108,7 @@ Octoba records an activation sequence for each subject pattern when it first app
 
 The workflow `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
 
-`octoba work` resolves the mapping at runtime. The `name`, `subjects`, `image`, and `deadLetter` fields cannot use input mapping.
+`octoba work` resolves the mapping at runtime. The `name`, `subjects`, `image`, `deadLetter`, and `repos` fields cannot use input mapping.
 
 ### Output
 

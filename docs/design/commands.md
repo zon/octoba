@@ -38,6 +38,8 @@ Shared resources have no `part-of` or `instance` label. The [Helm chart](helm.md
 
 `octoba apply` does not create RoleBindings or the NATS Secret copy. The chart creates them for every namespace in `repoNamespaces`.
 
+When a config lists `repos`, `octoba apply` requires the `octoba-git` Secret in the config's namespace. It checks the Secret has `ssh-privatekey`. When the Secret or the key is missing, apply errors unless `--git-private-key` is set. With the option, it creates or fills the Secret in each repo namespace that needs it before it makes any other change. It writes `ssh-knownhosts` when `--git-known-hosts` is set. It does not change a Secret that has `ssh-privatekey`. See [Repos](config.md#repos).
+
 The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. [`octoba apply`](#octoba-apply) does not manage it. See [Consumers](consumers.md#state).
 
 `octoba apply` adds each workflow's mapped subject pattern to its `subjects` list and removes repeats.
@@ -51,6 +53,10 @@ It records the stream creation time and each subject pattern's activation sequen
 It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the workflow `ttl` or `limits.workflowTTL`.
 
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
+* `--git-private-key` — Path to the SSH private key for a missing `octoba-git` Secret
+* `--git-known-hosts` — Path to the known hosts file for a missing `octoba-git` Secret
+
+`--git-private-key` is required when apply must create or fill the Secret. `--git-known-hosts` is optional.
 
 ## `octoba delete`
 
@@ -67,7 +73,7 @@ It does not delete:
 * The webhook gateway
 * The cluster ConfigMap
 * The stream update lease
-* The source Secrets
+* The source Secrets and the `octoba-git` Secrets
 * Workflows already created
 
 It does not remove stream subjects.
