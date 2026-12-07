@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +29,7 @@ const (
 	chartDefaultAttempts    = 5
 	chartDefaultTimeout     = "1h"
 	chartDefaultWorkflowTTL = "168h"
+	chartPathEnvironment    = "OCTOBA_E2E_CHART"
 )
 
 type chartWebhookRepo struct {
@@ -184,7 +186,7 @@ func installChart(t *testing.T, ctx context.Context, options chartOptions) {
 	}
 
 	args := []string{
-		"upgrade", "--install", chartReleaseName, filepath.Join(root, "chart"),
+		"upgrade", "--install", chartReleaseName, resolveChartPath(root),
 		"--namespace", options.namespace,
 		"--values", valuesPath,
 		"--timeout", chartInstallTimeout.String(),
@@ -201,6 +203,13 @@ func installChart(t *testing.T, ctx context.Context, options chartOptions) {
 	if options.webhooks != nil {
 		waitForDeployment(t, ctx, options.namespace, webhooks.DeploymentName)
 	}
+}
+
+func resolveChartPath(root string) string {
+	if path := strings.TrimSpace(os.Getenv(chartPathEnvironment)); path != "" {
+		return path
+	}
+	return filepath.Join(root, "chart")
 }
 
 func helmClusterArgs() []string {

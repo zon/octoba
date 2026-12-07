@@ -173,6 +173,22 @@ jobs:
             podman save --format docker-archive --output "$archive" "$image"
             docker load --input "$archive"
           done
+      - name: Package chart
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          chart_version="${VERSION#v}"
+          app_version="$chart_version"
+          if [[ "$VERSION" != v* ]]; then
+            chart_version="0.0.0-$VERSION"
+            app_version="$VERSION"
+          fi
+          mkdir -p /tmp/octoba-chart
+          helm package chart \
+            --version "$chart_version" \
+            --app-version "$app_version" \
+            --destination /tmp/octoba-chart
+          echo "OCTOBA_E2E_CHART=/tmp/octoba-chart/octoba-${chart_version}.tgz" >> "$GITHUB_ENV"
       - name: Run kind suite
         env:
           OCTOBA_E2E_IMAGE_REPOSITORY: ghcr.io/zon/octoba
@@ -193,7 +209,9 @@ jobs:
         if: needs.version.outputs.publish == 'true'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: echo "$GITHUB_TOKEN" | podman login ghcr.io --username "${{ github.actor }}" --password-stdin
+        run: |
+          echo "$GITHUB_TOKEN" | podman login ghcr.io --username "${{ github.actor }}" --password-stdin
+          echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
       - name: Push image
         if: needs.version.outputs.publish == 'true'
         env:
@@ -203,11 +221,15 @@ jobs:
         run: |
           podman push "$IMAGE_REPOSITORY:$IMAGE_TAG"
           podman push "$IMAGE_REPOSITORY:$CHANNEL_TAG"
+      - name: Push chart
+        if: needs.version.outputs.publish == 'true'
+        run: helm push "$OCTOBA_E2E_CHART" oci://ghcr.io/zon/octoba/charts
       - name: Create GitHub release
         if: needs.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ghcr.io/zon/octoba:${{ needs.version.outputs.image-tag }}
+          CHART: ghcr.io/zon/octoba/charts/octoba:${{ needs.version.outputs.image-tag }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
           SHA: ${{ github.sha }}
@@ -219,5 +241,6 @@ jobs:
           gh release create "$VERSION" \
             --target "$SHA" \
             --title "$VERSION" \
-            --notes "Published image: $IMAGE" \
+            --notes "Published image: $IMAGE
+          Published chart: $CHART" \
             "${args[@]}"
