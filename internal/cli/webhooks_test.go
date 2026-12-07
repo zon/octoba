@@ -39,49 +39,17 @@ func TestWebhooksFlags(t *testing.T) {
 	}{
 		{
 			name: "defaults",
-			args: []string{
-				"hooks.yaml",
-				"--image-repository", "ghcr.io/zon/octoba",
-				"--image-tag", "1.0.0",
-			},
-			want: webhooksOptions{
-				Config:          "hooks.yaml",
-				Namespace:       "octoba",
-				ImageRepository: "ghcr.io/zon/octoba",
-				ImageTag:        "1.0.0",
-			},
+			want: webhooksOptions{Namespace: "octoba"},
 		},
 		{
 			name: "every flag",
-			args: []string{
-				"hooks.yaml",
-				"--context", "kind-test",
-				"--namespace", "flows",
-				"--image-repository", "ghcr.io/zon/octoba",
-				"--image-tag", "2.0.0",
-			},
-			want: webhooksOptions{
-				Config:          "hooks.yaml",
-				Context:         "kind-test",
-				Namespace:       "flows",
-				ImageRepository: "ghcr.io/zon/octoba",
-				ImageTag:        "2.0.0",
-			},
+			args: []string{"--context", "kind-test", "--namespace", "flows"},
+			want: webhooksOptions{Context: "kind-test", Namespace: "flows"},
 		},
 		{
 			name: "short namespace flag",
-			args: []string{
-				"hooks.yaml",
-				"-n", "flows",
-				"--image-repository", "ghcr.io/zon/octoba",
-				"--image-tag", "1.0.0",
-			},
-			want: webhooksOptions{
-				Config:          "hooks.yaml",
-				Namespace:       "flows",
-				ImageRepository: "ghcr.io/zon/octoba",
-				ImageTag:        "1.0.0",
-			},
+			args: []string{"-n", "flows"},
+			want: webhooksOptions{Namespace: "flows"},
 		},
 	}
 
@@ -109,7 +77,7 @@ func TestWebhooksFlags(t *testing.T) {
 	}
 }
 
-func TestWebhooksHelpShowsFlags(t *testing.T) {
+func TestWebhooksHelpShowsAcceptedFlags(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 
 	code := Run([]string{"webhooks", "--help"}, &stdout, &stderr)
@@ -117,14 +85,14 @@ func TestWebhooksHelpShowsFlags(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("Run() = %d, want 0; stderr: %s", code, stderr.String())
 	}
-	for _, flag := range []string{
-		"--context",
-		"--namespace",
-		"--image-repository",
-		"--image-tag",
-	} {
+	for _, flag := range []string{"--context", "--namespace"} {
 		if !strings.Contains(stdout.String(), flag) {
 			t.Errorf("webhooks help does not list %q:\n%s", flag, stdout.String())
+		}
+	}
+	for _, flag := range []string{"--image-repository", "--image-tag", "--config"} {
+		if strings.Contains(stdout.String(), flag) {
+			t.Errorf("webhooks help lists removed flag %q:\n%s", flag, stdout.String())
 		}
 	}
 	if stderr.Len() != 0 {
@@ -132,54 +100,15 @@ func TestWebhooksHelpShowsFlags(t *testing.T) {
 	}
 }
 
-func TestWebhooksFlagErrors(t *testing.T) {
+func TestWebhooksRejectsRemovedArguments(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
 		want string
 	}{
-		{
-			name: "missing config",
-			args: []string{
-				"--image-repository", "ghcr.io/zon/octoba",
-				"--image-tag", "1.0.0",
-			},
-			want: "config",
-		},
-		{
-			name: "missing image repository",
-			args: []string{
-				"hooks.yaml",
-				"--image-tag", "1.0.0",
-			},
-			want: "--image-repository",
-		},
-		{
-			name: "missing image tag",
-			args: []string{
-				"hooks.yaml",
-				"--image-repository", "ghcr.io/zon/octoba",
-			},
-			want: "--image-tag",
-		},
-		{
-			name: "blank image repository",
-			args: []string{
-				"hooks.yaml",
-				"--image-repository=",
-				"--image-tag", "1.0.0",
-			},
-			want: "--image-repository",
-		},
-		{
-			name: "blank image tag",
-			args: []string{
-				"hooks.yaml",
-				"--image-repository", "ghcr.io/zon/octoba",
-				"--image-tag=",
-			},
-			want: "--image-tag",
-		},
+		{name: "config file", args: []string{"hooks.yaml"}, want: "hooks.yaml"},
+		{name: "image repository", args: []string{"--image-repository", "ghcr.io/zon/octoba"}, want: "--image-repository"},
+		{name: "image tag", args: []string{"--image-tag", "1.0.0"}, want: "--image-tag"},
 	}
 
 	for _, tt := range tests {
@@ -198,92 +127,171 @@ func TestWebhooksFlagErrors(t *testing.T) {
 	}
 }
 
-func TestWebhooksCreatesGatewayResources(t *testing.T) {
-	namespace := "octoba"
+func TestWebhooksRejectsBlankNamespace(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	code := Run([]string{"webhooks", "--namespace="}, &stdout, &stderr)
+
+	if code == 0 {
+		t.Fatalf("Run() = 0, want non-zero; stdout: %s", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "--namespace") {
+		t.Errorf("error does not name --namespace:\n%s", stderr.String())
+	}
+}
+
+func TestWebhooksAddsSubjectsFromConfigMap(t *testing.T) {
+	namespace := "flows"
 	client := fake.NewSimpleClientset(hookTestObjects(t, namespace)...)
 	stream := &hookTestNATS{info: &nats.StreamInfo{Config: nats.StreamConfig{Name: "octoba"}}}
-	options := hookTestOptions(t, namespace)
+	options := hookTestOptions(namespace)
 
 	if err := webhooksClusterWith(context.Background(), client, hookTestConnector(stream), options); err != nil {
 		t.Fatalf("webhooksClusterWith() error = %v", err)
 	}
 
 	assertHookTestSubjects(t, stream.info.Config.Subjects)
-	assertHookTestResources(t, client, namespace, options)
-	assertHookTestDeploymentImage(t, client, namespace, "ghcr.io/zon/octoba:1.0.0")
+	assertNoHookTestGatewayMutations(t, client)
 }
 
-func TestWebhooksReplacesGatewayResources(t *testing.T) {
-	namespace := "flows"
-	objects := append(hookTestObjects(t, namespace),
-		&corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: webhooks.ConfigMapName, Namespace: namespace},
-			Data:       map[string]string{webhooks.ConfigMapKey: "old config"},
-		},
-		&appsv1.Deployment{
-			ObjectMeta: metav1.ObjectMeta{Name: webhooks.DeploymentName, Namespace: namespace},
-			Spec: appsv1.DeploymentSpec{
-				Template: corev1.PodTemplateSpec{
-					Spec: corev1.PodSpec{
-						Containers: []corev1.Container{{Name: webhooks.ContainerName, Image: "old:image"}},
-					},
-				},
-			},
-		},
-		&corev1.Service{
-			ObjectMeta: metav1.ObjectMeta{Name: webhooks.ServiceName, Namespace: namespace},
-			Spec:       corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80}}},
-		},
-	)
-	client := fake.NewSimpleClientset(objects...)
-	stream := &hookTestNATS{info: &nats.StreamInfo{Config: nats.StreamConfig{Name: "octoba"}}}
-	options := hookTestOptions(t, namespace)
-
-	if err := webhooksClusterWith(context.Background(), client, hookTestConnector(stream), options); err != nil {
-		t.Fatalf("webhooksClusterWith() error = %v", err)
-	}
-
-	assertHookTestResources(t, client, namespace, options)
-	assertHookTestDeploymentImage(t, client, namespace, "ghcr.io/zon/octoba:1.0.0")
-	for _, resource := range []string{"configmaps", "deployments", "services"} {
-		if !hookTestSawVerb(client, "update", resource) {
-			t.Errorf("webhooks did not update %s", resource)
-		}
-	}
-}
-
-func TestWebhooksAddsSubjectsBeforeResources(t *testing.T) {
+func TestWebhooksUpdatesSubjectsUnderLease(t *testing.T) {
 	namespace := "octoba"
 	client := fake.NewSimpleClientset(hookTestObjects(t, namespace)...)
 	stream := &hookTestNATS{
 		info: &nats.StreamInfo{Config: nats.StreamConfig{Name: "octoba"}},
 		check: func() {
-			for _, action := range client.Actions() {
-				switch action.GetVerb() {
-				case "create", "update":
-					switch action.GetResource().Resource {
-					case "configmaps", "deployments", "services":
-						t.Errorf("webhooks changed %s before updating the stream", action.GetResource().Resource)
-					}
-				}
+			if hookTestFirstAction(client, "create", "leases") < 0 {
+				t.Error("webhooks changed the stream without creating its lease")
 			}
 		},
 	}
-	options := hookTestOptions(t, namespace)
+	options := hookTestOptions(namespace)
 
 	if err := webhooksClusterWith(context.Background(), client, hookTestConnector(stream), options); err != nil {
 		t.Fatalf("webhooksClusterWith() error = %v", err)
 	}
 
-	lease := hookTestFirstAction(client, "create", "leases")
-	configMap := hookTestFirstAction(client, "create", "configmaps")
-	deployment := hookTestFirstAction(client, "create", "deployments")
-	service := hookTestFirstAction(client, "create", "services")
-	if lease < 0 || configMap < 0 || deployment < 0 || service < 0 {
-		t.Fatalf("action indexes lease=%d configmap=%d deployment=%d service=%d, want all present", lease, configMap, deployment, service)
+	if !hookTestSawVerb(client, "delete", "leases") {
+		t.Error("webhooks did not release its stream lease")
 	}
-	if !(lease < configMap && configMap < deployment && deployment < service) {
-		t.Errorf("action order lease=%d configmap=%d deployment=%d service=%d, want lease, ConfigMap, Deployment, Service", lease, configMap, deployment, service)
+}
+
+func TestWebhooksLeavesGatewayResourcesAlone(t *testing.T) {
+	namespace := "octoba"
+	objects := append(hookTestObjects(t, namespace),
+		&appsv1.Deployment{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      webhooks.DeploymentName,
+				Namespace: namespace,
+				Labels:    map[string]string{"sentinel": "deployment"},
+			},
+			Spec: appsv1.DeploymentSpec{
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: webhooks.ContainerName, Image: "sentinel:image"}},
+					},
+				},
+			},
+		},
+		&corev1.Service{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      webhooks.ServiceName,
+				Namespace: namespace,
+				Labels:    map[string]string{"sentinel": "service"},
+			},
+			Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Port: 80}}},
+		},
+	)
+	client := fake.NewSimpleClientset(objects...)
+	stream := &hookTestNATS{info: &nats.StreamInfo{Config: nats.StreamConfig{Name: "octoba"}}}
+	options := hookTestOptions(namespace)
+
+	if err := webhooksClusterWith(context.Background(), client, hookTestConnector(stream), options); err != nil {
+		t.Fatalf("webhooksClusterWith() error = %v", err)
+	}
+
+	assertNoHookTestGatewayMutations(t, client)
+	deployment, err := client.AppsV1().Deployments(namespace).Get(context.Background(), webhooks.DeploymentName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get Deployment: %v", err)
+	}
+	if got := deployment.Labels["sentinel"]; got != "deployment" {
+		t.Errorf("Deployment sentinel label = %q, want unchanged", got)
+	}
+	if got := deployment.Spec.Template.Spec.Containers[0].Image; got != "sentinel:image" {
+		t.Errorf("Deployment image = %q, want unchanged", got)
+	}
+	service, err := client.CoreV1().Services(namespace).Get(context.Background(), webhooks.ServiceName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get Service: %v", err)
+	}
+	if got := service.Labels["sentinel"]; got != "service" {
+		t.Errorf("Service sentinel label = %q, want unchanged", got)
+	}
+}
+
+func TestWebhooksInvalidConfigMapChangesNothing(t *testing.T) {
+	namespace := "octoba"
+	tests := []struct {
+		name   string
+		mutate func([]runtime.Object) []runtime.Object
+		want   []string
+	}{
+		{
+			name: "missing ConfigMap",
+			mutate: func(objects []runtime.Object) []runtime.Object {
+				return hookTestRemoveObject(objects, "ConfigMap", webhooks.ConfigMapName)
+			},
+			want: []string{webhooks.ConfigMapName, "not found"},
+		},
+		{
+			name: "missing config key",
+			mutate: func(objects []runtime.Object) []runtime.Object {
+				return hookTestReplaceConfigMap(objects, webhooks.ConfigMapName, map[string]string{"other": "config"})
+			},
+			want: []string{webhooks.ConfigMapKey, "missing key"},
+		},
+		{
+			name: "invalid config field",
+			mutate: func(objects []runtime.Object) []runtime.Object {
+				return hookTestReplaceConfigMap(objects, webhooks.ConfigMapName, map[string]string{
+					webhooks.ConfigMapKey: "repos:\n  - uri: github.com/zon/octoba\n    secret: hook\n",
+				})
+			},
+			want: []string{webhooks.ConfigMapKey, "tls.secret", "required"},
+		},
+		{
+			name: "invalid config YAML",
+			mutate: func(objects []runtime.Object) []runtime.Object {
+				return hookTestReplaceConfigMap(objects, webhooks.ConfigMapName, map[string]string{
+					webhooks.ConfigMapKey: "tls: [unclosed\n",
+				})
+			},
+			want: []string{webhooks.ConfigMapKey, "parse config"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(tt.mutate(hookTestObjects(t, namespace))...)
+			options := hookTestOptions(namespace)
+			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+				t.Fatal("webhooks connected to NATS before reading its config")
+				return nil, nil
+			}
+
+			err := webhooksClusterWith(context.Background(), client, connect, options)
+
+			if err == nil {
+				t.Fatalf("webhooksClusterWith() error = nil, want an error naming %v", tt.want)
+			}
+			for _, part := range tt.want {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
+			}
+			assertNoHookTestMutations(t, client)
+		})
 	}
 }
 
@@ -348,7 +356,7 @@ func TestWebhooksMissingSecretOrKeyChangesNothing(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := fake.NewSimpleClientset(tt.mutate(hookTestObjects(t, namespace))...)
-			options := hookTestOptions(t, namespace)
+			options := hookTestOptions(namespace)
 			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
 				t.Fatal("webhooks connected to NATS before validating its inputs")
 				return nil, nil
@@ -364,7 +372,7 @@ func TestWebhooksMissingSecretOrKeyChangesNothing(t *testing.T) {
 					t.Errorf("error = %q, want it to contain %q", err, part)
 				}
 			}
-			assertNoHookTestGatewayMutations(t, client)
+			assertNoHookTestMutations(t, client)
 		})
 	}
 }
@@ -376,7 +384,7 @@ func TestWebhooksRejectedSubjectChangesNothing(t *testing.T) {
 		info:      &nats.StreamInfo{Config: nats.StreamConfig{Name: "octoba"}},
 		updateErr: errors.New("subjects overlap with an existing stream"),
 	}
-	options := hookTestOptions(t, namespace)
+	options := hookTestOptions(namespace)
 
 	err := webhooksClusterWith(context.Background(), client, hookTestConnector(stream), options)
 
@@ -398,7 +406,7 @@ func TestWebhooksFailedStreamUpdateChangesNothing(t *testing.T) {
 	namespace := "octoba"
 	client := fake.NewSimpleClientset(hookTestObjects(t, namespace)...)
 	stream := &hookTestNATS{infoErr: errors.New("stream is unavailable")}
-	options := hookTestOptions(t, namespace)
+	options := hookTestOptions(namespace)
 
 	err := webhooksClusterWith(context.Background(), client, hookTestConnector(stream), options)
 
@@ -413,15 +421,8 @@ func TestWebhooksFailedStreamUpdateChangesNothing(t *testing.T) {
 	assertNoHookTestGatewayMutations(t, client)
 }
 
-func hookTestOptions(t *testing.T, namespace string) webhooksOptions {
-	t.Helper()
-
-	return webhooksOptions{
-		Config:          hookTestConfigFile(t),
-		Namespace:       namespace,
-		ImageRepository: "ghcr.io/zon/octoba",
-		ImageTag:        "1.0.0",
-	}
+func hookTestOptions(namespace string) webhooksOptions {
+	return webhooksOptions{Namespace: namespace}
 }
 
 func hookTestConfigFile(t *testing.T) string {
@@ -442,6 +443,7 @@ func hookTestObjects(t *testing.T, namespace string) []runtime.Object {
 			ObjectMeta: metav1.ObjectMeta{Name: bootstrap.ConfigMapName, Namespace: namespace},
 			Data:       map[string]string{bootstrap.ConfigMapKey: applyClusterConfigData},
 		},
+		hookTestConfigMap(namespace),
 		&corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: namespace},
 			Data:       map[string][]byte{"token": []byte("secret")},
@@ -461,6 +463,13 @@ func hookTestObjects(t *testing.T, namespace string) []runtime.Object {
 	}
 }
 
+func hookTestConfigMap(namespace string) *corev1.ConfigMap {
+	return &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: webhooks.ConfigMapName, Namespace: namespace},
+		Data:       map[string]string{webhooks.ConfigMapKey: hookTestConfig},
+	}
+}
+
 func hookTestConnector(stream bootstrap.NATSClient) natsConnector {
 	return func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
 		return stream, nil
@@ -476,6 +485,21 @@ func hookTestRemoveObject(objects []runtime.Object, kind, name string) []runtime
 		filtered = append(filtered, object)
 	}
 	return filtered
+}
+
+func hookTestReplaceConfigMap(objects []runtime.Object, name string, data map[string]string) []runtime.Object {
+	replaced := make([]runtime.Object, len(objects))
+	for index, object := range objects {
+		configMap, ok := object.(*corev1.ConfigMap)
+		if !ok || configMap.Name != name {
+			replaced[index] = object
+			continue
+		}
+		replacement := configMap.DeepCopy()
+		replacement.Data = data
+		replaced[index] = replacement
+	}
+	return replaced
 }
 
 func hookTestReplaceSecret(objects []runtime.Object, name string, data map[string][]byte) []runtime.Object {
@@ -529,52 +553,6 @@ func assertHookTestSubjects(t *testing.T, subjects []string) {
 	}
 }
 
-func assertHookTestResources(t *testing.T, client *fake.Clientset, namespace string, options webhooksOptions) {
-	t.Helper()
-
-	configMap, err := client.CoreV1().ConfigMaps(namespace).Get(context.Background(), webhooks.ConfigMapName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get webhooks ConfigMap: %v", err)
-	}
-	if got := configMap.Data[webhooks.ConfigMapKey]; got != hookTestConfig {
-		t.Errorf("webhooks ConfigMap data = %q, want the config file", got)
-	}
-
-	deployment, err := client.AppsV1().Deployments(namespace).Get(context.Background(), webhooks.DeploymentName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get webhooks Deployment: %v", err)
-	}
-	if len(deployment.Spec.Template.Spec.Containers) != 1 {
-		t.Fatalf("Deployment containers = %d, want 1", len(deployment.Spec.Template.Spec.Containers))
-	}
-	if got := deployment.Spec.Template.Spec.Containers[0].Image; got != options.ImageRepository+":"+options.ImageTag {
-		t.Errorf("Deployment image = %q, want %q", got, options.ImageRepository+":"+options.ImageTag)
-	}
-
-	service, err := client.CoreV1().Services(namespace).Get(context.Background(), webhooks.ServiceName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get webhooks Service: %v", err)
-	}
-	if len(service.Spec.Ports) != 1 || service.Spec.Ports[0].Port != webhooks.ServicePort {
-		t.Errorf("Service ports = %v, want port %d", service.Spec.Ports, webhooks.ServicePort)
-	}
-}
-
-func assertHookTestDeploymentImage(t *testing.T, client *fake.Clientset, namespace, want string) {
-	t.Helper()
-
-	deployment, err := client.AppsV1().Deployments(namespace).Get(context.Background(), webhooks.DeploymentName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get webhooks Deployment: %v", err)
-	}
-	if len(deployment.Spec.Template.Spec.Containers) != 1 {
-		t.Fatalf("Deployment containers = %d, want 1", len(deployment.Spec.Template.Spec.Containers))
-	}
-	if got := deployment.Spec.Template.Spec.Containers[0].Image; got != want {
-		t.Errorf("Deployment image = %q, want %q", got, want)
-	}
-}
-
 func hookTestFirstAction(client *fake.Clientset, verb, resource string) int {
 	for index, action := range client.Actions() {
 		if action.GetVerb() == verb && action.GetResource().Resource == resource {
@@ -585,12 +563,7 @@ func hookTestFirstAction(client *fake.Clientset, verb, resource string) int {
 }
 
 func hookTestSawVerb(client *fake.Clientset, verb, resource string) bool {
-	for _, action := range client.Actions() {
-		if action.GetVerb() == verb && action.GetResource().Resource == resource {
-			return true
-		}
-	}
-	return false
+	return hookTestFirstAction(client, verb, resource) >= 0
 }
 
 func assertNoHookTestGatewayMutations(t *testing.T, client *fake.Clientset) {
@@ -603,6 +576,17 @@ func assertNoHookTestGatewayMutations(t *testing.T, client *fake.Clientset) {
 			case "configmaps", "deployments", "services":
 				t.Errorf("webhooks performed %s on %s", action.GetVerb(), action.GetResource().Resource)
 			}
+		}
+	}
+}
+
+func assertNoHookTestMutations(t *testing.T, client *fake.Clientset) {
+	t.Helper()
+
+	for _, action := range client.Actions() {
+		switch action.GetVerb() {
+		case "create", "update", "patch", "delete", "deletecollection":
+			t.Errorf("webhooks performed %s on %s", action.GetVerb(), action.GetResource().Resource)
 		}
 	}
 }

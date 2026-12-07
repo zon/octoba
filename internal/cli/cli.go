@@ -19,7 +19,7 @@ type App struct {
 	Validate   ValidateCmd      `cmd:"" help:"Validate an output before publishing it."`
 	Dispatcher DispatcherCmd    `cmd:"" help:"Run the cluster-wide dispatcher."`
 	Work       WorkCmd          `cmd:"" help:"Run one workflow step."`
-	Webhooks   WebhooksCmd      `cmd:"" help:"Deploy the webhook gateway."`
+	Webhooks   WebhooksCmd      `cmd:"" help:"Add webhook subjects to the stream."`
 	Gateway    GatewayCmd       `cmd:"" help:"Run the webhook gateway."`
 }
 
