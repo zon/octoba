@@ -109,6 +109,7 @@ type RetryStrategy struct {
 type WorkConfig struct {
 	Command    []string           `yaml:"command"`
 	Args       []string           `yaml:"args,omitempty"`
+	Repos      []config.Repo      `yaml:"repos,omitempty"`
 	Out        []config.Output    `yaml:"out,omitempty"`
 	DeadLetter *config.DeadLetter `yaml:"deadLetter,omitempty"`
 	Attempts   int                `yaml:"attempts"`
@@ -216,6 +217,7 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 	data, _ := yaml.Marshal(WorkConfig{
 		Command:    workflow.Command,
 		Args:       workflow.Args,
+		Repos:      workflow.Repos,
 		Out:        workflow.Out,
 		DeadLetter: workflow.DeadLetter,
 		Attempts:   attempts,

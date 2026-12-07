@@ -152,6 +152,11 @@ func TestRenderWorkConfigMap(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
+  - uri: gitlab.com/group/service.git
+    dir: service
+    workingDir: true
 deadLetter:
   subject: orders.failed
   attempts: 4
@@ -181,9 +186,10 @@ workflows:
 	assertApplyIdentity(t, configMap.Labels, configMap.Annotations, cfg.Name)
 
 	var work struct {
-		Command    []string `yaml:"command"`
-		Args       []string `yaml:"args"`
-		Attempts   int      `yaml:"attempts"`
+		Command    []string      `yaml:"command"`
+		Args       []string      `yaml:"args"`
+		Repos      []config.Repo `yaml:"repos"`
+		Attempts   int           `yaml:"attempts"`
 		DeadLetter struct {
 			Subject  string `yaml:"subject"`
 			Attempts int    `yaml:"attempts"`
@@ -208,6 +214,19 @@ workflows:
 	}
 	if strings.Join(work.Args, " ") != `{{body.order}}` {
 		t.Errorf("args = %v", work.Args)
+	}
+	wantRepos := []config.Repo{
+		{URI: "github.com/zon/octoba", Dir: "octoba"},
+		{URI: "gitlab.com/group/service.git", Dir: "service", WorkingDir: true},
+	}
+	if len(work.Repos) != len(wantRepos) {
+		t.Fatalf("repos = %+v, want %+v", work.Repos, wantRepos)
+	}
+	for index, want := range wantRepos {
+		got := work.Repos[index]
+		if got.URI != want.URI || got.Dir != want.Dir || got.WorkingDir != want.WorkingDir {
+			t.Errorf("repos[%d] = %+v, want %+v", index, got, want)
+		}
 	}
 	if work.Attempts != 4 {
 		t.Errorf("attempts = %d, want 4", work.Attempts)
@@ -312,6 +331,8 @@ func TestRenderWorkflowResources(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
+repos:
+  - uri: github.com/zon/octoba
 workflows:
   orders.created:
     command: [run]
@@ -345,6 +366,15 @@ workflows:
 	for _, template := range resources.WorkflowTemplates {
 		if !hasSecretVolume(template.Spec.Templates[0].Volumes, "nats", NATSSecretName) {
 			t.Errorf("WorkflowTemplate %q does not mount the %q Secret", template.Name, NATSSecretName)
+		}
+	}
+	for _, configMap := range resources.WorkConfigMaps {
+		var work WorkConfig
+		if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
+			t.Fatalf("decode work ConfigMap %q: %v", configMap.Name, err)
+		}
+		if len(work.Repos) != 1 || work.Repos[0].URI != "github.com/zon/octoba" || work.Repos[0].Dir != "octoba" {
+			t.Errorf("work ConfigMap %q repos = %+v, want the config repo list", configMap.Name, work.Repos)
 		}
 	}
 }
