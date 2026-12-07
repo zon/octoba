@@ -89,6 +89,126 @@ workflows:
 	}
 }
 
+func TestLoadRejectsInvalidRepoDir(t *testing.T) {
+	tests := []struct {
+		name    string
+		dirLine string
+		uri     string
+		wantErr string
+	}{
+		{name: "empty", dirLine: `dir: ""`, uri: "github.com/zon/octoba", wantErr: "dir is empty"},
+		{name: "dot", dirLine: `dir: "."`, uri: "github.com/zon/octoba", wantErr: `dir "." is not a path segment`},
+		{name: "dot dot", dirLine: `dir: ".."`, uri: "github.com/zon/octoba", wantErr: `dir ".." is not a path segment`},
+		{name: "slash", dirLine: `dir: "nested/repo"`, uri: "github.com/zon/octoba", wantErr: "contains a path separator"},
+		{name: "backslash", dirLine: `dir: "nested\\repo"`, uri: "github.com/zon/octoba", wantErr: "contains a path separator"},
+		{name: "empty default", uri: "github.com/zon/.git", wantErr: "dir is empty"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+repos:
+  - uri: `+tt.uri+`
+    `+tt.dirLine+`
+workflows:
+  orders.created:
+    command: [run]
+`)
+
+			err := loadRepoError(t, root)
+			if err.Field != "repos[0].dir" {
+				t.Errorf("error field = %q, want %q", err.Field, "repos[0].dir")
+			}
+			if !strings.Contains(err.Error(), tt.uri) {
+				t.Errorf("error %q does not name repo %q", err, tt.uri)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error %q does not contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestLoadRejectsDuplicateRepoDir(t *testing.T) {
+	tests := []struct {
+		name    string
+		repos   string
+		first   string
+		second  string
+		wantDir string
+	}{
+		{
+			name: "explicit",
+			repos: `  - uri: github.com/zon/octoba
+    dir: service
+  - uri: gitlab.com/group/project
+    dir: service`,
+			first:   "github.com/zon/octoba",
+			second:  "gitlab.com/group/project",
+			wantDir: "service",
+		},
+		{
+			name: "default",
+			repos: `  - uri: github.com/zon/octoba
+  - uri: gitlab.com/group/octoba`,
+			first:   "github.com/zon/octoba",
+			second:  "gitlab.com/group/octoba",
+			wantDir: "octoba",
+		},
+		{
+			name: "explicit and default",
+			repos: `  - uri: github.com/zon/octoba
+  - uri: github.com/zon/service
+    dir: octoba`,
+			first:   "github.com/zon/octoba",
+			second:  "github.com/zon/service",
+			wantDir: "octoba",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+repos:
+`+tt.repos+`
+workflows:
+  orders.created:
+    command: [run]
+`)
+
+			err := loadRepoError(t, root)
+			if err.Field != "repos[1].dir" {
+				t.Errorf("error field = %q, want %q", err.Field, "repos[1].dir")
+			}
+			for _, repo := range []string{tt.first, tt.second, tt.wantDir} {
+				if !strings.Contains(err.Error(), repo) {
+					t.Errorf("error %q does not name %q", err, repo)
+				}
+			}
+		})
+	}
+}
+
+func loadRepoError(t *testing.T, root string) *Error {
+	t.Helper()
+
+	_, err := Load(root)
+	if err == nil {
+		t.Fatal("Load() error = nil, want an error")
+	}
+
+	var configErr *Error
+	if !errors.As(err, &configErr) {
+		t.Fatalf("Load() error = %T %v, want *Error", err, err)
+	}
+	if configErr.File != ".octoba/orders.yaml" {
+		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+	}
+	return configErr
+}
+
 func TestLoadRejectsInvalidRepoURI(t *testing.T) {
 	tests := []struct {
 		name    string

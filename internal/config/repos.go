@@ -31,6 +31,7 @@ func (r *Repo) UnmarshalYAML(value *yaml.Node) error {
 }
 
 func (c *Config) resolveRepos() error {
+	owners := make(map[string]int, len(c.Repos))
 	for index := range c.Repos {
 		repo := &c.Repos[index]
 		_, path, err := parseRepoURI(repo.URI)
@@ -46,6 +47,39 @@ func (c *Config) resolveRepos() error {
 		if !repo.dirSet && repo.Dir == "" {
 			repo.Dir = repoDirectory(path)
 		}
+		if err := validateRepoDir(repo); err != nil {
+			return &Error{
+				File:    c.File,
+				Field:   fmt.Sprintf("repos[%d].dir", index),
+				Message: err.Error(),
+			}
+		}
+
+		if previous, ok := owners[repo.Dir]; ok {
+			return &Error{
+				File:  c.File,
+				Field: fmt.Sprintf("repos[%d].dir", index),
+				Message: fmt.Sprintf(
+					"repositories %q and %q both use dir %q",
+					c.Repos[previous].URI,
+					repo.URI,
+					repo.Dir,
+				),
+			}
+		}
+		owners[repo.Dir] = index
+	}
+	return nil
+}
+
+func validateRepoDir(repo *Repo) error {
+	switch {
+	case repo.Dir == "":
+		return fmt.Errorf("repository %q: dir is empty", repo.URI)
+	case repo.Dir == "." || repo.Dir == "..":
+		return fmt.Errorf("repository %q: dir %q is not a path segment", repo.URI, repo.Dir)
+	case strings.ContainsAny(repo.Dir, `/\`):
+		return fmt.Errorf("repository %q: dir %q contains a path separator", repo.URI, repo.Dir)
 	}
 	return nil
 }
