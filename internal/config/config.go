@@ -34,6 +34,7 @@ type Config struct {
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
+	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
 	Workflows       map[string]*Workflow `yaml:"workflows"`
 }
@@ -55,6 +56,7 @@ type Workflow struct {
 	TTL          string        `yaml:"ttl"`
 	EffectiveTTL time.Duration `yaml:"-"`
 	Out          []Output      `yaml:"out"`
+	Secrets      []Secret      `yaml:"secrets"`
 	Repos        []Repo        `yaml:"-"`
 
 	deadLetterSet bool
@@ -187,6 +189,9 @@ func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) 
 		return nil, err
 	}
 	if err := config.resolveWorkflowNames(); err != nil {
+		return nil, err
+	}
+	if err := config.resolveSecrets(); err != nil {
 		return nil, err
 	}
 	if err := config.validateWorkflows(workflowTTL); err != nil {
