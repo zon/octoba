@@ -4,9 +4,11 @@ How [`octoba work`](commands.md#octoba-work) runs a work step.
 
 ## Step
 
-The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. It mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, and emptyDirs at `/inputs`, `/outputs`, and `/workspace`. When the config lists `repos`, it also mounts the `octoba-git` Secret at `/etc/octoba/git`. The work ConfigMap holds the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). See [Release](release.md#work-image) for the binary.
+The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. It mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, the [configured Secrets](config.md#secrets) at their destinations, and emptyDirs at `/inputs`, `/outputs`, and `/workspace`. When the config lists `repos`, it also mounts the `octoba-git` Secret at `/etc/octoba/git`. The work ConfigMap holds the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). It does not hold Secret data. See [Release](release.md#work-image) for the binary.
 
 The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The `octoba-nats` Secret contains the shared NATS credentials. See [Trust](cluster-config.md#trust).
+
+Each configured Secret mounts read-only. `octoba work` does not read it. The workflow command reads the mounted files.
 
 ## Input
 

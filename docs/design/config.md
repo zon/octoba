@@ -7,6 +7,7 @@ namespace: string       # required
 octobaNamespace: string
 image: <image>
 deadLetter: <subject | <dead-letter>> # default for every workflow
+secrets: [<secret>]      # mounts on every workflow
 repos:
 - uri: string        # required
   dir: string        # default: base name of uri
@@ -19,6 +20,7 @@ workflows:
 * `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. It is the chart's release namespace. Defaults to `octoba`. All config files must use the same value.
 * `<image>` — Defines the default container [image](#image) for each workflow
 * `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](dead-letter.md)
+* `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
 * `<repos>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
 * `<workflows>` — Maps a NATS subject pattern to a [workflow](#workflows)
 
@@ -75,6 +77,41 @@ stringData:
 
 [`octoba apply`](commands.md#octoba-apply) checks the Secret has `ssh-privatekey`. When the Secret or the key is missing, apply requires `--git-private-key`. It writes `ssh-knownhosts` when `--git-known-hosts` is set. It does not change a Secret that has `ssh-privatekey`. See [Work](work.md#repositories) for how the work step uses the credentials.
 
+## Secrets
+
+`secrets` lists Kubernetes Secrets to mount in the work container. The top-level list mounts on every workflow in the file. A workflow `secrets` list adds mounts for that workflow. When a workflow entry has the same `name` as a top-level entry, it replaces that entry. A list cannot name the same Secret twice.
+
+An entry configures one mount:
+
+```yaml
+name: string     # required
+destFile: string # mount one key at this file
+destDir: string  # mount every key at this directory
+```
+
+`name` is the Secret name. The Secret must exist in the workflow namespace. [`octoba apply`](commands.md#octoba-apply) checks it before it makes any change.
+
+`destFile` mounts one key as a file. The file base name names the Secret key, so `destFile: /run/secrets/token` mounts key `token`. `octoba apply` checks the key exists.
+
+`destDir` mounts every key in the Secret at the directory.
+
+Set only one of `destFile` and `destDir`. Without either, the Secret mounts at `/etc/octoba/secrets/<name>`. A relative destination resolves under `/workspace`. An absolute destination is used as written. Destinations must be distinct and must not replace the built-in mounts at `/etc/octoba/work.yaml`, `/etc/octoba/nats`, `/etc/octoba/git`, `/inputs`, `/outputs`, or `/workspace`. A destination cannot mount at or inside a configured [repo](#repos) directory, because the clone needs an empty directory. The mount is read-only.
+
+```yaml
+secrets:
+- name: shared
+  destDir: /etc/octoba/secrets/shared
+
+workflows:
+  orders.created:
+    command: [./run.sh]
+    secrets:
+    - name: orders-token
+      destFile: /run/secrets/orders-token
+```
+
+`octoba apply` mounts the effective list. The work ConfigMap does not hold Secret data. See [Work](work.md#step).
+
 ## Workflows
 
 An object defining an Argo Workflow that a message triggers.
@@ -84,6 +121,7 @@ name: string             # defaults to <file-name>-<subject-pattern>
 subjects: [string]       # additional subject patterns
 image: <image>           # overrides the default image
 deadLetter: <subject | <dead-letter> | null> # overrides the default
+secrets: [<secret>]      # adds to or overrides the top-level mounts
 ttl: string              # overrides the cluster workflow TTL
 command: [string]        # workflow command, required
 args: [string]           # workflow args
@@ -108,7 +146,7 @@ Octoba records an activation sequence for each subject pattern when it first app
 
 The workflow `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
 
-`octoba work` resolves the mapping at runtime. The `name`, `subjects`, `image`, `deadLetter`, and `repos` fields cannot use input mapping.
+`octoba work` resolves the mapping at runtime. The `name`, `subjects`, `image`, `deadLetter`, `secrets`, and `repos` fields cannot use input mapping.
 
 ### Output
 

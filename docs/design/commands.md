@@ -46,6 +46,8 @@ The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-stat
 
 The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the repository config. `octoba apply` searches both namespaces for existing resources. It requires the chart's `octoba-nats` Secret in each repo namespace.
 
+It merges the top-level and workflow `secrets` lists for each workflow. It checks each mounted Secret exists in the workflow namespace and, for a `destFile` mount, that the named key exists. It errors before it makes any change. See [Secrets](config.md#secrets).
+
 `octoba apply` adds the missing subjects to the stream. See [Cluster Config](cluster-config.md#stream) for the stream update rules. It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules.
 
 It records the stream creation time and each subject pattern's activation sequence in the dispatcher ConfigMap. When the stream creation time differs from the recorded value, it resets every pattern's sequence. See [Config](config.md#workflows) for the sequence rules and [Consumers](consumers.md#start-position) for the start position.
@@ -73,7 +75,7 @@ It does not delete:
 * The webhook gateway
 * The cluster ConfigMap
 * The stream update lease
-* The source Secrets and the `octoba-git` Secrets
+* The source Secrets, the `octoba-git` Secrets, and the Secrets a config mounts
 * Workflows already created
 
 It does not remove stream subjects.
