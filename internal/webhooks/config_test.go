@@ -283,6 +283,165 @@ repos:
 	}
 }
 
+func TestLoadFilters(t *testing.T) {
+	tests := []struct {
+		name      string
+		filters   string
+		want      *Filters
+		wantField string
+		contains  []string
+	}{
+		{
+			name: "valid filters",
+			filters: `    filters:
+      require:
+        - path: ref
+          values: [refs/heads/main]
+      reject:
+        - path: sender.login
+          values: ["dependabot[bot]", "renovate[bot]"]
+`,
+			want: &Filters{
+				Require: []Filter{
+					{Path: "ref", Values: []string{"refs/heads/main"}},
+				},
+				Reject: []Filter{
+					{Path: "sender.login", Values: []string{"dependabot[bot]", "renovate[bot]"}},
+				},
+			},
+		},
+		{
+			name: "omitted filters",
+			want: &Filters{},
+		},
+		{
+			name: "empty filters object",
+			filters: `    filters: {}
+`,
+			want: &Filters{},
+		},
+		{
+			name: "empty lists",
+			filters: `    filters:
+      require: []
+      reject: []
+`,
+			want: &Filters{Require: []Filter{}, Reject: []Filter{}},
+		},
+		{
+			name: "missing path",
+			filters: `    filters:
+      require:
+        - values: [refs/heads/main]
+`,
+			wantField: "repos[0].filters.require[0].path",
+			contains:  []string{"required"},
+		},
+		{
+			name: "empty path",
+			filters: `    filters:
+      require:
+        - path: ""
+          values: [refs/heads/main]
+`,
+			wantField: "repos[0].filters.require[0].path",
+			contains:  []string{"required"},
+		},
+		{
+			name: "empty path segment",
+			filters: `    filters:
+      require:
+        - path: sender..login
+          values: [dependabot]
+`,
+			wantField: "repos[0].filters.require[0].path",
+			contains:  []string{"empty segment"},
+		},
+		{
+			name: "missing values",
+			filters: `    filters:
+      require:
+        - path: ref
+`,
+			wantField: "repos[0].filters.require[0].values",
+			contains:  []string{"required"},
+		},
+		{
+			name: "empty values",
+			filters: `    filters:
+      require:
+        - path: ref
+          values: []
+`,
+			wantField: "repos[0].filters.require[0].values",
+			contains:  []string{"required"},
+		},
+		{
+			name: "empty value string",
+			filters: `    filters:
+      require:
+        - path: ref
+          values: [refs/heads/main, ""]
+`,
+			wantField: "repos[0].filters.require[0].values[1]",
+			contains:  []string{"empty"},
+		},
+		{
+			name: "invalid reject entry",
+			filters: `    filters:
+      reject:
+        - path: .sender
+          values: [bot]
+`,
+			wantField: "repos[0].filters.reject[0].path",
+			contains:  []string{"empty segment"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			contents := `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+` + tt.filters
+			path := writeConfig(t, contents)
+
+			config, err := Load(path)
+			if tt.wantField != "" {
+				if err == nil {
+					t.Fatal("Load() error = nil, want an error")
+				}
+
+				var configErr *Error
+				if !errors.As(err, &configErr) {
+					t.Fatalf("Load() error = %T %v, want *Error", err, err)
+				}
+				if configErr.File != path {
+					t.Errorf("error file = %q, want %q", configErr.File, path)
+				}
+				if configErr.Field != tt.wantField {
+					t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
+				}
+				for _, value := range tt.contains {
+					if !strings.Contains(err.Error(), value) {
+						t.Errorf("error %q does not contain %q", err, value)
+					}
+				}
+				return
+			}
+
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			if got := config.Repos[0].Filters; !reflect.DeepEqual(got, *tt.want) {
+				t.Errorf("Filters = %#v, want %#v", got, *tt.want)
+			}
+		})
+	}
+}
+
 func TestNormalizeURI(t *testing.T) {
 	tests := []struct {
 		name    string

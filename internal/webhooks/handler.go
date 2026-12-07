@@ -87,6 +87,11 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 
+	if !matchesFilters(repo.Filters, body) {
+		response.WriteHeader(http.StatusAccepted)
+		return
+	}
+
 	if err := h.publish(repo, event, body, request.Header); err != nil {
 		response.WriteHeader(http.StatusServiceUnavailable)
 		return

@@ -32,10 +32,21 @@ const (
 	chartPathEnvironment    = "OCTOBA_E2E_CHART"
 )
 
+type chartWebhookFilter struct {
+	Path   string
+	Values []string
+}
+
+type chartWebhookFilters struct {
+	Require []chartWebhookFilter
+	Reject  []chartWebhookFilter
+}
+
 type chartWebhookRepo struct {
-	URI    string
-	Secret string
-	Events []string
+	URI     string
+	Secret  string
+	Events  []string
+	Filters chartWebhookFilters
 }
 
 type chartWebhooks struct {
@@ -137,7 +148,32 @@ func webhookValues(repos []chartWebhookRepo) []any {
 		if len(repo.Events) > 0 {
 			value["events"] = stringValues(repo.Events)
 		}
+		if filters := filterValues(repo.Filters); len(filters) > 0 {
+			value["filters"] = filters
+		}
 		values = append(values, value)
+	}
+	return values
+}
+
+func filterValues(filters chartWebhookFilters) map[string]any {
+	values := map[string]any{}
+	if len(filters.Require) > 0 {
+		values["require"] = filterEntries(filters.Require)
+	}
+	if len(filters.Reject) > 0 {
+		values["reject"] = filterEntries(filters.Reject)
+	}
+	return values
+}
+
+func filterEntries(entries []chartWebhookFilter) []any {
+	values := make([]any, 0, len(entries))
+	for _, entry := range entries {
+		values = append(values, map[string]any{
+			"path":   entry.Path,
+			"values": stringValues(entry.Values),
+		})
 	}
 	return values
 }

@@ -2,6 +2,7 @@
 package webhooks
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -26,9 +27,22 @@ type TLS struct {
 
 // Repo is one repository the gateway accepts events for.
 type Repo struct {
-	URI    string   `yaml:"uri"`
-	Events []string `yaml:"events,omitempty"`
-	Secret string   `yaml:"secret"`
+	URI     string   `yaml:"uri"`
+	Events  []string `yaml:"events,omitempty"`
+	Filters Filters  `yaml:"filters,omitempty"`
+	Secret  string   `yaml:"secret"`
+}
+
+// Filters condition an event on JSON body properties.
+type Filters struct {
+	Require []Filter `yaml:"require,omitempty"`
+	Reject  []Filter `yaml:"reject,omitempty"`
+}
+
+// Filter matches a JSON body property path against values.
+type Filter struct {
+	Path   string   `yaml:"path"`
+	Values []string `yaml:"values"`
 }
 
 // Error reports the config file and field that failed validation.
@@ -130,6 +144,49 @@ func (c *Config) validateRepo(index int, seen map[string]int) error {
 	}
 	repo.Events = events
 
+	return c.validateFilters(field+".filters", repo.Filters)
+}
+
+func (c *Config) validateFilters(field string, filters Filters) error {
+	if err := c.validateFilterEntries(field+".require", filters.Require); err != nil {
+		return err
+	}
+	return c.validateFilterEntries(field+".reject", filters.Reject)
+}
+
+func (c *Config) validateFilterEntries(field string, entries []Filter) error {
+	for index := range entries {
+		if err := c.validateFilter(fmt.Sprintf("%s[%d]", field, index), &entries[index]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateFilter(field string, filter *Filter) error {
+	if err := validateFilterPath(filter.Path); err != nil {
+		return c.error(field+".path", err.Error())
+	}
+	if len(filter.Values) == 0 {
+		return c.error(field+".values", "required")
+	}
+	for index, value := range filter.Values {
+		if value == "" {
+			return c.error(fmt.Sprintf("%s.values[%d]", field, index), "value is empty")
+		}
+	}
+	return nil
+}
+
+func validateFilterPath(path string) error {
+	if path == "" {
+		return errors.New("required")
+	}
+	for _, segment := range strings.Split(path, ".") {
+		if segment == "" {
+			return fmt.Errorf("path %q has an empty segment", path)
+		}
+	}
 	return nil
 }
 

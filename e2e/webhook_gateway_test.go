@@ -69,6 +69,16 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 			URI:    webhooksE2ERepo,
 			Secret: webhooksE2ERepoSecret,
 			Events: []string{"push"},
+			Filters: chartWebhookFilters{
+				Require: []chartWebhookFilter{{
+					Path:   "ref",
+					Values: []string{"refs/heads/main"},
+				}},
+				Reject: []chartWebhookFilter{{
+					Path:   "sender.login",
+					Values: []string{"dependabot[bot]"},
+				}},
+			},
 		}},
 	})
 
@@ -94,15 +104,7 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 	url := startServicePortForward(t, ctx, octobaNamespace, webhooks.ServiceName, webhooks.ServicePort)
 
 	body := []byte(`{"repository":{"html_url":"https://github.com/zon/octoba-e2e"},"ref":"refs/heads/main"}`)
-	headers := map[string]string{
-		"X-GitHub-Event":                         "push",
-		"X-GitHub-Delivery":                      webhookGatewayE2EDelivery,
-		"X-GitHub-Hook-ID":                       "hook-1",
-		"X-GitHub-Hook-Installation-Target-ID":   "target-1",
-		"X-GitHub-Hook-Installation-Target-Type": "Repository",
-		"Content-Type":                           "application/json",
-		"User-Agent":                             "GitHub-Hookshot/e2e",
-	}
+	headers := webhookGatewayPushHeaders(webhookGatewayE2EDelivery)
 	if status := postSignedWebhook(t, url, webhookGatewayE2ESecret, body, headers); status != http.StatusAccepted {
 		t.Fatalf("webhook status = %d, want %d", status, http.StatusAccepted)
 	}
@@ -149,6 +151,43 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 	}
 	if got := string(output.Data); got != webhookGatewayE2EOutputBody {
 		t.Errorf("output data = %q, want %q", got, webhookGatewayE2EOutputBody)
+	}
+
+	before := streamMessageCount(t, jetstream, stream)
+	for _, rejected := range []struct {
+		name     string
+		delivery string
+		body     []byte
+	}{
+		{
+			name:     "off branch",
+			delivery: webhookGatewayE2EDelivery + "-off-branch",
+			body:     []byte(`{"repository":{"html_url":"https://github.com/zon/octoba-e2e"},"ref":"refs/heads/other"}`),
+		},
+		{
+			name:     "bot push",
+			delivery: webhookGatewayE2EDelivery + "-bot",
+			body:     []byte(`{"repository":{"html_url":"https://github.com/zon/octoba-e2e"},"ref":"refs/heads/main","sender":{"login":"dependabot[bot]"}}`),
+		},
+	} {
+		if status := postSignedWebhook(t, url, webhookGatewayE2ESecret, rejected.body, webhookGatewayPushHeaders(rejected.delivery)); status != http.StatusAccepted {
+			t.Errorf("%s webhook status = %d, want %d", rejected.name, status, http.StatusAccepted)
+		}
+	}
+	if after := streamMessageCount(t, jetstream, stream); after != before {
+		t.Errorf("stream messages after filtered pushes = %d, want %d", after, before)
+	}
+}
+
+func webhookGatewayPushHeaders(delivery string) map[string]string {
+	return map[string]string{
+		"X-GitHub-Event":                         "push",
+		"X-GitHub-Delivery":                      delivery,
+		"X-GitHub-Hook-ID":                       "hook-1",
+		"X-GitHub-Hook-Installation-Target-ID":   "target-1",
+		"X-GitHub-Hook-Installation-Target-Type": "Repository",
+		"Content-Type":                           "application/json",
+		"User-Agent":                             "GitHub-Hookshot/e2e",
 	}
 }
 
