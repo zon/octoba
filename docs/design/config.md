@@ -136,6 +136,7 @@ image: <image>           # overrides the default image
 deadLetter: <subject | <dead-letter> | null> # overrides the default
 secrets: [<secret>]      # adds to or overrides the top-level mounts
 ttl: string              # overrides the cluster workflow TTL
+mutex: string            # serializes workflows that share this name
 command: [string]        # workflow command, required
 args: [string]           # workflow args
 out: [string | <output>] # output subjects or objects
@@ -146,6 +147,8 @@ out: [string | <output>] # output subjects or objects
 The default is the normalized `<file-name>-<subject-pattern>`. `<file-name>` is the config file name minus its extension. When the default exceeds 63 characters, Octoba truncates the normalized name to leave room for a short hash and appends a hash of the raw `<file-name>:<subject-pattern>`.
 
 `ttl` sets how long Octoba keeps a finished Workflow. It uses a duration, for example `72h`. It defaults to `limits.workflowTTL` in the [cluster config](cluster-config.md#limits). See [Argo Workflows](argo.md#workflows).
+
+`mutex` serializes Workflows that use the same value in the same namespace. Argo runs one of them at a time and queues the rest in creation order. It must be a DNS label and cannot use input mapping. Without it, the Workflow has no mutex.
 
 `subjects` lists additional subject patterns that trigger the workflow. `octoba apply` adds the mapped subject pattern to this list and removes repeats.
 

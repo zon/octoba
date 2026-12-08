@@ -72,10 +72,21 @@ type WorkflowTemplate struct {
 
 // WorkflowTemplateSpec holds the rendered workflow settings.
 type WorkflowTemplateSpec struct {
-	Arguments   *Arguments   `json:"arguments,omitempty"`
-	Entrypoint  string       `json:"entrypoint,omitempty"`
-	TTLStrategy *TTLStrategy `json:"ttlStrategy,omitempty"`
-	Templates   []Template   `json:"templates,omitempty"`
+	Arguments       *Arguments       `json:"arguments,omitempty"`
+	Entrypoint      string           `json:"entrypoint,omitempty"`
+	Synchronization *Synchronization `json:"synchronization,omitempty"`
+	TTLStrategy     *TTLStrategy     `json:"ttlStrategy,omitempty"`
+	Templates       []Template       `json:"templates,omitempty"`
+}
+
+// Synchronization holds the Argo locks a workflow takes before it runs.
+type Synchronization struct {
+	Mutexes []Mutex `json:"mutexes,omitempty"`
+}
+
+// Mutex holds one Argo mutex lock.
+type Mutex struct {
+	Name string `json:"name,omitempty"`
 }
 
 // Arguments holds workflow argument parameters.
@@ -196,8 +207,9 @@ func RenderWorkflowTemplate(
 			Annotations: ResourceAnnotations(identity),
 		},
 		Spec: WorkflowTemplateSpec{
-			Arguments:  &Arguments{Parameters: workParameters()},
-			Entrypoint: "main",
+			Arguments:       &Arguments{Parameters: workParameters()},
+			Entrypoint:      "main",
+			Synchronization: workflowSynchronization(workflow),
 			TTLStrategy: &TTLStrategy{
 				SecondsAfterCompletion: &ttlSeconds,
 			},
@@ -413,6 +425,13 @@ func workArguments() []string {
 		"{{inputs.parameters.name}}",
 		"{{retries}}",
 	}
+}
+
+func workflowSynchronization(workflow *config.Workflow) *Synchronization {
+	if workflow.Mutex == nil {
+		return nil
+	}
+	return &Synchronization{Mutexes: []Mutex{{Name: *workflow.Mutex}}}
 }
 
 func retryLimit(deadLetter *config.DeadLetter) *intstr.IntOrString {

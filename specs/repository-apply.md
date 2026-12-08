@@ -278,6 +278,8 @@ A WorkflowTemplate SHALL run one container with the workflow image. The containe
 
 It SHALL set the retry limit to one less than the workflow's dead-letter `attempts`. A workflow without a dead letter MUST run once. It SHALL set `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`.
 
+When the workflow sets `mutex`, the WorkflowTemplate SHALL set `synchronization.mutexes` to that name. Otherwise it SHALL omit `synchronization`.
+
 The work ConfigMap SHALL hold the workflow command, arguments, repo list, outputs, dead-letter subject and attempts, and output file settings the work step needs. The repo list SHALL hold each repo's `githubInstallationId` when set. The ConfigMap MUST NOT hold Secret data. The `octoba-nats` Secret SHALL be the chart's copy of the cluster config Secret.
 
 #### Scenario: Template runs and mounts the work step
@@ -329,6 +331,18 @@ The work ConfigMap SHALL hold the workflow command, arguments, repo list, output
 - GIVEN a workflow without a dead letter
 - WHEN the WorkflowTemplate is read
 - THEN its retry limit is 0
+
+#### Scenario: Workflow mutex
+
+- GIVEN a workflow with `mutex: orders-deploy`
+- WHEN the WorkflowTemplate is read
+- THEN `synchronization.mutexes` holds `orders-deploy`
+
+#### Scenario: No workflow mutex
+
+- GIVEN a workflow without `mutex`
+- WHEN the WorkflowTemplate is read
+- THEN it has no `synchronization`
 
 #### Scenario: Work ConfigMap contents
 

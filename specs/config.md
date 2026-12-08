@@ -236,6 +236,30 @@ A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl
 - AND a workflow without `ttl` uses `limits.workflowTTL`
 - AND a value that is not a duration is rejected
 
+### Requirement: Workflow Mutex
+
+A workflow MAY set `mutex` to a DNS label. It MUST NOT use input mapping. Without `mutex`, the workflow MUST have no mutex.
+
+Workflows that use the same mutex in one namespace MUST run one at a time. See [Argo Synchronization](https://argo-workflows.readthedocs.io/en/latest/synchronization/).
+
+#### Scenario: Workflow mutex
+
+- GIVEN a workflow with `mutex: orders-deploy`
+- WHEN the config is validated
+- THEN the workflow uses the mutex `orders-deploy`
+
+#### Scenario: No mutex
+
+- GIVEN a workflow without `mutex`
+- WHEN the config is validated
+- THEN the workflow has no mutex
+
+#### Scenario: Invalid mutex
+
+- GIVEN a workflow whose `mutex` is empty, is not a DNS label, or uses input mapping
+- WHEN the config is validated
+- THEN the command reports an error naming the workflow and `mutex`
+
 ### Requirement: Secret Mounts
 
 A config file MAY set `secrets` at the top level and on a workflow. A top-level entry SHALL mount on every workflow in the file. A workflow entry SHALL add to the top-level entries. When a workflow entry and a top-level entry have the same `name`, the workflow entry SHALL replace the top-level entry. A list MUST NOT name the same Secret twice.

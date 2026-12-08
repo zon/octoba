@@ -54,6 +54,11 @@ func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) err
 	if err := validateDeadLetterMappings(workflow.DeadLetter, file, field("deadLetter")); err != nil {
 		return err
 	}
+	if workflow.Mutex != nil {
+		if err := validateDisallowedInputMapping(file, field("mutex"), *workflow.Mutex); err != nil {
+			return err
+		}
+	}
 	if err := validateSecretMappings(workflow.Secrets, file, field("secrets")); err != nil {
 		return err
 	}

@@ -28,6 +28,8 @@ The template mounts the work ConfigMap, the `octoba-nats` Secret, the effective 
 
 It sets `ttlStrategy.secondsAfterCompletion` from the workflow `ttl` or `limits.workflowTTL`. Deleting the Workflow removes its pods.
 
+When the workflow sets `mutex`, the template sets `synchronization.mutexes` to that name. Argo runs one Workflow with the same mutex and namespace at a time. See [Argo Synchronization](https://argo-workflows.readthedocs.io/en/latest/synchronization/).
+
 Argo may delete a Workflow before its source message leaves the stream. A replay then creates a new Workflow and reruns the step. See [Work](work.md#output) for output dedupe.
 
 ## Work

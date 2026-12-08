@@ -125,6 +125,54 @@ workflows:
 	if !hasEnv(step.Container, "NATS_SECRET", NATSSecretName) {
 		t.Errorf("work container NATS Secret = %v, want %q", step.Container.Env, NATSSecretName)
 	}
+	if template.Spec.Synchronization != nil {
+		t.Errorf("synchronization = %#v, want none", template.Spec.Synchronization)
+	}
+}
+
+func TestRenderWorkflowTemplateMutex(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+    mutex: orders-deploy
+`)
+
+	template, err := RenderWorkflowTemplate(
+		cfg.Namespace,
+		cfg.Workflows["orders.created"],
+		renderTestIdentity(),
+		cfg.Name,
+		renderTestClusterConfig(),
+	)
+	if err != nil {
+		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
+	}
+
+	data, err := json.Marshal(template)
+	if err != nil {
+		t.Fatalf("marshal WorkflowTemplate: %v", err)
+	}
+	var rendered struct {
+		Spec struct {
+			Synchronization struct {
+				Mutexes []struct {
+					Name string `json:"name"`
+				} `json:"mutexes"`
+			} `json:"synchronization"`
+		} `json:"spec"`
+	}
+	if err := json.Unmarshal(data, &rendered); err != nil {
+		t.Fatalf("unmarshal WorkflowTemplate: %v", err)
+	}
+
+	mutexes := rendered.Spec.Synchronization.Mutexes
+	if len(mutexes) != 1 || mutexes[0].Name != "orders-deploy" {
+		t.Errorf("synchronization.mutexes = %#v, want orders-deploy", mutexes)
+	}
 }
 
 func TestRenderWorkflowTemplateMountsGitCredentials(t *testing.T) {

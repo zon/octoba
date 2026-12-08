@@ -12,6 +12,7 @@ import (
 
 	"github.com/zon/octoba/internal/subjects"
 	"go.yaml.in/yaml/v3"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // DefaultOctobaNamespace is used when a config file does not set octobaNamespace.
@@ -54,6 +55,7 @@ type Workflow struct {
 	Image        *Image        `yaml:"image"`
 	DeadLetter   *DeadLetter   `yaml:"deadLetter"`
 	TTL          string        `yaml:"ttl"`
+	Mutex        *string       `yaml:"mutex"`
 	EffectiveTTL time.Duration `yaml:"-"`
 	Out          []Output      `yaml:"out"`
 	Secrets      []Secret      `yaml:"secrets"`
@@ -270,6 +272,10 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 	}
 	workflow.EffectiveTTL = ttl
 
+	if err := validateWorkflowMutex(workflow.Mutex, c.File, field("mutex")); err != nil {
+		return err
+	}
+
 	if err := c.validateWorkflowDeadLetter(pattern, workflow); err != nil {
 		return err
 	}
@@ -294,6 +300,20 @@ func workflowTTLValue(value string, clusterTTL time.Duration) (time.Duration, er
 		return 0, fmt.Errorf("invalid duration %q", value)
 	}
 	return ttl, nil
+}
+
+func validateWorkflowMutex(mutex *string, file, field string) error {
+	if mutex == nil {
+		return nil
+	}
+	if errs := validation.IsDNS1123Label(*mutex); len(errs) > 0 {
+		return &Error{
+			File:    file,
+			Field:   field,
+			Message: fmt.Sprintf("invalid mutex name %q: %s", *mutex, errs[0]),
+		}
+	}
+	return nil
 }
 
 func (c *Config) resolveWorkflowNames() error {

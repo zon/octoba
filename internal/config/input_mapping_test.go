@@ -133,6 +133,15 @@ workflows:
 			wantField: "workflows.orders.created.deadLetter.subject",
 		},
 		{
+			name: "workflow mutex",
+			config: `workflows:
+  orders.created:
+    command: [run]
+    mutex: "{{subject}}"
+`,
+			wantField: "workflows.orders.created.mutex",
+		},
+		{
 			name: "repo uri",
 			config: `repos:
   - uri: "github.com/zon/{{subject}}"
