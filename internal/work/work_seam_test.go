@@ -16,6 +16,7 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/bootstrap"
+	"github.com/zon/octoba/internal/config"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -204,6 +205,187 @@ func TestRunCommandFailureExitsOne(t *testing.T) {
 	}
 	if runner.calls != 1 {
 		t.Errorf("runner calls = %d, want 1", runner.calls)
+	}
+}
+
+func TestRunCommandAuthentication(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name     string
+		repos    string
+		token    string
+		wantEnv  map[string]string
+		wantMint bool
+	}{
+		{
+			name:  "github.com token",
+			repos: "  - uri: https://github.com/zon/octoba\n    githubInstallationId: \"1\"\n",
+			token: "command-installation-token",
+			wantEnv: map[string]string{
+				"GH_TOKEN":            "command-installation-token",
+				"GH_HOST":             "",
+				"GH_ENTERPRISE_TOKEN": "",
+			},
+			wantMint: true,
+		},
+		{
+			name:  "enterprise host",
+			repos: "  - uri: https://github.example.com/zon/octoba\n    githubInstallationId: \"1\"\n",
+			token: "enterprise-installation-token",
+			wantEnv: map[string]string{
+				"GH_TOKEN":            "",
+				"GH_HOST":             "github.example.com",
+				"GH_ENTERPRISE_TOKEN": "enterprise-installation-token",
+			},
+			wantMint: true,
+		},
+		{
+			name:  "ssh only",
+			repos: "  - uri: github.com/zon/octoba\n",
+			token: "unused-token",
+			wantEnv: map[string]string{
+				"GH_TOKEN":            "",
+				"GH_HOST":             "",
+				"GH_ENTERPRISE_TOKEN": "",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tokens := &fakeTokenSource{token: tt.token}
+			runner := &fakeRunner{}
+			files := newFakeFilesystem()
+			gitDir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(gitDir, GitPrivateKeyFile), []byte("key"), 0o600); err != nil {
+				t.Fatalf("write private key: %v", err)
+			}
+
+			err := Run(context.Background(), Args{
+				Stream:   "octoba",
+				Epoch:    created.Format(time.RFC3339),
+				Sequence: 42,
+				Subject:  "orders.created",
+			}, Runtime{
+				ConfigPath:   writeConfig(t, "command: [gh, repo, view]\nrepos:\n"+tt.repos+"attempts: 1\n"),
+				InputDir:     "/inputs",
+				WorkspaceDir: t.TempDir(),
+				GitDir:       gitDir,
+				Getenv:       workEnvironment(),
+				Environ: func() []string {
+					return []string{
+						"GH_TOKEN=stale",
+						"GH_HOST=stale",
+						"GH_ENTERPRISE_TOKEN=stale",
+						"KEEP=value",
+					}
+				},
+				Filesystem: files,
+				JetStream: &fakeJetStream{
+					message: &nats.RawStreamMsg{Data: []byte(`{}`)},
+					info:    &nats.StreamInfo{Created: created},
+				},
+				Clock:      fakeClock{now: created},
+				Cloner:     &fakeCloner{},
+				Tokens:     tokens,
+				Runner:     runner,
+				Executable: "/usr/local/bin/octoba",
+				Secret:     &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+			})
+			if err != nil {
+				t.Fatalf("Run() error = %v", err)
+			}
+
+			if len(runner.commands) != 1 {
+				t.Fatalf("commands = %d, want one", len(runner.commands))
+			}
+			command := runner.commands[0]
+			for name, want := range tt.wantEnv {
+				if got := environmentValue(command.Env, name); got != want {
+					t.Errorf("%s = %q, want %q", name, got, want)
+				}
+			}
+			if got := environmentValue(command.Env, "KEEP"); got != "value" {
+				t.Errorf("KEEP = %q, want value", got)
+			}
+
+			if tt.wantMint {
+				if len(tokens.repos) != 2 {
+					t.Errorf("token repos = %+v, want the clone and command to share one token source", tokens.repos)
+				}
+			} else if len(tokens.repos) != 0 {
+				t.Errorf("token repos = %+v, want none for SSH only", tokens.repos)
+			}
+
+			if strings.Contains(strings.Join(command.Args, " "), tt.token) {
+				t.Errorf("command args = %v, want no token", command.Args)
+			}
+			for path, data := range files.files {
+				if strings.Contains(string(data), tt.token) {
+					t.Errorf("file %q holds the installation token", path)
+				}
+			}
+		})
+	}
+}
+
+func TestRunCommandTokenFailureExitsOneWithoutCommandOrOutput(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	tokens := &failingCommandTokenSource{
+		token: "clone-installation-token",
+		err:   errors.New("token exchange failed"),
+	}
+	runner := &fakeRunner{}
+	publisher := &fakePublisher{}
+
+	err := Run(context.Background(), Args{
+		Stream:   "octoba",
+		Epoch:    created.Format(time.RFC3339),
+		Sequence: 42,
+		Subject:  "orders.created",
+	}, Runtime{
+		ConfigPath: writeConfig(t, `
+command: [gh, repo, view]
+repos:
+  - uri: https://github.com/zon/octoba
+    githubInstallationId: "1"
+attempts: 1
+`),
+		InputDir:     "/inputs",
+		WorkspaceDir: t.TempDir(),
+		GitDir:       t.TempDir(),
+		Getenv:       workEnvironment(),
+		Filesystem:   newFakeFilesystem(),
+		JetStream: &fakeJetStream{
+			message: &nats.RawStreamMsg{Data: []byte(`{}`)},
+			info:    &nats.StreamInfo{Created: created},
+		},
+		Clock:      fakeClock{now: created},
+		Cloner:     &fakeCloner{},
+		Tokens:     tokens,
+		Runner:     runner,
+		Publisher:  publisher,
+		Executable: "/usr/local/bin/octoba",
+		Secret:     &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a command token failure")
+	}
+	if code := ExitCode(err); code != 1 {
+		t.Errorf("ExitCode() = %d, want 1", code)
+	}
+	if !strings.Contains(err.Error(), "token exchange failed") {
+		t.Errorf("error = %q, want the token failure", err)
+	}
+	if tokens.calls != 2 {
+		t.Errorf("token calls = %d, want the clone and command mint", tokens.calls)
+	}
+	if runner.calls != 0 {
+		t.Errorf("runner calls = %d, want no command", runner.calls)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want no output", publisher.publishes)
 	}
 }
 
@@ -467,4 +649,18 @@ func (f *fakeRunner) Run(ctx context.Context, command Command) error {
 		return f.run(ctx, command)
 	}
 	return f.err
+}
+
+type failingCommandTokenSource struct {
+	token string
+	err   error
+	calls int
+}
+
+func (f *failingCommandTokenSource) Token(_ context.Context, _ config.Repo) (string, error) {
+	f.calls++
+	if f.calls > 1 {
+		return "", f.err
+	}
+	return f.token, nil
 }
