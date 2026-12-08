@@ -25,6 +25,15 @@ const (
 	defaultApplyPoll    = 500 * time.Millisecond
 )
 
+// finalReadyReasons are the controller reasons apply does not wait on.
+var finalReadyReasons = map[string]struct{}{
+	"Invalid":               {},
+	"MissingSecret":         {},
+	"StreamRejectedSubject": {},
+	"NameConflict":          {},
+	"NamespaceNotAllowed":   {},
+}
+
 var octobaConfigResource = schema.GroupVersionResource{
 	Group:    "octoba.io",
 	Version:  "v1alpha1",
@@ -402,6 +411,9 @@ func waitForReady(ctx context.Context, runtime OctobaApplyRuntime, applied *Octo
 		if configReady(current, generation) {
 			return nil
 		}
+		if condition, ok := configFinal(current, generation); ok {
+			return readyFinalError(name, namespace, condition)
+		}
 
 		select {
 		case <-ctx.Done():
@@ -423,6 +435,36 @@ func configReady(cfg *OctobaConfig, generation int64) bool {
 		}
 	}
 	return false
+}
+
+func configFinal(cfg *OctobaConfig, generation int64) (OctobaCondition, bool) {
+	if cfg == nil {
+		return OctobaCondition{}, false
+	}
+	condition, ok := readyCondition(cfg)
+	if !ok || condition.Status != "False" {
+		return OctobaCondition{}, false
+	}
+	if observed := cfg.Status.ObservedGeneration; observed != 0 && observed < generation {
+		return OctobaCondition{}, false
+	}
+	if observed := condition.ObservedGeneration; observed != 0 && observed < generation {
+		return OctobaCondition{}, false
+	}
+	if _, ok := finalReadyReasons[condition.Reason]; !ok {
+		return OctobaCondition{}, false
+	}
+	return condition, true
+}
+
+func readyFinalError(name, namespace string, condition OctobaCondition) error {
+	return fmt.Errorf(
+		"wait for OctobaConfig %q in namespace %q: Ready=False reason %q: %s",
+		name,
+		namespace,
+		condition.Reason,
+		condition.Message,
+	)
 }
 
 func readyTimeoutError(name, namespace string, cfg *OctobaConfig) error {

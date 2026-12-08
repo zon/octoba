@@ -142,7 +142,7 @@ workflows:
 	store := &octobaApplyRecordingStore{
 		client: client,
 		statuses: []*OctobaConfig{
-			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", "MissingSecret"),
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", "ConsumerFailed"),
 		},
 	}
 
@@ -158,10 +158,132 @@ workflows:
 	if err == nil {
 		t.Fatal("ApplyOctobaConfig() error = nil, want a timeout")
 	}
-	for _, part := range []string{"MissingSecret", "Ready=False"} {
+	for _, part := range []string{"timed out", "ConsumerFailed", "Ready=False"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error = %q, want it to contain %q", err, part)
 		}
+	}
+}
+
+func TestApplyOctobaConfigFailsOnFinalReadyReason(t *testing.T) {
+	reasons := []string{
+		"Invalid",
+		"MissingSecret",
+		"StreamRejectedSubject",
+		"NameConflict",
+		"NamespaceNotAllowed",
+	}
+	for _, reason := range reasons {
+		t.Run(reason, func(t *testing.T) {
+			cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+			client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+			status := octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", reason)
+			status.Status.Conditions[0].Message = "the controller reported a final problem"
+			store := &octobaApplyRecordingStore{
+				client:   client,
+				statuses: []*OctobaConfig{status},
+			}
+
+			err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+				Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+				Identity: renderTestIdentity(),
+			}, OctobaApplyRuntime{
+				Client:       client,
+				Configs:      store,
+				Timeout:      time.Second,
+				PollInterval: time.Millisecond,
+			})
+			if err == nil {
+				t.Fatal("ApplyOctobaConfig() error = nil, want a final problem")
+			}
+			if strings.Contains(err.Error(), "timed out") {
+				t.Errorf("error = %q, want a final problem instead of a timeout", err)
+			}
+			for _, part := range []string{reason, "Ready=False", "the controller reported a final problem"} {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
+			}
+			if store.gets != 1 {
+				t.Errorf("Get calls = %d, want 1 before the final problem stops the wait", store.gets)
+			}
+		})
+	}
+}
+
+func TestApplyOctobaConfigWaitsOnTransientReadyReason(t *testing.T) {
+	for _, reason := range []string{"StreamEpochChanged", "ConsumerFailed"} {
+		t.Run(reason, func(t *testing.T) {
+			cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+			client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+			store := &octobaApplyRecordingStore{
+				client: client,
+				statuses: []*OctobaConfig{
+					octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", reason),
+					octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "True", "Reconciled"),
+				},
+			}
+
+			err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+				Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+				Identity: renderTestIdentity(),
+			}, OctobaApplyRuntime{
+				Client:       client,
+				Configs:      store,
+				Timeout:      time.Second,
+				PollInterval: time.Millisecond,
+			})
+			if err != nil {
+				t.Fatalf("ApplyOctobaConfig() error = %v", err)
+			}
+			if store.gets != 2 {
+				t.Errorf("Get calls = %d, want 2", store.gets)
+			}
+		})
+	}
+}
+
+func TestApplyOctobaConfigIgnoresFinalConditionForOlderGeneration(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{
+		client:          client,
+		applyGeneration: 2,
+		statuses: []*OctobaConfig{
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", "MissingSecret"),
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 2, "True", "Reconciled"),
+		},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:       client,
+		Configs:      store,
+		Timeout:      time.Second,
+		PollInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+	if store.gets != 2 {
+		t.Errorf("Get calls = %d, want 2", store.gets)
 	}
 }
 
