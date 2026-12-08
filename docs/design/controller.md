@@ -64,7 +64,7 @@ The controller ServiceAccount can:
 * create, get, update, and delete WorkflowTemplates, work ConfigMaps, and owned Secrets in repository namespaces
 * create and get Workflows in repository namespaces
 * get, create, update, and delete Leases in the Octoba namespace
-* read ConfigMaps and Secrets in the Octoba namespace and repository namespaces
+* read ConfigMaps, RoleBindings, and Secrets in the Octoba namespace and repository namespaces
 
 The NATS credential needs stream read, stream info, stream update, consumer management, and dead-letter publish. See [Trust](cluster-config.md#trust).
 
