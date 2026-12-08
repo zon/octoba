@@ -34,6 +34,7 @@ type Config struct {
 	Namespace       string               `yaml:"namespace"`
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
+	Model           string               `yaml:"model"`
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
@@ -48,18 +49,20 @@ type Image struct {
 
 // Workflow is one subject pattern mapped to a workflow.
 type Workflow struct {
-	Name         string        `yaml:"name"`
-	Subjects     []string      `yaml:"subjects"`
-	Command      []string      `yaml:"command"`
-	Args         []string      `yaml:"args"`
-	Image        *Image        `yaml:"image"`
-	DeadLetter   *DeadLetter   `yaml:"deadLetter"`
-	TTL          string        `yaml:"ttl"`
-	Mutex        *string       `yaml:"mutex"`
-	EffectiveTTL time.Duration `yaml:"-"`
-	Out          []Output      `yaml:"out"`
-	Secrets      []Secret      `yaml:"secrets"`
-	Repos        []Repo        `yaml:"-"`
+	Name           string        `yaml:"name"`
+	Subjects       []string      `yaml:"subjects"`
+	Command        []string      `yaml:"command"`
+	Args           []string      `yaml:"args"`
+	Image          *Image        `yaml:"image"`
+	Model          string        `yaml:"model"`
+	DeadLetter     *DeadLetter   `yaml:"deadLetter"`
+	TTL            string        `yaml:"ttl"`
+	Mutex          *string       `yaml:"mutex"`
+	EffectiveTTL   time.Duration `yaml:"-"`
+	EffectiveModel string        `yaml:"-"`
+	Out            []Output      `yaml:"out"`
+	Secrets        []Secret      `yaml:"secrets"`
+	Repos          []Repo        `yaml:"-"`
 
 	deadLetterSet bool
 }
@@ -191,6 +194,9 @@ func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) 
 		return nil, err
 	}
 	if err := config.resolveWorkflowNames(); err != nil {
+		return nil, err
+	}
+	if err := config.resolveModels(); err != nil {
 		return nil, err
 	}
 	if err := config.resolveSecrets(); err != nil {
