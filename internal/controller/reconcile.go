@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/zon/octoba/internal/apply"
+	"k8s.io/client-go/dynamic"
 	typedcoordv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 )
 
@@ -58,6 +59,11 @@ type Reconciler struct {
 	Consumers    ConsumerClient
 	Leases       typedcoordv1.LeaseInterface
 	LeaseOptions apply.StreamLeaseOptions
+	Configs      any
+	ConfigStore  any
+	Finalizers   any
+	Finalizer    any
+	Dynamic      dynamic.Interface
 }
 
 // Reconcile renders one config and creates, updates, or deletes its generated
@@ -65,6 +71,9 @@ type Reconciler struct {
 func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (reconcileErr error) {
 	if cfg == nil {
 		return fmt.Errorf("reconcile OctobaConfig: config is nil")
+	}
+	if cfg.DeletionTimestamp != nil {
+		return r.finalize(ctx, cfg)
 	}
 	if r.Resources == nil {
 		return fmt.Errorf("reconcile OctobaConfig %q: resource store is nil", cfg.Name)
@@ -86,6 +95,10 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 			reconcileErr = errors.Join(reconcileErr, err)
 		}
 	}()
+
+	if err := r.ensureFinalizer(ctx, cfg); err != nil {
+		return err
+	}
 
 	previous := consumerStatusOf(cfg)
 	if err := validateNamespace(cfg, r.Cluster); err != nil {

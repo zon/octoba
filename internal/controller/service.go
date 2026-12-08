@@ -166,6 +166,8 @@ func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
 		Consumers:    consumers,
 		Leases:       c.Leases,
 		LeaseOptions: c.LeaseOptions,
+		Configs:      apply.NewOctobaConfigStore(c.Dynamic),
+		Dynamic:      c.Dynamic,
 	}
 	if reconciler.Leases == nil {
 		reconciler.Leases = c.Kubernetes.CoordinationV1().Leases(c.Namespace)
