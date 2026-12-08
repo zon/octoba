@@ -10,11 +10,9 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
-	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/dispatcher"
 	"github.com/zon/octoba/internal/repository"
 	"github.com/zon/octoba/internal/subjects"
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -72,9 +70,17 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 		"--repo", dispatchE2ERepo,
 	)...)
 
-	dispatcherName := apply.RenderDispatcherConfigMapName(identity.Identifier, dispatchE2EConfig)
-	stateName := apply.RenderStateConfigMapName(identity.Identifier, dispatchE2EConfig)
-	consumerName := apply.RenderConsumerName(identity.Identifier, dispatchE2EConfig)
+	initialStatus, err := waitForOctobaConfigStatus(
+		ctx,
+		e2eCluster.dynamic,
+		octobaNamespace,
+		identity.Identifier,
+		dispatchWorkflowTimeout,
+	)
+	if err != nil {
+		t.Fatalf("wait for initial OctobaConfig status: %v", err)
+	}
+	consumerName := initialStatus.Consumer
 
 	connection := server.connect(t)
 	jetstream, err := connection.JetStream()
@@ -85,14 +91,6 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 	if _, err := waitForConsumer(ctx, jetstream, stream, consumerName, dispatchWorkflowTimeout); err != nil {
 		t.Fatalf("wait for initial consumer: %v", err)
 	}
-	dispatcherConfigMap, err := e2eCluster.client.CoreV1().ConfigMaps(octobaNamespace).Get(ctx, dispatcherName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher ConfigMap %q: %v", dispatcherName, err)
-	}
-	initialState, err := apply.ReadDispatcherState(dispatcherConfigMap)
-	if err != nil {
-		t.Fatalf("read dispatcher ConfigMap %q: %v", dispatcherName, err)
-	}
 
 	runOctoba(t, root, repositoryApplyTimeout, withContext(
 		"delete",
@@ -102,8 +100,7 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 	if err := waitForConsumerMissing(ctx, jetstream, stream, consumerName, repositoryApplyTimeout); err != nil {
 		t.Fatalf("wait for consumer deletion: %v", err)
 	}
-	assertConfigMapMissing(t, ctx, octobaNamespace, stateName)
-	assertConfigMapMissing(t, ctx, octobaNamespace, dispatcherName)
+	assertOctobaConfigMissing(t, ctx, octobaNamespace, identity.Identifier)
 
 	sourceSubject := stream + dispatchE2ESourceSuffix
 	unmatched, err := jetstream.PublishMsg(&nats.Msg{
@@ -114,7 +111,7 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 	if err != nil {
 		t.Fatalf("publish source message after delete: %v", err)
 	}
-	deletedWorkflow := dispatcher.WorkflowName(dispatchE2EWorkflow, stream, initialState.Epoch, unmatched.Sequence)
+	deletedWorkflow := dispatcher.WorkflowName(dispatchE2EWorkflow, stream, initialStatus.Epoch, unmatched.Sequence)
 	if err := assertNoWorkflow(ctx, e2eCluster.dynamic, workflowNamespace, deletedWorkflow, deleteReplayNoWorkflowWindow); err != nil {
 		t.Fatalf("Workflow after delete: %v", err)
 	}
@@ -124,16 +121,18 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 		"--repo", dispatchE2ERepo,
 	)...)
 
-	if _, err := waitForConsumer(ctx, jetstream, stream, consumerName, dispatchWorkflowTimeout); err != nil {
+	reappliedStatus, err := waitForOctobaConfigStatus(
+		ctx,
+		e2eCluster.dynamic,
+		octobaNamespace,
+		identity.Identifier,
+		dispatchWorkflowTimeout,
+	)
+	if err != nil {
+		t.Fatalf("wait for re-applied OctobaConfig status: %v", err)
+	}
+	if _, err := waitForConsumer(ctx, jetstream, stream, reappliedStatus.Consumer, dispatchWorkflowTimeout); err != nil {
 		t.Fatalf("wait for re-applied consumer: %v", err)
-	}
-	reappliedConfigMap, err := e2eCluster.client.CoreV1().ConfigMaps(octobaNamespace).Get(ctx, dispatcherName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get re-applied dispatcher ConfigMap %q: %v", dispatcherName, err)
-	}
-	reappliedState, err := apply.ReadDispatcherState(reappliedConfigMap)
-	if err != nil {
-		t.Fatalf("read re-applied dispatcher ConfigMap %q: %v", dispatcherName, err)
 	}
 
 	source, err := jetstream.PublishMsg(&nats.Msg{
@@ -145,7 +144,7 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 		t.Fatalf("publish source message for replay: %v", err)
 	}
 
-	workflowName := dispatcher.WorkflowName(dispatchE2EWorkflow, stream, reappliedState.Epoch, source.Sequence)
+	workflowName := dispatcher.WorkflowName(dispatchE2EWorkflow, stream, reappliedStatus.Epoch, source.Sequence)
 	workflow, err := waitForWorkflow(ctx, e2eCluster.dynamic, workflowNamespace, workflowName, dispatchWorkflowTimeout)
 	if err != nil {
 		t.Fatalf("wait for initial replay Workflow: %v", err)
@@ -167,33 +166,39 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 		t.Fatalf("wait for Workflow deletion: %v", err)
 	}
 
-	if err := jetstream.DeleteConsumer(stream, consumerName); err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {
-		t.Fatalf("delete consumer %q: %v", consumerName, err)
+	if err := jetstream.DeleteConsumer(stream, reappliedStatus.Consumer); err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {
+		t.Fatalf("delete consumer %q: %v", reappliedStatus.Consumer, err)
 	}
-	if err := e2eCluster.client.CoreV1().ConfigMaps(octobaNamespace).Delete(ctx, stateName, metav1.DeleteOptions{}); err != nil {
-		t.Fatalf("delete state ConfigMap %q: %v", stateName, err)
-	}
-	touchConfigMap(t, ctx, octobaNamespace, dispatcherName)
+	touchOctobaConfig(t, ctx, octobaNamespace, identity.Identifier)
 
-	earliest := earliestActivation(reappliedState.Sequences)
-	recreatedConsumer, err := waitForConsumer(ctx, jetstream, stream, consumerName, dispatchWorkflowTimeout)
+	earliest := earliestActivation(reappliedStatus.Patterns)
+	if reappliedStatus.Resume != earliest {
+		t.Errorf("re-applied status resume = %d, want earliest activation %d", reappliedStatus.Resume, earliest)
+	}
+	recreatedConsumer, err := waitForConsumer(ctx, jetstream, stream, reappliedStatus.Consumer, dispatchWorkflowTimeout)
 	if err != nil {
 		t.Fatalf("wait for recreated consumer: %v", err)
 	}
-	if recreatedConsumer.Config.OptStartSeq != earliest {
-		t.Errorf("recreated consumer start sequence = %d, want earliest activation %d", recreatedConsumer.Config.OptStartSeq, earliest)
+	if recreatedConsumer.Config.OptStartSeq != reappliedStatus.Resume {
+		t.Errorf(
+			"recreated consumer start sequence = %d, want status resume %d",
+			recreatedConsumer.Config.OptStartSeq,
+			reappliedStatus.Resume,
+		)
 	}
 
-	recreatedStateConfigMap, err := waitForStateConfigMap(ctx, octobaNamespace, stateName, dispatchWorkflowTimeout)
+	recreatedStatus, err := waitForOctobaConfigStatus(
+		ctx,
+		e2eCluster.dynamic,
+		octobaNamespace,
+		identity.Identifier,
+		dispatchWorkflowTimeout,
+	)
 	if err != nil {
-		t.Fatalf("wait for recreated state ConfigMap: %v", err)
+		t.Fatalf("wait for recreated OctobaConfig status: %v", err)
 	}
-	recreatedState, err := dispatcher.ReadStateConfigMap(recreatedStateConfigMap)
-	if err != nil {
-		t.Fatalf("read recreated state ConfigMap: %v", err)
-	}
-	if recreatedState.Resume != earliest {
-		t.Errorf("recreated state resume = %d, want earliest activation %d", recreatedState.Resume, earliest)
+	if recreatedStatus.Resume != earliest {
+		t.Errorf("recreated status resume = %d, want earliest activation %d", recreatedStatus.Resume, earliest)
 	}
 
 	replayed, err := waitForWorkflow(ctx, e2eCluster.dynamic, workflowNamespace, workflowName, dispatchWorkflowTimeout)
@@ -262,29 +267,6 @@ func waitForConsumerMissing(
 	return nil
 }
 
-func waitForStateConfigMap(
-	ctx context.Context,
-	namespace, name string,
-	timeout time.Duration,
-) (*corev1.ConfigMap, error) {
-	var configMap *corev1.ConfigMap
-	err := wait.PollUntilContextTimeout(ctx, dispatchPollInterval, timeout, true, func(ctx context.Context) (bool, error) {
-		current, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
-		if apierrors.IsNotFound(err) {
-			return false, nil
-		}
-		if err != nil {
-			return false, err
-		}
-		configMap = current
-		return true, nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("wait for state ConfigMap %q in namespace %q: %w", name, namespace, err)
-	}
-	return configMap, nil
-}
-
 func waitForWorkflowMissing(
 	ctx context.Context,
 	client dynamic.Interface,
@@ -330,35 +312,6 @@ func assertNoWorkflow(
 			return ctx.Err()
 		case <-time.After(dispatchPollInterval):
 		}
-	}
-}
-
-func touchConfigMap(t *testing.T, ctx context.Context, namespace, name string) {
-	t.Helper()
-
-	configMap, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get ConfigMap %q to trigger reconcile: %v", name, err)
-	}
-	if configMap.Annotations == nil {
-		configMap.Annotations = make(map[string]string)
-	}
-	configMap.Annotations["octoba.io/replay"] = "trigger"
-	if _, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Update(ctx, configMap, metav1.UpdateOptions{}); err != nil {
-		t.Fatalf("update ConfigMap %q to trigger reconcile: %v", name, err)
-	}
-}
-
-func assertConfigMapMissing(t *testing.T, ctx context.Context, namespace, name string) {
-	t.Helper()
-
-	_, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err == nil {
-		t.Errorf("ConfigMap %q still exists in namespace %q", name, namespace)
-		return
-	}
-	if !apierrors.IsNotFound(err) {
-		t.Errorf("get ConfigMap %q in namespace %q: %v", name, namespace, err)
 	}
 }
 
