@@ -40,11 +40,7 @@ See [Work Image](release.md#work-image) for the image convention and build steps
 
 ## Model
 
-`model` sets the default OpenCode model for every workflow. It uses `<provider>/<model>`, for example `anthropic/claude-sonnet-5-5`. A workflow `model` overrides it.
-
-The provider is the part before the first `/`. The effective model sets the `opencode --model` argument for a prompt workflow and signals that the workflow needs OpenCode credentials for its provider.
-
-Apply writes an OpenCode Secret with the provider key and mounts it at `/etc/opencode/opencode.json`. It takes a missing key from `--model-api-key` or the existing Secret. See [OpenCode](opencode.md).
+`model` sets the default OpenCode model for every workflow. It uses `<provider>/<model>`, for example `anthropic/claude-sonnet-5-5`. A workflow `model` overrides it. See [Model](opencode.md#model).
 
 ## Dead Letter
 
@@ -77,7 +73,7 @@ Each repo namespace with a config that lists `repos` must hold the `octoba-git` 
 
 An HTTPS repo gives the workflow command an authenticated `gh` for that installation. See [Git Auth](git-auth.md#commands).
 
-[`octoba apply`](commands.md#octoba-apply) checks the Secret has the keys the config needs. When a key is missing, apply requires its option: `--git-private-key`, `--git-known-hosts`, `--github-app-id`, or `--github-app-private-key`. See [Git Auth](git-auth.md#credentials) and [Work](work.md#repositories) for how the work step uses the credentials.
+[`octoba apply`](commands.md#octoba-apply) checks the Secret has the keys the config needs. When a key is missing, `octoba apply` requires its option: `--git-private-key`, `--git-known-hosts`, `--github-app-id`, or `--github-app-private-key`. See [Git Auth](git-auth.md#credentials) and [Work](work.md#repositories) for how the work step uses the credentials.
 
 ## Secrets
 
@@ -129,7 +125,7 @@ ttl: string              # overrides the cluster workflow TTL
 mutex: string            # serializes workflows that share this name
 prompt: string           # OpenCode message. Required when command is absent
 command: [string]        # workflow command. Required when prompt is absent
-args: [string]           # command args. Cannot be set with prompt
+args: [string]           # command args. Mutually exclusive with prompt
 out: [string | <output>] # output subjects or objects
 ```
 
@@ -153,9 +149,7 @@ Octoba records an activation sequence for each subject pattern when it first app
 
 ### Prompt
 
-A workflow that sets `prompt` runs `opencode run` with the prompt as the message. It renders command `opencode run` and argument `--model <model> <prompt>` when it has an effective model. Without an effective model, it renders `opencode run <prompt>`.
-
-The prompt is one argument and may use input mapping. `args` cannot be set with `prompt`. See [OpenCode](opencode.md#prompt).
+A workflow that sets `prompt` runs `opencode run` with the prompt as the message. The prompt may use input mapping. `prompt` and `args` are mutually exclusive. See [Prompt](opencode.md#prompt).
 
 ### Input Mapping
 

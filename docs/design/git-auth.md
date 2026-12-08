@@ -57,15 +57,15 @@ stringData:
 * `--github-app-id` — `github-app-id`
 * `--github-app-private-key` — `github-app-private-key`
 
-A missing key without its option fails apply. Delete does not remove the Secret.
+A missing key without its option fails `octoba apply`. `octoba delete` does not remove the Secret.
 
 ## Installation
 
 An HTTPS repo may set `githubInstallationId` in the [repository config](config.md#repos). The work step uses it when set. Without it, the work step resolves the installation with `GET /repos/<owner>/<repo>/installation`.
 
-The field is a pin, not a credential. It stays in the repository config and the rendered work ConfigMap. It is not in the Secret. Apply does not call the GitHub API.
+The field is a pin, not a credential. It stays in the repository config and the rendered work ConfigMap. It is not in the Secret. `octoba apply` does not call the GitHub API.
 
-A reinstall creates a new installation ID. Update the config and re-run apply when a repo pins the old value.
+A reinstall creates a new installation ID. Update the config and re-run `octoba apply` when a repo pins the old value.
 
 ## Work
 

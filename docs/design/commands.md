@@ -4,7 +4,7 @@
 
 Prints the version of the running build.
 
-## Global options
+## Global Options
 
 * `--context` — Target this Kubernetes context. It goes before or after the command name.
 
@@ -40,9 +40,9 @@ Shared resources have no `part-of` or `instance` label. The [Helm chart](helm.md
 
 When a config lists `repos`, `octoba apply` requires the `octoba-git` Secret in the config's namespace. It checks the Secret has the keys the config's transports need.
 
-When a key is missing, apply errors unless the user passes its option. With the option, it creates or fills the Secret in each repo namespace that needs it before it makes any other change. See [Git Auth](git-auth.md#credentials) and [Repos](config.md#repos).
+When a key is missing, `octoba apply` errors unless the user passes its option. With the option, it creates or fills the Secret in each repo namespace that needs it before it makes any other change. See [Git Auth](git-auth.md#credentials) and [Repos](config.md#repos).
 
-When any workflow has an effective model, apply renders the OpenCode provider config and stores it in a managed Secret. It compiles the providers from the effective models. It takes each key from `--model-api-key <provider>=<path>` or the existing Secret. It writes the Secret before the WorkflowTemplates and prunes it when no workflow has an effective model. See [OpenCode](opencode.md).
+When any workflow has an effective model, `octoba apply` writes the OpenCode Secret. See [OpenCode](opencode.md).
 
 The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. [`octoba apply`](#octoba-apply) does not manage it. See [Consumers](consumers.md#state).
 
@@ -66,9 +66,9 @@ It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the wo
 * `--model-api-key <provider>=<path>` — API key for an OpenCode provider. Repeat for each provider
 * `--nats-url` — NATS URL for the command's connection. Defaults to the cluster config
 
-Apply needs each Git option for a missing key. The known hosts option is optional.
+`octoba apply` needs each Git option for a missing key. The known hosts option is optional.
 
-`--nats-url` changes only the command's connection. Apply still writes the cluster config URL into the resources it renders. Use it to connect through a local port-forward when the cluster config URL is only reachable inside the cluster.
+`--nats-url` changes only the command's connection. `octoba apply` still writes the cluster config URL into the resources it renders. Use it to connect through a local port-forward when the cluster config URL is only reachable inside the cluster.
 
 ## `octoba delete`
 

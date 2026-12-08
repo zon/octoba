@@ -10,7 +10,7 @@ The dispatcher and webhook gateway run the image directly. See [Commands](comman
 
 The image uses a multi-stage build and a minimal base. See [Container Standard](../zpecs/containers.md).
 
-### Work image
+### Work Image
 
 A work image includes `octoba`, `git`, and `gh`. A workflow that runs `opencode` needs an image that also includes `opencode` on `PATH`. Octoba renders the OpenCode config and mounts it in the work step. See [OpenCode](opencode.md). Copy the binary from the release image in a build stage:
 
@@ -18,7 +18,7 @@ A work image includes `octoba`, `git`, and `gh`. A workflow that runs `opencode`
 COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 ```
 
-Install `git` and the [gh](https://cli.github.com/) CLI with the image's package manager. The work step uses `gh` for HTTPS Git auth and gives the workflow command an installation token for `gh`. See [Git Auth](git-auth.md#https) and [Commands](git-auth.md#commands).
+Install `git` and the [gh](https://cli.github.com/) CLI with the image's package manager. The work step uses `gh` for HTTPS Git auth and gives the workflow command an installation token for `gh`. See [Git Auth](git-auth.md#https) and [Git Auth Commands](git-auth.md#commands).
 
 A work image that runs `opencode` installs it with the OpenCode installer and pins the version.
 
@@ -56,17 +56,17 @@ With no prod tag, the base is `v0.0.0`.
 
 `bump` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. A smaller pull request does not lower `bump` while larger changes are still unreleased. Write and commit it before posting each pull request. See [AGENTS.md](../../AGENTS.md).
 
-### Dev release
+### Dev Release
 
 A dev release applies `bump` to the newest prod tag, then appends `-d<run>` with the run number. Every dev push gets a new run number, so dev versions advance while the base stays the same. A commit that already has a dev tag publishes nothing.
 
-### Prod release
+### Prod Release
 
 A prod release applies `bump` to the newest prod tag. A push to `main` fails when the version already exists. A `none` bump publishes nothing.
 
 `just release` fast-forwards `main` to the `dev` tip. The prod version comes from `bump`, not from the dev version at the tip.
 
-## Tag protection
+## Tag Protection
 
 Prod tags are write-once. A tag ruleset includes `v*` and excludes `v*-d*`. It restricts updates and deletions. It also blocks force pushes. Creations stay allowed, so the workflow needs no bypass actor.
 
