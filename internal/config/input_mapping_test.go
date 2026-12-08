@@ -36,6 +36,26 @@ workflows:
 	}
 }
 
+func TestLoadAcceptsPromptInputMapping(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+workflows:
+  orders.created:
+    prompt: "Review order {{body.order.id}} for {{header.tenant}} from {{subject}}"
+`)
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	workflow := set.Configs[0].Workflows["orders.created"]
+	want := "Review order {{body.order.id}} for {{header.tenant}} from {{subject}}"
+	if workflow.Prompt != want {
+		t.Errorf("workflow prompt = %q, want %q", workflow.Prompt, want)
+	}
+}
+
 func TestLoadRejectsInputMappingOutsideAllowedFields(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -251,6 +271,11 @@ func TestLoadRejectsInvalidInputMapping(t *testing.T) {
 			name:      "args",
 			workflow:  "    command: [run]\n    args: [\"{{header.}}\"]\n",
 			wantField: "workflows.orders.created.args[0]",
+		},
+		{
+			name:      "prompt",
+			workflow:  "    prompt: \"{{unknown}}\"\n",
+			wantField: "workflows.orders.created.prompt",
 		},
 		{
 			name:      "output default",

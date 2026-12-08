@@ -69,6 +69,9 @@ func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) err
 		return err
 	}
 
+	if err := validateAllowedInputMapping(file, field("prompt"), workflow.Prompt); err != nil {
+		return err
+	}
 	for index, value := range workflow.Command {
 		if err := validateAllowedInputMapping(file, fmt.Sprintf("%s[%d]", field("command"), index), value); err != nil {
 			return err

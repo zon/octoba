@@ -226,8 +226,13 @@ func requireValidWorkflow(t *testing.T, file, pattern string, workflow *Workflow
 	if normalized := normalizeWorkflowName(workflow.Name); normalized != workflow.Name {
 		t.Errorf("%s: workflow %q name %q is not normalized", file, pattern, workflow.Name)
 	}
-	if len(workflow.Command) == 0 || strings.TrimSpace(workflow.Command[0]) == "" {
-		t.Errorf("%s: workflow %q command is empty", file, pattern)
+	hasCommand := len(workflow.Command) > 0 && strings.TrimSpace(workflow.Command[0]) != ""
+	hasPrompt := workflow.Prompt != ""
+	if hasCommand == hasPrompt {
+		t.Errorf("%s: workflow %q must set exactly one of command and prompt", file, pattern)
+	}
+	if hasPrompt && len(workflow.Args) > 0 {
+		t.Errorf("%s: workflow %q sets args with prompt", file, pattern)
 	}
 	if !slices.Contains(workflow.Subjects, pattern) {
 		t.Errorf("%s: workflow %q subjects %v do not include %q", file, pattern, workflow.Subjects, pattern)

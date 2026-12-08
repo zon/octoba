@@ -51,6 +51,7 @@ type Image struct {
 type Workflow struct {
 	Name           string        `yaml:"name"`
 	Subjects       []string      `yaml:"subjects"`
+	Prompt         string        `yaml:"prompt"`
 	Command        []string      `yaml:"command"`
 	Args           []string      `yaml:"args"`
 	Image          *Image        `yaml:"image"`
@@ -65,6 +66,7 @@ type Workflow struct {
 	Repos          []Repo        `yaml:"-"`
 
 	deadLetterSet bool
+	promptSet     bool
 }
 
 // Set holds every config file found under .octoba.
@@ -260,7 +262,26 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 	workflow.Subjects = subjects.AddPattern(workflow.Subjects, pattern)
 	workflow.Repos = c.Repos
 
-	if len(workflow.Command) == 0 || strings.TrimSpace(workflow.Command[0]) == "" {
+	commandSet := len(workflow.Command) > 0
+	if commandSet && workflow.promptSet {
+		return &Error{
+			File:    c.File,
+			Field:   field("prompt"),
+			Message: "prompt and command are mutually exclusive",
+		}
+	}
+	if workflow.promptSet {
+		if strings.TrimSpace(workflow.Prompt) == "" {
+			return &Error{File: c.File, Field: field("prompt"), Message: "required"}
+		}
+		if len(workflow.Args) > 0 {
+			return &Error{
+				File:    c.File,
+				Field:   field("args"),
+				Message: "must not be set with prompt",
+			}
+		}
+	} else if !commandSet || strings.TrimSpace(workflow.Command[0]) == "" {
 		return &Error{File: c.File, Field: field("command"), Message: "required"}
 	}
 

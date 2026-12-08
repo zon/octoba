@@ -43,6 +43,51 @@ func TestLoadRequiresWorkflowCommand(t *testing.T) {
 	}
 }
 
+func TestLoadValidatesWorkflowPrompt(t *testing.T) {
+	tests := []struct {
+		name       string
+		workflow   string
+		wantErr    bool
+		wantField  string
+		wantPrompt string
+	}{
+		{name: "missing command and prompt", wantErr: true, wantField: "workflows.orders.created.command"},
+		{name: "empty prompt", workflow: "    prompt: \"\"\n", wantErr: true, wantField: "workflows.orders.created.prompt"},
+		{name: "whitespace prompt", workflow: "    prompt: \"  \"\n", wantErr: true, wantField: "workflows.orders.created.prompt"},
+		{name: "prompt with args", workflow: "    prompt: review the order\n    args: [--flag]\n", wantErr: true, wantField: "workflows.orders.created.args"},
+		{name: "command and prompt", workflow: "    command: [run]\n    prompt: review the order\n", wantErr: true, wantField: "workflows.orders.created.prompt"},
+		{name: "prompt", workflow: "    prompt: review the order\n", wantPrompt: "review the order"},
+		{name: "command with args", workflow: "    command: [run]\n    args: [--flag]\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+tt.workflow)
+
+			set, err := Load(root)
+			if tt.wantErr {
+				configErr := requireConfigError(t, err)
+				if configErr.File != ".octoba/orders.yaml" {
+					t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+				}
+				if configErr.Field != tt.wantField {
+					t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+
+			workflow := set.Configs[0].Workflows["orders.created"]
+			if workflow.Prompt != tt.wantPrompt {
+				t.Errorf("workflow prompt = %q, want %q", workflow.Prompt, tt.wantPrompt)
+			}
+		})
+	}
+}
+
 func TestLoadResolvesWorkflowImage(t *testing.T) {
 	tests := []struct {
 		name      string
