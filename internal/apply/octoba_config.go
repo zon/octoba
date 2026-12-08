@@ -20,7 +20,24 @@ const (
 type OctobaConfig struct {
 	metav1.TypeMeta   `json:",inline" yaml:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty" yaml:"metadata,omitempty"`
-	Spec              OctobaConfigSpec `json:"spec" yaml:"spec"`
+	Spec              OctobaConfigSpec   `json:"spec" yaml:"spec"`
+	Status            OctobaConfigStatus `json:"status,omitempty" yaml:"status,omitempty"`
+}
+
+// OctobaConfigStatus is the applied state the controller writes.
+type OctobaConfigStatus struct {
+	ObservedGeneration int64             `json:"observedGeneration,omitempty" yaml:"observedGeneration,omitempty"`
+	Conditions         []OctobaCondition `json:"conditions,omitempty" yaml:"conditions,omitempty"`
+}
+
+// OctobaCondition is one status condition on an OctobaConfig.
+type OctobaCondition struct {
+	Type               string      `json:"type" yaml:"type"`
+	Status             string      `json:"status" yaml:"status"`
+	Reason             string      `json:"reason,omitempty" yaml:"reason,omitempty"`
+	Message            string      `json:"message,omitempty" yaml:"message,omitempty"`
+	LastTransitionTime metav1.Time `json:"lastTransitionTime,omitempty" yaml:"lastTransitionTime,omitempty"`
+	ObservedGeneration int64       `json:"observedGeneration,omitempty" yaml:"observedGeneration,omitempty"`
 }
 
 // OctobaConfigSpec holds the resolved repository config.

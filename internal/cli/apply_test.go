@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,17 +17,25 @@ import (
 	"github.com/zon/octoba/internal/bootstrap"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 var applyWorkflowTemplateResource = schema.GroupVersionResource{
 	Group:    "argoproj.io",
 	Version:  "v1alpha1",
 	Resource: "workflowtemplates",
+}
+
+var applyOctobaConfigResource = schema.GroupVersionResource{
+	Group:    "octoba.io",
+	Version:  "v1alpha1",
+	Resource: "octobaconfigs",
 }
 
 func TestApplyFlags(t *testing.T) {
@@ -37,7 +46,7 @@ func TestApplyFlags(t *testing.T) {
 	}{
 		{
 			name: "no flags",
-			want: applyOptions{},
+			want: applyOptions{Timeout: apply.DefaultApplyTimeout},
 		},
 		{
 			name: "every flag",
@@ -51,6 +60,7 @@ func TestApplyFlags(t *testing.T) {
 				"--model-api-key", "anthropic=anthropic.key",
 				"--model-api-key", "openai=openai.key",
 				"--nats-url", "nats://127.0.0.1:14222",
+				"--timeout", "30s",
 			},
 			want: applyOptions{
 				Context:             "kind-test",
@@ -64,6 +74,7 @@ func TestApplyFlags(t *testing.T) {
 					"openai":    "openai.key",
 				},
 				NATSURL: "nats://127.0.0.1:14222",
+				Timeout: 30 * time.Second,
 			},
 		},
 	}
@@ -106,6 +117,7 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 		"--github-app-private-key",
 		"--model-api-key",
 		"--nats-url",
+		"--timeout",
 	} {
 		if !strings.Contains(stdout.String(), flag) {
 			t.Errorf("apply help does not list %q:\n%s", flag, stdout.String())
@@ -158,7 +170,7 @@ func TestApplyRejectsRemovedImageFlags(t *testing.T) {
 	}
 }
 
-func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
+func TestApplyWritesOctobaConfigWithoutGeneratedResources(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
 
@@ -168,9 +180,8 @@ func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
 	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
+		return nil, os.ErrInvalid
 	}
 	options := applyOptions{Repo: "github.com/zon/orders"}
 
@@ -179,61 +190,48 @@ func TestApplyReadsConfigSetAndClusterConfig(t *testing.T) {
 		t.Fatalf("applyRepositoryAtWith() error = %v", err)
 	}
 
-	dispatchers := 0
-	configMaps, err := client.CoreV1().ConfigMaps("octoba").List(context.Background(), metav1.ListOptions{})
+	configs, err := dynamicClient.Resource(applyOctobaConfigResource).Namespace("orders").List(context.Background(), metav1.ListOptions{})
 	if err != nil {
-		t.Fatalf("list Octoba ConfigMaps: %v", err)
+		t.Fatalf("list OctobaConfigs in orders: %v", err)
 	}
-	for _, configMap := range configMaps.Items {
-		if configMap.Labels[apply.ComponentLabel] == apply.DispatcherComponent {
-			dispatchers++
-		}
+	if len(configs.Items) != 1 {
+		t.Fatalf("OctobaConfigs in orders = %d, want 1", len(configs.Items))
 	}
-	if dispatchers != 1 {
-		t.Errorf("dispatcher ConfigMaps = %d, want 1", dispatchers)
+	data, err := json.Marshal(configs.Items[0].Object)
+	if err != nil {
+		t.Fatalf("encode OctobaConfig: %v", err)
+	}
+	var cfg apply.OctobaConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("decode OctobaConfig: %v", err)
+	}
+	if got := cfg.Labels[apply.ManagedByLabel]; got != "Octoba" {
+		t.Errorf("managed-by label = %q, want Octoba", got)
+	}
+	if got := cfg.Annotations[apply.RepositoryAnnotation]; got != "github.com/zon/orders" {
+		t.Errorf("repository annotation = %q, want github.com/zon/orders", got)
+	}
+	if len(cfg.Spec.Workflows) != 1 || cfg.Spec.Workflows[0].Subjects[0] != "orders.created" {
+		t.Errorf("workflows = %+v, want the converted orders.created workflow", cfg.Spec.Workflows)
 	}
 
-	namespace := "orders"
-	workConfigMaps := 0
-	configMaps, err = client.CoreV1().ConfigMaps(namespace).List(context.Background(), metav1.ListOptions{})
+	configMaps, err := client.CoreV1().ConfigMaps("orders").List(context.Background(), metav1.ListOptions{})
 	if err != nil {
-		t.Fatalf("list ConfigMaps in %q: %v", namespace, err)
+		t.Fatalf("list ConfigMaps in orders: %v", err)
 	}
-	for _, configMap := range configMaps.Items {
-		if configMap.Labels[apply.ComponentLabel] == apply.WorkComponent {
-			workConfigMaps++
-		}
+	if len(configMaps.Items) != 0 {
+		t.Errorf("ConfigMaps in orders = %+v, want none", configMaps.Items)
 	}
-	if workConfigMaps != 1 {
-		t.Errorf("work ConfigMaps in %q = %d, want 1", namespace, workConfigMaps)
-	}
-
-	roleBindings, err := client.RbacV1().RoleBindings(namespace).List(context.Background(), metav1.ListOptions{})
+	templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace("orders").List(context.Background(), metav1.ListOptions{})
 	if err != nil {
-		t.Fatalf("list RoleBindings in %q: %v", namespace, err)
+		t.Fatalf("list WorkflowTemplates in orders: %v", err)
 	}
-	if len(roleBindings.Items) != 0 {
-		t.Errorf("RoleBindings in %q = %d, want none", namespace, len(roleBindings.Items))
-	}
-
-	secrets, err := client.CoreV1().Secrets(namespace).List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		t.Fatalf("list Secrets in %q: %v", namespace, err)
-	}
-	if len(secrets.Items) != 1 || secrets.Items[0].Name != apply.NATSSecretName {
-		t.Errorf("Secrets in %q = %+v, want only %q", namespace, secrets.Items, apply.NATSSecretName)
-	}
-
-	templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace(namespace).List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		t.Fatalf("list WorkflowTemplates in %q: %v", namespace, err)
-	}
-	if len(templates.Items) != 1 {
-		t.Errorf("WorkflowTemplates in %q = %d, want 1", namespace, len(templates.Items))
+	if len(templates.Items) != 0 {
+		t.Errorf("WorkflowTemplates in orders = %d, want none", len(templates.Items))
 	}
 }
 
-func TestApplyNATSURLOverridesConnectionOnly(t *testing.T) {
+func TestApplyDoesNotConnectToNATS(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
 
@@ -243,11 +241,10 @@ func TestApplyNATSURLOverridesConnectionOnly(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	var connected string
-	connect := func(connection bootstrap.Connection, _ *corev1.Secret) (bootstrap.NATSClient, error) {
-		connected = connection.URL
-		return stream, nil
+	connected := false
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		connected = true
+		return nil, os.ErrInvalid
 	}
 	options := applyOptions{
 		Repo:    "github.com/zon/orders",
@@ -257,27 +254,8 @@ func TestApplyNATSURLOverridesConnectionOnly(t *testing.T) {
 	if err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options); err != nil {
 		t.Fatalf("applyRepositoryAtWith() error = %v", err)
 	}
-	if connected != options.NATSURL {
-		t.Errorf("connected to %q, want %q", connected, options.NATSURL)
-	}
-
-	templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace("orders").List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		t.Fatalf("list WorkflowTemplates: %v", err)
-	}
-	if len(templates.Items) != 1 {
-		t.Fatalf("WorkflowTemplates = %d, want 1", len(templates.Items))
-	}
-
-	var template apply.WorkflowTemplate
-	if err := runtime.DefaultUnstructuredConverter.FromUnstructured(templates.Items[0].Object, &template); err != nil {
-		t.Fatalf("decode WorkflowTemplate: %v", err)
-	}
-	if len(template.Spec.Templates) != 1 || template.Spec.Templates[0].Container == nil {
-		t.Fatalf("WorkflowTemplate has no container: %+v", template.Spec.Templates)
-	}
-	if !hasEnv(template.Spec.Templates[0].Container, bootstrap.EnvNATSURL, "nats://nats.octoba.svc:4222") {
-		t.Errorf("rendered NATS_URL does not use the cluster config: %+v", template.Spec.Templates[0].Container.Env)
+	if connected {
+		t.Error("apply connected to NATS, want no connection")
 	}
 }
 
@@ -798,12 +776,39 @@ func applyRepoNATSSecret(namespace string) *corev1.Secret {
 }
 
 func fakeApplyDynamicClient() dynamic.Interface {
-	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 		runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{
 			applyWorkflowTemplateResource: "WorkflowTemplateList",
+			applyOctobaConfigResource:     "OctobaConfigList",
 		},
 	)
+	client.PrependReactor("create", "octobaconfigs", markApplyConfigReady)
+	client.PrependReactor("update", "octobaconfigs", markApplyConfigReady)
+	return client
+}
+
+func markApplyConfigReady(action ktesting.Action) (bool, runtime.Object, error) {
+	objectAction, ok := action.(interface{ GetObject() runtime.Object })
+	if !ok {
+		return false, nil, nil
+	}
+	object, ok := objectAction.GetObject().(*unstructured.Unstructured)
+	if !ok {
+		return false, nil, nil
+	}
+	object.SetGeneration(1)
+	object.Object["status"] = map[string]interface{}{
+		"observedGeneration": int64(1),
+		"conditions": []interface{}{
+			map[string]interface{}{
+				"type":   "Ready",
+				"status": "True",
+				"reason": "Reconciled",
+			},
+		},
+	}
+	return false, nil, nil
 }
 
 type fakeApplyStream struct {
