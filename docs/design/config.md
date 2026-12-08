@@ -18,7 +18,7 @@ workflows:
 ```
 
 * `namespace` — Sets the namespace the workflows run in. It must be in the [Helm chart](helm.md)'s `repoNamespaces`
-* `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. It is the chart's release namespace. Defaults to `octoba`. All config files must use the same value.
+* `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. It is the chart release namespace. Defaults to `octoba`. All config files must use the same value.
 * `<image>` — Defines the default container [image](#image) for each workflow
 * `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](dead-letter.md)
 * `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
@@ -63,36 +63,15 @@ The repository goes into the work directory under its base name. The base name i
 
 `workingDir` makes the repository directory the working directory for the workflow command. It defaults to `false`. At most one repository in a config file may set it to `true`. A config file with more than one fails validation.
 
-Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. The Secret holds credentials for every transport the config uses. One Secret serves every repository and config in the namespace.
+Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. One Secret serves the whole namespace and holds credentials for every transport the config uses. See [Git Auth](git-auth.md#credentials) for the required keys and the Secret example.
 
-SSH needs `ssh-privatekey` and may use `ssh-knownhosts`. HTTPS needs `github-app-id` and `github-app-private-key`. An HTTPS repo gives the workflow command an authenticated `gh` for that installation. See [Git Auth](git-auth.md#commands).
+An HTTPS repo gives the workflow command an authenticated `gh` for that installation. See [Git Auth](git-auth.md#commands).
 
-```yaml
-apiVersion: v1
-kind: Secret
-metadata:
-  name: octoba-git
-  namespace: shop
-type: Opaque
-stringData:
-  ssh-privatekey: |
-    -----BEGIN OPENSSH PRIVATE KEY-----
-    ...
-  ssh-knownhosts: | # optional
-    github.com ssh-ed25519 AAAA...
-  github-app-id: "123456"
-  github-app-private-key: |
-    -----BEGIN RSA PRIVATE KEY-----
-    ...
-```
-
-An SSH-only Secret may use type `kubernetes.io/ssh-auth`.
-
-[`octoba apply`](commands.md#octoba-apply) checks the Secret has the keys the config needs. When a key is missing, apply requires its option: `--git-private-key`, `--git-known-hosts`, `--github-app-id`, or `--github-app-private-key`. It fills only absent keys and never changes a key that exists. See [Git Auth](git-auth.md#credentials) and [Work](work.md#repositories) for how the work step uses the credentials.
+[`octoba apply`](commands.md#octoba-apply) checks the Secret has the keys the config needs. When a key is missing, apply requires its option: `--git-private-key`, `--git-known-hosts`, `--github-app-id`, or `--github-app-private-key`. See [Git Auth](git-auth.md#credentials) and [Work](work.md#repositories) for how the work step uses the credentials.
 
 ## Secrets
 
-`secrets` lists Kubernetes Secrets to mount in the work container. The top-level list mounts on every workflow in the file. A workflow `secrets` list adds mounts for that workflow. When a workflow entry has the same `name` as a top-level entry, it replaces that entry. A list cannot name the same Secret twice.
+`secrets` lists Kubernetes Secrets to mount in the work step container. The top-level list mounts on every workflow in the file. A workflow `secrets` list adds mounts for that workflow. When a workflow entry has the same `name` as a top-level entry, it replaces that entry. A list cannot name the same Secret twice.
 
 An entry configures one mount:
 
@@ -108,7 +87,7 @@ destDir: string  # mount every key at this directory
 
 `destDir` mounts every key in the Secret at the directory.
 
-Set only one of `destFile` and `destDir`. Without either, the Secret mounts at `/etc/octoba/secrets/<name>`. A relative destination resolves under `/workspace`. An absolute destination is used as written. Destinations must be distinct and must not replace the built-in mounts at `/etc/octoba/work.yaml`, `/etc/octoba/nats`, `/etc/octoba/git`, `/inputs`, `/outputs`, or `/workspace`. A destination cannot mount at or inside a configured [repo](#repos) directory, because the clone needs an empty directory. The mount is read-only.
+Set only one of `destFile` and `destDir`. Without either, the Secret mounts at `/etc/octoba/secrets/<name>`. A relative destination resolves under `/workspace`. Octoba uses an absolute destination as written. Keep destinations distinct. Do not replace the built-in mounts at `/etc/octoba/work.yaml`, `/etc/octoba/nats`, `/etc/octoba/git`, `/inputs`, `/outputs`, or `/workspace`. A destination cannot mount at or inside a configured [repo](#repos) directory, because the clone needs an empty directory. The mount is read-only.
 
 ```yaml
 secrets:
@@ -144,7 +123,7 @@ out: [string | <output>] # output subjects or objects
 
 `name` is the workflow name. Octoba normalizes it to a DNS label. It lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`. An explicit name must be at most 63 characters after normalization.
 
-The default is the normalized `<file-name>-<subject-pattern>`. `<file-name>` is the config file name minus its extension. When the default exceeds 63 characters, Octoba truncates the normalized name to leave room for a short hash and appends a hash of the raw `<file-name>:<subject-pattern>`.
+The default is the normalized `<file-name>-<subject-pattern>`. `<file-name>` is the config file name minus its extension. When the default exceeds 63 characters, Octoba truncates the normalized name to leave room for a short hash. It appends a hash of the raw `<file-name>:<subject-pattern>`.
 
 `ttl` sets how long Octoba keeps a finished Workflow. It uses a duration, for example `72h`. It defaults to `limits.workflowTTL` in the [cluster config](cluster-config.md#limits). See [Argo Workflows](argo.md#workflows).
 

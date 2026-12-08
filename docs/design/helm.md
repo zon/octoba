@@ -6,17 +6,6 @@ The `octoba` Helm chart installs the shared Octoba resources. It expects its nam
 
 ```yaml
 repoNamespaces: [shop, billing]
-nats:
-  url: nats://nats.octoba.svc:4222 # required
-  secret: nats                     # source Secret in the Octoba namespace
-  auth: basic                      # basic | token | credential | nkey
-  tls: true
-  stream: octoba                   # required
-limits:
-  natsPayload: 1M                  # required
-  dispatchAttempts: 5
-  dispatchTimeout: 1h
-  workflowTTL: 168h
 image:
   repository: ghcr.io/zon/octoba
   tag: 1.2.3
@@ -44,6 +33,8 @@ webhooks:
             values: ["dependabot[bot]"]
       secret: octoba-webhooks
 ```
+
+The chart also sets `nats` and `limits` from the fields in [Cluster Config](cluster-config.md#file). It writes them into the `cluster` ConfigMap.
 
 The chart release namespace is the Octoba namespace. Every name in `repoNamespaces` must be an existing namespace that holds workflows. See [Config](config.md#workflows) for the repository `namespace` field. Installation fails when the chart namespace or a repo namespace does not exist.
 
@@ -104,12 +95,6 @@ The chart does not add the webhook subjects to the stream. Run [`octoba webhooks
 
 The chart owns the resources it creates. [`octoba apply`](commands.md#octoba-apply) and [`octoba delete`](commands.md#octoba-delete) do not change them.
 
-`octoba apply` creates the per-repo dispatcher ConfigMaps in the Octoba namespace and the WorkflowTemplates and work ConfigMaps in the repo namespaces. It requires the chart's `octoba-nats` Secret in each repo namespace. When a config lists `repos`, it also requires the `octoba-git` Secret in that repo namespace. It also requires each Secret a workflow mounts in that repo namespace. It fails when a repository targets a namespace outside `repoNamespaces`.
-
-`octoba webhooks` adds the webhook subjects to the stream. It changes no Kubernetes resource. See [Commands](commands.md#octoba-webhooks).
-
-## Not Managed
-
 The chart does not create or change:
 
 * Namespaces
@@ -121,6 +106,10 @@ The chart does not create or change:
 * The per-repo dispatcher ConfigMaps and state ConfigMaps
 * The WorkflowTemplates and work ConfigMaps
 * The stream update lease
+
+`octoba apply` creates the per-repo dispatcher ConfigMaps in the Octoba namespace and the WorkflowTemplates and work ConfigMaps in the repo namespaces. It fails when a repository targets a namespace outside `repoNamespaces`. See [Commands](commands.md#octoba-apply) for the Secrets it requires.
+
+`octoba webhooks` adds the webhook subjects to the stream. See [Commands](commands.md#octoba-webhooks).
 
 ## Install
 

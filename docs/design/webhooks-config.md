@@ -68,7 +68,7 @@ stringData:
 
 ## Filters
 
-`webhooks.repos[].filters` filters events by properties in the JSON payload. It is an optional object with `require` and `reject` lists. Every `require` entry must match and every `reject` entry must not match for the gateway to publish the event. An empty or omitted object passes every event. An empty list imposes no condition.
+`webhooks.repos[].filters` filters events by properties in the JSON payload. It is an optional object with `require` and `reject` lists. Every `require` entry must match and every `reject` entry must not match for the gateway to publish the event. An empty or omitted object passes every event. An empty list adds no condition.
 
 ```yaml
 filters:
@@ -82,7 +82,7 @@ filters:
 
 `path` is a dot-separated path of object keys, for example `ref`, `sender.login`, or `pull_request.base.ref`. A path must be non-empty and must not have an empty segment. A path through an array does not match. Filters read the JSON body only. They do not read request headers.
 
-`values` lists the values a property is compared with. A filter requires at least one value. Each value must be a non-empty string. The comparison is exact and case-sensitive.
+`values` lists the values to compare with the property. A filter requires at least one value. Each value must be a non-empty string. The comparison is exact and case-sensitive.
 
 A property matches when it is a string equal to one of the values. A missing property or a property that is not a string does not match.
 

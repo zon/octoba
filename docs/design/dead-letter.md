@@ -70,7 +70,20 @@ A dead letter carries a JSON envelope:
 
 Octoba publishes a header-only failure when it cannot fetch the source message, the body is not JSON, or the envelope does not fit the NATS payload limit. The header-only failure has no body.
 
-The NATS headers of the dead letter carry the same failure and source values with an `Octoba-` prefix: `Octoba-Phase`, `Octoba-Workflow`, `Octoba-Namespace`, `Octoba-Attempt`, `Octoba-Error`, `Octoba-Time`, `Octoba-Stream`, `Octoba-Epoch`, `Octoba-Sequence`, and `Octoba-Subject`. A header-only failure also sets `Octoba-Body-Missing: true`.
+The dead letter carries the same failure and source values in NATS headers with an `Octoba-` prefix:
+
+* `Octoba-Phase`
+* `Octoba-Workflow`
+* `Octoba-Namespace`
+* `Octoba-Attempt`
+* `Octoba-Error`
+* `Octoba-Time`
+* `Octoba-Stream`
+* `Octoba-Epoch`
+* `Octoba-Sequence`
+* `Octoba-Subject`
+
+A header-only failure also sets `Octoba-Body-Missing: true`.
 
 Octoba sets `Nats-Msg-Id` from the source stream, stream epoch, sequence, target namespace, workflow name, and phase. A retry within the duplicate window does not publish a second dead letter.
 

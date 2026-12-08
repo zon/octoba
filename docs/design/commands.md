@@ -38,7 +38,9 @@ Shared resources have no `part-of` or `instance` label. The [Helm chart](helm.md
 
 `octoba apply` does not create RoleBindings or the NATS Secret copy. The chart creates them for every namespace in `repoNamespaces`.
 
-When a config lists `repos`, `octoba apply` requires the `octoba-git` Secret in the config's namespace. It checks the Secret has the keys the config's transports need. When a key is missing, apply errors unless its option is set. With the option, it creates or fills the Secret in each repo namespace that needs it before it makes any other change. It fills only absent keys and never changes a key that exists. See [Git Auth](git-auth.md#credentials) and [Repos](config.md#repos).
+When a config lists `repos`, `octoba apply` requires the `octoba-git` Secret in the config's namespace. It checks the Secret has the keys the config's transports need.
+
+When a key is missing, apply errors unless the user passes its option. With the option, it creates or fills the Secret in each repo namespace that needs it before it makes any other change. See [Git Auth](git-auth.md#credentials) and [Repos](config.md#repos).
 
 The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. [`octoba apply`](#octoba-apply) does not manage it. See [Consumers](consumers.md#state).
 
@@ -99,7 +101,12 @@ The dispatcher also deletes the consumer and the state ConfigMap when it sees th
 
 Checks the NATS Secret and stream against the [cluster config](cluster-config.md) requirements. It changes no Kubernetes resource. Run it before installing or upgrading the [Helm chart](helm.md).
 
-It fails when the Secret has keys for more than one auth method, the server is older than 2.10, the stream does not exist, the stream does not use `limits` retention, or the stream limits do not cover `dispatchTimeout`.
+It fails when:
+
+* The Secret has keys for more than one auth method.
+* The server is older than 2.10.
+* The stream does not exist or does not use `limits` retention.
+* The stream limits do not cover `dispatchTimeout`.
 
 * `--namespace | -n` — Namespace holding the NATS Secret. Defaults to `octoba`
 * `--nats-url` — NATS URL

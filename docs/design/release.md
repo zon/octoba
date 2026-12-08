@@ -96,7 +96,12 @@ Promote a dev release to prod by merging `dev` into `main`:
 just release
 ```
 
-The recipe checks out `main`, fast-forwards it to `dev`, and pushes. It refuses on a dirty working tree, when `dev` does not contain `main`, when `bump` on `dev` is `none`, or when the `dev` tip has no dev release.
+The recipe checks out `main`, fast-forwards it to `dev`, and pushes. It refuses when:
+
+* The working tree is dirty.
+* `dev` does not contain `main`.
+* `bump` on `dev` is `none`.
+* The `dev` tip has no dev release.
 
 Promotion uses the `dev` tip. The prod version comes from `bump` and the newest prod tag. With a newest prod tag of `v1.2.3`, `bump` set to `minor`, and dev releases `v1.3.0-d1` and `v1.3.0-d2`, promotion publishes prod `v1.3.0`.
 

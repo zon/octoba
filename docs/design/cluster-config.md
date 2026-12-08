@@ -44,7 +44,9 @@ A publisher waits only for the stream to store the message. It does not wait for
 
 `octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The shared credential must allow stream updates.
 
-`octoba apply` and `octoba webhooks` hold a Kubernetes Lease for the stream in the Octoba namespace while they update it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. They read the stream config under the lease, add their subjects, write the config, and release the lease. The lease makes commands that update the same stream run one at a time, so they cannot overwrite each other's subjects. A command waits for the lease and fails when it cannot acquire it in time. The lease expires when a command stops without releasing it. The command needs `create`, `get`, `update`, and `delete` on the lease.
+`octoba apply` and `octoba webhooks` hold a Kubernetes Lease for the stream in the Octoba namespace while they update it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. They read the stream config under the lease, add their subjects, write the config, and release the lease.
+
+The lease makes commands that update the same stream run one at a time, so they cannot overwrite each other's subjects. A command waits for the lease and fails when it cannot acquire it in time. The lease expires when a command stops without releasing it. The command needs `create`, `get`, `update`, and `delete` on the lease.
 
 The dispatcher uses the shared credential and needs consumer management. `octoba apply` and `octoba webhooks` need stream update. See [Consumers](consumers.md#permissions) and [Trust](#trust).
 
@@ -98,11 +100,16 @@ stringData:
     ...
 ```
 
-A Secret belongs to one namespace. The chart copies the source Secret into each repo namespace under the name `octoba-nats`. One copy serves every repository and config in the namespace. See [Helm](helm.md#secret).
+A Secret belongs to one namespace. The chart copies the source Secret into each repo namespace under the name `octoba-nats`. See [Helm](helm.md#secret) for the copy.
 
 ## Trust
 
-Octoba uses one credential for the dispatcher, the webhook gateway, and every work step. It needs the union of their permissions: stream update, stream read and stream info, consumer management, and publish to the input, output, and dead-letter subjects.
+Octoba uses one credential for the dispatcher, the webhook gateway, and every work step. It needs the union of their permissions:
+
+* Stream update
+* Stream read and stream info
+* Consumer management
+* Publish to the input, output, and dead-letter subjects
 
 The credential can read every message in the stream with `GetMsg`. It can publish to every subject it can reach. Every workflow receives a copy of the credential. Treat every workflow as trusted.
 

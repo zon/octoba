@@ -4,7 +4,9 @@ How [`octoba work`](commands.md#octoba-work) runs a work step.
 
 ## Step
 
-The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. The work image includes `octoba`, `git`, and `gh`. The container mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, the [configured Secrets](config.md#secrets) at their destinations, and emptyDirs at `/inputs`, `/outputs`, and `/workspace`. When the config lists `repos`, it also mounts the `octoba-git` Secret at `/etc/octoba/git`. The work ConfigMap holds the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). It does not hold Secret data. See [Release](release.md#work-image) for the work image.
+The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. The work image includes `octoba`, `git`, and `gh`. The container mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, the [configured Secrets](config.md#secrets) at their destinations, and emptyDirs at `/inputs`, `/outputs`, and `/workspace`. When the config lists `repos`, it also mounts the `octoba-git` Secret at `/etc/octoba/git`. See [Release](release.md#work-image) for the work image.
+
+The work ConfigMap holds the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). It does not hold Secret data.
 
 The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The `octoba-nats` Secret contains the shared NATS credentials. See [Trust](cluster-config.md#trust).
 
@@ -12,7 +14,9 @@ Each configured Secret mounts read-only. `octoba work` does not read it. The wor
 
 ## Input
 
-The Workflow passes the stream name, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number as step arguments. The work ConfigMap holds the work attempt limit. The retry number starts at 0. `octoba work` fetches the message with JetStream `GetMsg`. It writes the body to `/inputs/body.json` and the headers to `/inputs/headers.json`. It fails the step when the stream no longer holds the message or the stream creation time differs from the epoch.
+The Workflow passes the stream name, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number as step arguments. The work ConfigMap holds the work attempt limit. The retry number starts at 0.
+
+`octoba work` fetches the message with JetStream `GetMsg`. It writes the body to `/inputs/body.json` and the headers to `/inputs/headers.json`. It fails the step when the stream no longer holds the message or the stream creation time differs from the epoch.
 
 `octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds its own directory to `PATH` for [`octoba validate`](commands.md#octoba-validate-subject-file).
 
@@ -20,9 +24,9 @@ The Workflow passes the stream name, stream epoch, message sequence, source subj
 
 The work ConfigMap holds the `repos` list from the [repository config](config.md#repos). `octoba work` clones each repository into the `/workspace` work directory before it runs the command. The clone uses the configured `dir` or the repository base name. It chooses SSH or HTTPS from the `uri`. See [Git Auth](git-auth.md).
 
-It reads credentials from the `octoba-git` Secret at `/etc/octoba/git`. For SSH it uses the private key and optional known hosts. For HTTPS it uses the GitHub App key and the repo's optional `githubInstallationId`, or resolves the installation when it is absent, to mint an installation token. It uses `gh` as the Git credential helper. It does not print the token or write it to disk. It does not prompt.
+It reads credentials from the `octoba-git` Secret at `/etc/octoba/git`. For SSH it uses the private key and optional known hosts. For HTTPS it uses the GitHub App key and the repo's optional `githubInstallationId` to mint an installation token. It resolves the installation when the field is absent. It uses `gh` as the Git credential helper. It does not print the token or write it to disk. It does not prompt.
 
-The workflow command gets the installation token for the HTTPS repo that sets `workingDir`, or the first HTTPS repo when none does, so its `gh` commands authenticate. See [Git Auth](git-auth.md#commands).
+The workflow command gets an installation token for one HTTPS repo. It uses the repo that sets `workingDir`, or the first HTTPS repo when none does. The token lets its `gh` commands authenticate. See [Git Auth](git-auth.md#commands).
 
 A clone failure fails the step. It follows the [Failure](#failure) rules.
 

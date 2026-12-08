@@ -53,7 +53,7 @@ A consumer-relevant change is a change to one of these values:
 * A pattern activation sequence
 * The stream epoch
 
-The dispatcher replaces the consumer on a consumer-relevant change. It deletes the old consumer and creates a new one that filters only on the new patterns. The old filters are not kept.
+The dispatcher replaces the consumer on a consumer-relevant change. It deletes the old consumer and creates a new one that filters only on the new patterns. It does not keep the old filters.
 
 The dispatcher reloads other ConfigMap changes in place.
 
@@ -112,7 +112,7 @@ The dispatcher compares the live stream creation time with the epoch in the disp
 
 On startup, the dispatcher deletes `octoba-` consumers and state ConfigMaps with no ConfigMap. It waits for the ConfigMap list to sync before it deletes.
 
-A re-applied ConfigMap is a new config. Its patterns start at new activation sequences. Messages published while the ConfigMap was absent are not processed.
+A re-applied ConfigMap is a new config. Its patterns start at new activation sequences. The dispatcher does not process messages published while the ConfigMap was absent.
 
 ## Settings
 

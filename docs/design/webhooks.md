@@ -18,7 +18,7 @@ The gateway terminates TLS on port 8443, and the Service exposes port 443. It re
 
 ## Subjects
 
-The subject for a repo and event is `github.<path>.<event>`, where `<path>` is the repo `uri` without its host, meaning the part after the first `/`, normalized as in [Request](#request). A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
+The subject for a repo and event is `github.<path>.<event>`. `<path>` is the repo `uri` without its host: the part after the first `/`, normalized as in [Request](#request). A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
 
 [`octoba webhooks`](commands.md#octoba-webhooks) adds each repo and event subject to the stream. When a repo `events` list is empty, it adds `github.<path>.>` so the stream accepts any event. Filters do not change the subjects. The chart does not add subjects.
 
@@ -34,7 +34,7 @@ It verifies the `X-Hub-Signature-256` header with HMAC-SHA256 over the raw reque
 
 It filters events by `X-GitHub-Event` and the repo `events` list. An empty list matches every event. It returns 202 for a request without `X-GitHub-Event` and for an event the list filters out. It does not publish either.
 
-It then applies the repo `filters` to the JSON body. Every `require` entry must match and every `reject` entry must not match. It returns 202 for an event that fails a filter and does not publish it. A missing property or a property that is not a string does not match. See [Webhooks Config](webhooks-config.md#filters).
+It then applies the repo `filters` to the JSON body. It returns 202 for an event that fails a filter and does not publish it. See [Webhooks Config](webhooks-config.md#filters) for the filter rules.
 
 It publishes the payload to the subject for the repo and event. It writes the payload as the NATS body. It copies five `X-GitHub-*` headers: `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-ID`, and `X-GitHub-Hook-Installation-Target-Type`. It also copies `Content-Type` and `User-Agent`. It drops all other headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message. A request without `X-GitHub-Delivery` publishes without `Nats-Msg-Id`.
 
