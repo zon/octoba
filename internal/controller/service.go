@@ -65,6 +65,8 @@ func (c *Controller) Run(ctx context.Context) error {
 	reconciler := &Reconciler{
 		Resources: apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
 		Cluster:   cluster,
+		Secrets:   &KubernetesSecretReader{Client: c.Kubernetes},
+		Status:    &KubernetesStatusStore{Dynamic: c.Dynamic},
 	}
 	events := make(chan *apply.OctobaConfig, 128)
 
@@ -139,6 +141,8 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 	reconciler := &Reconciler{
 		Resources: apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
 		Cluster:   cluster,
+		Secrets:   &KubernetesSecretReader{Client: c.Kubernetes},
+		Status:    &KubernetesStatusStore{Dynamic: c.Dynamic},
 	}
 	return reconciler.ReconcileAll(ctx, configs)
 }

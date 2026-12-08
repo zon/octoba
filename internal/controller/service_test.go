@@ -27,7 +27,9 @@ func TestControllerReconcileListsAndReconcilesConfigs(t *testing.T) {
 	stored.SetAPIVersion(apply.OctobaConfigAPIVersion)
 	stored.SetKind(apply.OctobaConfigKind)
 
-	kubernetesClient := fake.NewSimpleClientset(testClusterConfigMap(t))
+	kubernetesClient := fake.NewSimpleClientset(
+		append([]runtime.Object{testClusterConfigMap(t)}, testControllerSecrets()...)...,
+	)
 	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 		runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{
@@ -44,6 +46,15 @@ func TestControllerReconcileListsAndReconcilesConfigs(t *testing.T) {
 
 	if err := controller.Reconcile(context.Background()); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	reconciled, err := apply.NewOctobaConfigStore(dynamicClient).Get(context.Background(), "orders", cfg.Name)
+	if err != nil {
+		t.Fatalf("get reconciled OctobaConfig: %v", err)
+	}
+	condition, ok := ReadyCondition(reconciled)
+	if !ok || condition.Status != "True" || condition.Reason != ReasonReconciled {
+		t.Errorf("Ready condition = %+v, want True Reconciled", condition)
 	}
 
 	templates, err := dynamicClient.Resource(octobaConfigResource).Namespace("orders").List(context.Background(), metav1.ListOptions{})
@@ -112,6 +123,53 @@ func TestNamespaceFromEnvironment(t *testing.T) {
 	})
 }
 
+func TestControllerReconcileWritesMissingSecretStatus(t *testing.T) {
+	cfg := testConfig()
+	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cfg)
+	if err != nil {
+		t.Fatalf("encode OctobaConfig: %v", err)
+	}
+	stored := &unstructured.Unstructured{Object: object}
+	stored.SetAPIVersion(apply.OctobaConfigAPIVersion)
+	stored.SetKind(apply.OctobaConfigKind)
+
+	kubernetesClient := fake.NewSimpleClientset(testClusterConfigMap(t))
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		stored,
+	)
+	controller := &Controller{
+		Kubernetes: kubernetesClient,
+		Dynamic:    dynamicClient,
+		Namespace:  "octoba",
+	}
+
+	if err := controller.Reconcile(context.Background()); err == nil {
+		t.Fatal("Reconcile() error = nil, want a missing Secret")
+	}
+
+	reconciled, err := apply.NewOctobaConfigStore(dynamicClient).Get(context.Background(), "orders", cfg.Name)
+	if err != nil {
+		t.Fatalf("get reconciled OctobaConfig: %v", err)
+	}
+	condition, ok := ReadyCondition(reconciled)
+	if !ok || condition.Status != "False" || condition.Reason != ReasonMissingSecret {
+		t.Errorf("Ready condition = %+v, want False MissingSecret", condition)
+	}
+
+	configMaps, err := kubernetesClient.CoreV1().ConfigMaps("orders").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list work ConfigMaps: %v", err)
+	}
+	if len(configMaps.Items) != 0 {
+		t.Errorf("work ConfigMaps = %d, want 0", len(configMaps.Items))
+	}
+}
+
 func testClusterConfigMap(t *testing.T) *corev1.ConfigMap {
 	t.Helper()
 	data := `repoNamespaces:
@@ -134,5 +192,28 @@ limits:
 			Namespace: "octoba",
 		},
 		Data: map[string]string{bootstrap.ConfigMapKey: data},
+	}
+}
+
+func testControllerSecrets() []runtime.Object {
+	return []runtime.Object{
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: apply.NATSSecretName, Namespace: "orders"},
+		},
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: apply.GitSecretName, Namespace: "orders"},
+			Data:       map[string][]byte{apply.GitPrivateKey: []byte("key")},
+		},
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "orders"},
+		},
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "workflow-secret", Namespace: "orders"},
+			Data:       map[string][]byte{"key": []byte("value")},
+		},
+		&corev1.Secret{
+			ObjectMeta: metav1.ObjectMeta{Name: "orders-opencode", Namespace: "orders"},
+			Data:       map[string][]byte{apply.OpenCodeConfigKey: []byte("{}")},
+		},
 	}
 }

@@ -51,11 +51,13 @@ func (e *NameConflictError) Error() string {
 type Reconciler struct {
 	Resources apply.ResourceStore
 	Cluster   *apply.ClusterConfig
+	Secrets   SecretReader
+	Status    StatusStore
 }
 
 // Reconcile renders one config and creates, updates, or deletes its generated
-// resources.
-func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) error {
+// resources. It writes a Ready condition with the reason when a check fails.
+func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (reconcileErr error) {
 	if cfg == nil {
 		return fmt.Errorf("reconcile OctobaConfig: config is nil")
 	}
@@ -65,12 +67,39 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) err
 	if r.Cluster == nil {
 		return fmt.Errorf("reconcile OctobaConfig %q: cluster config is nil", cfg.Name)
 	}
-	if cfg.Namespace == "" {
-		return fmt.Errorf("reconcile OctobaConfig %q: namespace is required", cfg.Name)
+
+	defer func() {
+		reason, message := readyError(reconcileErr)
+		if reconcileErr == nil {
+			message = reconciledMessage(cfg)
+		}
+		cfg.Status.ObservedGeneration = cfg.Generation
+		cfg.Status.Conditions = []apply.OctobaCondition{
+			newReadyCondition(cfg, reason, message),
+		}
+		if cfg.Namespace == "" || r.Status == nil {
+			return
+		}
+		if err := r.Status.UpdateStatus(ctx, cfg); err != nil {
+			reconcileErr = errors.Join(reconcileErr, err)
+		}
+	}()
+
+	if err := validateNamespace(cfg, r.Cluster); err != nil {
+		return err
+	}
+	if err := validateSpec(cfg); err != nil {
+		return err
+	}
+	if err := validateSecrets(ctx, cfg, r.Secrets); err != nil {
+		return err
 	}
 
 	rendered, err := RenderResources(cfg, r.Cluster)
 	if err != nil {
+		return conditionError(ReasonInvalid, "render OctobaConfig %q: %v", cfg.Name, err)
+	}
+	if err := validateResourceSizes(rendered); err != nil {
 		return err
 	}
 	existing, err := r.Resources.ListExisting(ctx, []string{cfg.Namespace})
@@ -82,6 +111,14 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) err
 		return err
 	}
 	return r.execute(ctx, plan)
+}
+
+func reconciledMessage(cfg *apply.OctobaConfig) string {
+	count := len(cfg.Spec.Workflows)
+	if count == 1 {
+		return "Applied 1 workflow"
+	}
+	return fmt.Sprintf("Applied %d workflows", count)
 }
 
 // ReconcileAll reconciles every config and keeps going after one fails.
