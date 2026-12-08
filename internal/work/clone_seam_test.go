@@ -296,8 +296,13 @@ attempts: 1
 		t.Fatalf("Run() error = %v", err)
 	}
 
-	if len(tokens.repos) != 1 || tokens.repos[0].GitHubInstallationID != "7890" {
-		t.Fatalf("token repos = %+v, want the pinned installation repo", tokens.repos)
+	if len(tokens.repos) == 0 {
+		t.Fatal("token repos = empty, want the pinned installation repo")
+	}
+	for _, repo := range tokens.repos {
+		if repo.GitHubInstallationID != "7890" {
+			t.Errorf("token repo = %+v, want the pinned installation repo", repo)
+		}
 	}
 	if len(cloner.clones) != 1 {
 		t.Fatalf("clones = %+v, want one repository", cloner.clones)
@@ -315,8 +320,8 @@ attempts: 1
 	if runner.calls != 1 {
 		t.Errorf("runner calls = %d, want one command", runner.calls)
 	}
-	if strings.Contains(strings.Join(runner.commands[0].Env, "\n"), tokens.token) {
-		t.Errorf("command environment holds the installation token")
+	if got := environmentValue(runner.commands[0].Env, "GH_TOKEN"); got != tokens.token {
+		t.Errorf("GH_TOKEN = %q, want the installation token", got)
 	}
 }
 

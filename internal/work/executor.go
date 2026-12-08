@@ -47,11 +47,19 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 		}
 	}
 
-	if err := e.clone(ctx, plan); err != nil {
+	tokens, err := e.tokenSource(plan.Config.Repos, e.gitDirectory())
+	if err != nil {
+		return e.fail(ctx, plan, err)
+	}
+	if err := e.clone(ctx, plan, tokens); err != nil {
+		return e.fail(ctx, plan, err)
+	}
+	auth, err := mintCommandAuth(ctx, tokens, plan.Config.Repos)
+	if err != nil {
 		return e.fail(ctx, plan, err)
 	}
 
-	command, err := e.command(plan)
+	command, err := e.command(plan, auth)
 	if err != nil {
 		return e.fail(ctx, plan, err)
 	}
@@ -86,7 +94,7 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 	return nil
 }
 
-func (e *Executor) clone(ctx context.Context, plan *Plan) error {
+func (e *Executor) clone(ctx context.Context, plan *Plan, tokens TokenSource) error {
 	if len(plan.Config.Repos) == 0 {
 		return nil
 	}
@@ -95,14 +103,7 @@ func (e *Executor) clone(ctx context.Context, plan *Plan) error {
 	if workspace == "" {
 		workspace = WorkspaceDir
 	}
-	gitDir := e.GitDir
-	if gitDir == "" {
-		gitDir = GitDir
-	}
-	tokens, err := e.tokenSource(plan.Config.Repos, gitDir)
-	if err != nil {
-		return err
-	}
+	gitDir := e.gitDirectory()
 	clones, err := cloneSpecs(ctx, plan.Config.Repos, workspace, gitDir, tokens)
 	if err != nil {
 		return err
@@ -118,6 +119,13 @@ func (e *Executor) clone(ctx context.Context, plan *Plan) error {
 		}
 	}
 	return nil
+}
+
+func (e *Executor) gitDirectory() string {
+	if e.GitDir == "" {
+		return GitDir
+	}
+	return e.GitDir
 }
 
 func (e *Executor) tokenSource(repos []config.Repo, gitDir string) (TokenSource, error) {
@@ -158,7 +166,7 @@ func (e *Executor) now() time.Time {
 	return e.Clock.Now()
 }
 
-func (e *Executor) command(plan *Plan) (Command, error) {
+func (e *Executor) command(plan *Plan, auth *commandAuth) (Command, error) {
 	if len(plan.Config.Command) == 0 || strings.TrimSpace(plan.Config.Command[0]) == "" {
 		return Command{}, fmt.Errorf("run work command: command is empty")
 	}
@@ -166,7 +174,7 @@ func (e *Executor) command(plan *Plan) (Command, error) {
 	return Command{
 		Name:    plan.Config.Command[0],
 		Args:    append(append([]string(nil), plan.Config.Command[1:]...), plan.Config.Args...),
-		Env:     commandEnvironment(e.Environ, e.Executable, plan.Config.Out),
+		Env:     commandEnvironment(e.Environ, e.Executable, plan.Config.Out, auth),
 		Dir:     repositoryWorkingDirectory(e.WorkspaceDir, plan.Config.Repos),
 		Stdin:   e.Stdin,
 		Stdout:  writerOrStdout(e.Stdout),
@@ -175,7 +183,7 @@ func (e *Executor) command(plan *Plan) (Command, error) {
 	}, nil
 }
 
-func commandEnvironment(environ func() []string, executable string, outputs []config.Output) []string {
+func commandEnvironment(environ func() []string, executable string, outputs []config.Output, auth *commandAuth) []string {
 	if environ == nil {
 		environ = os.Environ
 	}
@@ -188,6 +196,7 @@ func commandEnvironment(environ func() []string, executable string, outputs []co
 		}
 		environment = setEnvironment(environment, name, output.FilePath())
 	}
+	environment = commandAuthEnvironment(environment, auth)
 
 	if directory := executableDirectory(executable); directory != "" {
 		path := prependPath(directory, environmentValue(environment, "PATH"))
