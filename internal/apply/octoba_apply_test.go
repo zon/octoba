@@ -2,6 +2,8 @@ package apply
 
 import (
 	"context"
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +11,9 @@ import (
 	"github.com/zon/octoba/internal/config"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -48,6 +53,7 @@ workflows:
 
 	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 		Set:           &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:       octobaApplyClusterConfig("orders"),
 		Identity:      renderTestIdentity(),
 		GitPrivateKey: []byte("private-key"),
 		ModelAPIKeys:  map[string][]byte{"anthropic": []byte("api-key")},
@@ -115,6 +121,7 @@ workflows:
 
 	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
 		Identity: renderTestIdentity(),
 	}, OctobaApplyRuntime{
 		Client:       client,
@@ -148,6 +155,7 @@ workflows:
 
 	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
 		Identity: renderTestIdentity(),
 	}, OctobaApplyRuntime{
 		Client:       client,
@@ -191,6 +199,7 @@ workflows:
 
 			err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 				Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+				Cluster:  octobaApplyClusterConfig("orders"),
 				Identity: renderTestIdentity(),
 			}, OctobaApplyRuntime{
 				Client:       client,
@@ -236,6 +245,7 @@ workflows:
 
 			err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 				Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+				Cluster:  octobaApplyClusterConfig("orders"),
 				Identity: renderTestIdentity(),
 			}, OctobaApplyRuntime{
 				Client:       client,
@@ -272,6 +282,7 @@ workflows:
 
 	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
 		Identity: renderTestIdentity(),
 	}, OctobaApplyRuntime{
 		Client:       client,
@@ -306,6 +317,7 @@ workflows:
 
 	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
 		Identity: identity,
 	}, OctobaApplyRuntime{Client: client, Configs: store})
 	if err != nil {
@@ -334,6 +346,7 @@ workflows:
 
 	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
 		Identity: renderTestIdentity(),
 	}, OctobaApplyRuntime{Client: client, Configs: store})
 	if err == nil {
@@ -364,6 +377,7 @@ workflows:
 
 	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
 		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
 		Identity: renderTestIdentity(),
 	}, OctobaApplyRuntime{Client: client, Configs: store})
 	if err != nil {
@@ -386,6 +400,125 @@ workflows:
 	}
 }
 
+func TestApplyOctobaConfigRejectsNamespaceOutsideRepoNamespaces(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{client: client}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("billing"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{Client: client, Configs: store})
+	if err == nil {
+		t.Fatal("ApplyOctobaConfig() error = nil, want a disallowed namespace error")
+	}
+	for _, part := range []string{"orders", "repoNamespaces"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	if len(store.events) != 0 {
+		t.Errorf("events = %v, want no OctobaConfig apply", store.events)
+	}
+	assertOctobaApplySecrets(t, client, "orders", []string{NATSSecretName})
+}
+
+func TestApplyOctobaConfigRejectsMissingCRD(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:  client,
+		Configs: NewOctobaConfigStore(dynamicClient),
+	})
+	if err == nil {
+		t.Fatal("ApplyOctobaConfig() error = nil, want a missing CRD error")
+	}
+	for _, part := range []string{"OctobaConfig", "CRD", OctobaConfigCRDName} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertOctobaApplySecrets(t, client, "orders", []string{NATSSecretName})
+}
+
+func TestOctobaConfigStoreCheckInstalled(t *testing.T) {
+	crd := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "apiextensions.k8s.io/v1",
+		"kind":       "CustomResourceDefinition",
+		"metadata":   map[string]interface{}{"name": OctobaConfigCRDName},
+	}}
+	tests := []struct {
+		name    string
+		objects []runtime.Object
+		wantErr []string
+	}{
+		{name: "installed", objects: []runtime.Object{crd}},
+		{name: "missing", wantErr: []string{"OctobaConfig", "CRD", OctobaConfigCRDName}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), tt.objects...)
+
+			err := NewOctobaConfigStore(client).CheckInstalled(context.Background())
+
+			if len(tt.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("CheckInstalled() error = nil, want %v", tt.wantErr)
+				}
+				for _, part := range tt.wantErr {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("error = %q, want it to contain %q", err, part)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CheckInstalled() error = %v", err)
+			}
+		})
+	}
+}
+
+func octobaApplyClusterConfig(namespaces ...string) *ClusterConfig {
+	return &ClusterConfig{RepoNamespaces: namespaces}
+}
+
+func assertOctobaApplySecrets(t *testing.T, client *fake.Clientset, namespace string, want []string) {
+	t.Helper()
+
+	secrets, err := client.CoreV1().Secrets(namespace).List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list Secrets: %v", err)
+	}
+	names := make([]string, 0, len(secrets.Items))
+	for _, secret := range secrets.Items {
+		names = append(names, secret.Name)
+	}
+	sort.Strings(names)
+	sort.Strings(want)
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("Secrets = %v, want %v", names, want)
+	}
+}
+
 func octobaApplyNATSSecret(namespace string) *corev1.Secret {
 	return &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: NATSSecretName, Namespace: namespace},
@@ -401,6 +534,10 @@ type octobaApplyRecordingStore struct {
 	secretNamesAtApply []string
 	applyGeneration    int64
 	gets               int
+}
+
+func (s *octobaApplyRecordingStore) CheckInstalled(context.Context) error {
+	return nil
 }
 
 func (s *octobaApplyRecordingStore) Apply(ctx context.Context, cfg *OctobaConfig) (*OctobaConfig, error) {

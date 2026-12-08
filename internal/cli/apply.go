@@ -144,6 +144,7 @@ func applyConfigSetWith(
 		ctx,
 		apply.OctobaApplyInputs{
 			Set:                 set,
+			Cluster:             cluster,
 			Identity:            identity,
 			GitPrivateKey:       gitCredentials.PrivateKey,
 			GitKnownHosts:       gitCredentials.KnownHosts,

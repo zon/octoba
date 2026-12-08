@@ -36,7 +36,8 @@ func TestRenderSharedResources(t *testing.T) {
 
 	configMap := configMap(t, resources, releaseNamespace, "cluster")
 	var cluster struct {
-		NATS struct {
+		RepoNamespaces []string `yaml:"repoNamespaces"`
+		NATS           struct {
 			URL    string `yaml:"url"`
 			Secret string `yaml:"secret"`
 			Auth   string `yaml:"auth"`
@@ -52,6 +53,9 @@ func TestRenderSharedResources(t *testing.T) {
 	}
 	if err := yaml.Unmarshal([]byte(configMap.Data["cluster.yaml"]), &cluster); err != nil {
 		t.Fatalf("decode cluster.yaml: %v", err)
+	}
+	if !reflect.DeepEqual(cluster.RepoNamespaces, []string{"shop", "billing"}) {
+		t.Errorf("repoNamespaces = %v, want [shop billing]", cluster.RepoNamespaces)
 	}
 	if cluster.NATS.URL != "nats://nats.octoba.svc:4222" {
 		t.Errorf("nats.url = %q", cluster.NATS.URL)

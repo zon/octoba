@@ -22,6 +22,8 @@ const (
 	OctobaConfigFieldManager = "octoba-apply"
 	// DefaultApplyTimeout is how long apply waits for Ready=True.
 	DefaultApplyTimeout = 2 * time.Minute
+	// OctobaConfigCRDName is the CustomResourceDefinition apply requires.
+	OctobaConfigCRDName = "octobaconfigs.octoba.io"
 	defaultApplyPoll    = 500 * time.Millisecond
 )
 
@@ -34,14 +36,22 @@ var finalReadyReasons = map[string]struct{}{
 	"NamespaceNotAllowed":   {},
 }
 
-var octobaConfigResource = schema.GroupVersionResource{
-	Group:    "octoba.io",
-	Version:  "v1alpha1",
-	Resource: "octobaconfigs",
-}
+var (
+	octobaConfigResource = schema.GroupVersionResource{
+		Group:    "octoba.io",
+		Version:  "v1alpha1",
+		Resource: "octobaconfigs",
+	}
+	customResourceDefinitionResource = schema.GroupVersionResource{
+		Group:    "apiextensions.k8s.io",
+		Version:  "v1",
+		Resource: "customresourcedefinitions",
+	}
+)
 
-// OctobaConfigClient reads and server-side applies OctobaConfig resources.
+// OctobaConfigClient checks, reads, and server-side applies OctobaConfig resources.
 type OctobaConfigClient interface {
+	CheckInstalled(ctx context.Context) error
 	Get(ctx context.Context, namespace, name string) (*OctobaConfig, error)
 	Apply(ctx context.Context, config *OctobaConfig) (*OctobaConfig, error)
 }
@@ -55,6 +65,24 @@ type OctobaConfigStore struct {
 // NewOctobaConfigStore returns a store backed by the dynamic client.
 func NewOctobaConfigStore(client dynamic.Interface) *OctobaConfigStore {
 	return &OctobaConfigStore{Dynamic: client}
+}
+
+// CheckInstalled verifies the OctobaConfig CustomResourceDefinition exists.
+func (s *OctobaConfigStore) CheckInstalled(ctx context.Context) error {
+	if s.Dynamic == nil {
+		return fmt.Errorf("check OctobaConfig CRD %q: dynamic client is nil", OctobaConfigCRDName)
+	}
+	_, err := s.Dynamic.Resource(customResourceDefinitionResource).Get(ctx, OctobaConfigCRDName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return fmt.Errorf(
+			"OctobaConfig CRD %q is not installed; install or upgrade the Helm chart",
+			OctobaConfigCRDName,
+		)
+	}
+	if err != nil {
+		return fmt.Errorf("get CustomResourceDefinition %q: %w", OctobaConfigCRDName, err)
+	}
+	return nil
 }
 
 // Get returns one OctobaConfig from a namespace.
@@ -155,6 +183,7 @@ func (s *OctobaConfigStore) writeWithoutApply(
 // OctobaApplyInputs are the validated inputs for applying a repository config.
 type OctobaApplyInputs struct {
 	Set                 *config.Set
+	Cluster             *ClusterConfig
 	Identity            repository.Identity
 	GitPrivateKey       []byte
 	GitKnownHosts       []byte
@@ -171,9 +200,10 @@ type OctobaApplyRuntime struct {
 	PollInterval time.Duration
 }
 
-// ApplyOctobaConfig writes the repository Secrets, applies its OctobaConfig,
-// and waits for the applied generation to report Ready=True. It does not
-// connect to NATS or touch generated workflow resources.
+// ApplyOctobaConfig checks the namespace allowlist and installed CRD, writes
+// the repository Secrets, applies its OctobaConfig, and waits for the applied
+// generation to report Ready=True. It does not connect to NATS or touch
+// generated workflow resources.
 func ApplyOctobaConfig(ctx context.Context, inputs OctobaApplyInputs, runtime OctobaApplyRuntime) error {
 	if inputs.Set == nil || len(inputs.Set.Configs) == 0 {
 		return nil
@@ -183,6 +213,15 @@ func ApplyOctobaConfig(ctx context.Context, inputs OctobaApplyInputs, runtime Oc
 	}
 	if runtime.Configs == nil {
 		return fmt.Errorf("apply: OctobaConfig client is nil")
+	}
+	if inputs.Cluster == nil {
+		return fmt.Errorf("apply: cluster config is nil")
+	}
+	if err := inputs.Cluster.ValidateConfigNamespaces(inputs.Set); err != nil {
+		return err
+	}
+	if err := runtime.Configs.CheckInstalled(ctx); err != nil {
+		return err
 	}
 
 	for _, cfg := range inputs.Set.Configs {

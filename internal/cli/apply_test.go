@@ -38,6 +38,12 @@ var applyOctobaConfigResource = schema.GroupVersionResource{
 	Resource: "octobaconfigs",
 }
 
+var applyCustomResourceDefinitionResource = schema.GroupVersionResource{
+	Group:    "apiextensions.k8s.io",
+	Version:  "v1",
+	Resource: "customresourcedefinitions",
+}
+
 func TestApplyFlags(t *testing.T) {
 	tests := []struct {
 		name string
@@ -740,7 +746,67 @@ func TestApplyInvalidClusterConfigChangesNothing(t *testing.T) {
 	assertNoApplyMutations(t, client)
 }
 
+func TestApplyRejectsNamespaceOutsideRepoNamespaces(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	cluster := applyClusterConfigMap("octoba")
+	cluster.Data[bootstrap.ConfigMapKey] = strings.Replace(applyClusterConfigData, "  - orders", "  - billing", 1)
+	client := fake.NewSimpleClientset(cluster)
+	dynamicClient := fakeApplyDynamicClient()
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, bootstrap.Connect, root, applyOptions{Repo: "github.com/zon/orders"})
+	if err == nil {
+		t.Fatal("applyRepositoryAtWith() error = nil, want a disallowed namespace error")
+	}
+	for _, part := range []string{"orders", "repoNamespaces"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
+	assertNoApplyOctobaConfigs(t, dynamicClient, "orders")
+}
+
+func TestApplyRejectsMissingOctobaConfigCRD(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClientWithoutCRD()
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, bootstrap.Connect, root, applyOptions{Repo: "github.com/zon/orders"})
+	if err == nil {
+		t.Fatal("applyRepositoryAtWith() error = nil, want a missing CRD error")
+	}
+	for _, part := range []string{"OctobaConfig", "CRD", apply.OctobaConfigCRDName} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
+	assertNoApplyOctobaConfigs(t, dynamicClient, "orders")
+}
+
+func assertNoApplyOctobaConfigs(t *testing.T, dynamicClient dynamic.Interface, namespace string) {
+	t.Helper()
+
+	configs, err := dynamicClient.Resource(applyOctobaConfigResource).Namespace(namespace).List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list OctobaConfigs in %s: %v", namespace, err)
+	}
+	if len(configs.Items) != 0 {
+		t.Errorf("OctobaConfigs in %s = %d, want none", namespace, len(configs.Items))
+	}
+}
+
 const applyClusterConfigData = `
+repoNamespaces:
+  - orders
 nats:
   url: nats://nats.octoba.svc:4222
   secret: nats
@@ -776,16 +842,43 @@ func applyRepoNATSSecret(namespace string) *corev1.Secret {
 }
 
 func fakeApplyDynamicClient() dynamic.Interface {
+	return fakeApplyDynamicClientWithCRD(true)
+}
+
+func fakeApplyDynamicClientWithoutCRD() dynamic.Interface {
+	return fakeApplyDynamicClientWithCRD(false)
+}
+
+func fakeApplyDynamicClientWithCRD(installed bool) dynamic.Interface {
+	scheme := runtime.NewScheme()
+	addApplyFakeType(scheme, applyCustomResourceDefinitionResource.GroupVersion(), "CustomResourceDefinition")
+	addApplyFakeType(scheme, applyOctobaConfigResource.GroupVersion(), "OctobaConfig")
+	addApplyFakeType(scheme, applyWorkflowTemplateResource.GroupVersion(), "WorkflowTemplate")
+
+	objects := []runtime.Object{}
+	if installed {
+		objects = append(objects, &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": applyCustomResourceDefinitionResource.GroupVersion().String(),
+			"kind":       "CustomResourceDefinition",
+			"metadata":   map[string]interface{}{"name": apply.OctobaConfigCRDName},
+		}})
+	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
-		runtime.NewScheme(),
+		scheme,
 		map[schema.GroupVersionResource]string{
 			applyWorkflowTemplateResource: "WorkflowTemplateList",
 			applyOctobaConfigResource:     "OctobaConfigList",
 		},
+		objects...,
 	)
 	client.PrependReactor("create", "octobaconfigs", markApplyConfigReady)
 	client.PrependReactor("update", "octobaconfigs", markApplyConfigReady)
 	return client
+}
+
+func addApplyFakeType(scheme *runtime.Scheme, groupVersion schema.GroupVersion, kind string) {
+	scheme.AddKnownTypeWithName(groupVersion.WithKind(kind), &unstructured.Unstructured{})
+	scheme.AddKnownTypeWithName(groupVersion.WithKind(kind+"List"), &unstructured.UnstructuredList{})
 }
 
 func markApplyConfigReady(action ktesting.Action) (bool, runtime.Object, error) {

@@ -2,6 +2,7 @@ package apply
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +27,9 @@ func TestLoadClusterConfig(t *testing.T) {
 			name:      "complete config",
 			namespace: "octoba",
 			configMap: clusterConfigMap("octoba", `
+repoNamespaces:
+  - shop
+  - billing
 nats:
   url: nats://nats.octoba.svc:4222
   secret: nats
@@ -39,6 +43,7 @@ limits:
   workflowTTL: 24h
 `),
 			want: &ClusterConfig{
+				RepoNamespaces: []string{"shop", "billing"},
 				NATS: NATSConfig{
 					URL:    "nats://nats.octoba.svc:4222",
 					Secret: "nats",
@@ -130,11 +135,68 @@ nats:
 			if err != nil {
 				t.Fatalf("LoadClusterConfig() error = %v", err)
 			}
+			if !reflect.DeepEqual(got.RepoNamespaces, tt.want.RepoNamespaces) {
+				t.Errorf("RepoNamespaces = %v, want %v", got.RepoNamespaces, tt.want.RepoNamespaces)
+			}
 			if got.NATS != tt.want.NATS {
 				t.Errorf("NATS = %+v, want %+v", got.NATS, tt.want.NATS)
 			}
 			if got.Limits != tt.want.Limits {
 				t.Errorf("Limits = %+v, want %+v", got.Limits, tt.want.Limits)
+			}
+		})
+	}
+}
+
+func TestClusterConfigValidateConfigNamespaces(t *testing.T) {
+	tests := []struct {
+		name       string
+		namespaces []string
+		configs    []*config.Config
+		wantErr    []string
+	}{
+		{
+			name:       "allowed namespace",
+			namespaces: []string{"orders", "billing"},
+			configs:    []*config.Config{{Namespace: "orders"}},
+		},
+		{
+			name:       "disallowed namespace",
+			namespaces: []string{"orders"},
+			configs:    []*config.Config{{Namespace: "billing"}},
+			wantErr:    []string{"billing", "repoNamespaces"},
+		},
+		{
+			name:    "empty list",
+			configs: []*config.Config{{Namespace: "orders"}},
+			wantErr: []string{"orders", "repoNamespaces"},
+		},
+		{
+			name:       "empty set",
+			namespaces: []string{"orders"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := &ClusterConfig{RepoNamespaces: tt.namespaces}
+			set := &config.Set{Configs: tt.configs}
+
+			err := cluster.ValidateConfigNamespaces(set)
+
+			if len(tt.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("ValidateConfigNamespaces() error = nil, want %v", tt.wantErr)
+				}
+				for _, part := range tt.wantErr {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("error = %q, want it to contain %q", err, part)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ValidateConfigNamespaces() error = %v", err)
 			}
 		})
 	}
