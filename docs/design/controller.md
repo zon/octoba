@@ -1,0 +1,73 @@
+# Controller Design
+
+One service reconciles repository configs and dispatches messages.
+
+## Service
+
+The chart deploys one `controller` Deployment in the Octoba namespace. It runs `octoba controller`. It uses one replica with the `Recreate` strategy. Two active replicas would race on consumers and stream updates.
+
+The controller holds the shared NATS credential. It is the only component that updates the stream and manages consumers. See [Connection](cluster-config.md#connection).
+
+## Watches
+
+* `OctobaConfig` in each namespace in `repoNamespaces`
+* `cluster` ConfigMap in the Octoba namespace
+* `webhooks` ConfigMap in the Octoba namespace
+* NATS reconnect events
+
+The controller reconciles on every watch event and on a periodic resync.
+
+## Reconcile
+
+For each `OctobaConfig`:
+
+1. Validate the spec, the `octoba-git` Secret, the mounted Secrets, and the OpenCode Secret.
+2. Acquire the stream lease.
+3. Read the stream. Reset activation sequences when the stream creation time differs from `status.epoch`.
+4. Add missing subjects: workflow patterns, outputs, and dead letters.
+5. Render the WorkflowTemplates and work ConfigMaps.
+6. Create, update, or delete generated resources to match the spec. Stop and set `Ready=False` with `NameConflict` when a generated name belongs to another config.
+7. Write `status` with the epoch, activation sequences, registered subjects, consumer name, `resume`, `observedGeneration`, and conditions.
+8. Create or replace the consumer. Start or stop dispatch.
+9. Release the lease.
+
+A failed step sets `Ready=False` with the reason and leaves the last good resources in place. The controller retries on the next event or resync.
+
+## Stream
+
+The controller adds missing subjects under the [stream lease](cluster-config.md#stream). It never removes a subject. The lease serializes updates with other controllers and future commands.
+
+## Webhooks
+
+The controller reads the `webhooks` ConfigMap and adds its subjects under the same lease. It retries on a ConfigMap change and on resync. It records failures in logs and metrics.
+
+## Dispatch
+
+The controller creates one consumer per `OctobaConfig` and dispatches messages. See [Consumers](consumers.md).
+
+## Ownership
+
+The controller owns the generated resources. It sets an ownerReference to the `OctobaConfig` on each WorkflowTemplate, work ConfigMap, and the OpenCode Secret. It adds the standard labels and the repository annotation. It adopts a resource only when the labels and annotation match.
+
+It deletes generated resources that the spec no longer produces. When a user deletes the `OctobaConfig`, Kubernetes garbage collection deletes them. A finalizer deletes the consumer before the resource leaves the cluster.
+
+## Status
+
+The controller writes the consumer state to `OctobaConfig.status`. See [OctobaConfig](octoba-config.md#status).
+
+## Permissions
+
+The controller ServiceAccount can:
+
+* get, list, and watch `OctobaConfig` in each namespace in `repoNamespaces`
+* update `OctobaConfig/status`
+* create, get, update, and delete WorkflowTemplates, work ConfigMaps, and owned Secrets in repository namespaces
+* create and get Workflows in repository namespaces
+* get, create, update, and delete Leases in the Octoba namespace
+* read ConfigMaps and Secrets in the Octoba namespace and repository namespaces
+
+The NATS credential needs stream read, stream info, stream update, consumer management, and dead-letter publish. See [Trust](cluster-config.md#trust).
+
+## Failure Isolation
+
+A failing config sets `Ready=False` on that `OctobaConfig`. It does not stop other configs or their dispatch. Readiness of the Deployment reflects the process, not the configs.

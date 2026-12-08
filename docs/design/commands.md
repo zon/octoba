@@ -10,53 +10,31 @@ Prints the version of the running build.
 
 ## `octoba apply`
 
-Reads every `.octoba/*.yaml` config file. It errors if they set different `octobaNamespace` values. It then reads the [cluster config](cluster-config.md) from that namespace and loops through the config files:
+Reads [`.octoba/config.yaml`](config.md). It validates the file and converts it to an [`OctobaConfig`](octoba-config.md). It writes the resource and waits for a good status.
 
-* Looks for existing resources with labels matching:
-  * `app.kubernetes.io/managed-by: Octoba`
-  * `app.kubernetes.io/part-of: <repo>`
-  * `app.kubernetes.io/instance: <config>`
-* Generates updated Kubernetes resources from the config file
-* Errors if a generated resource already exists by name with a different or missing `part-of` or `instance` label
-* Errors if the generated dispatcher ConfigMap would exceed 1 MiB
-* Applies the updated resource set
-* Deletes any existing resources not in the updated set
+Steps:
 
-It adds stream subjects before it applies workflow resources. It applies every workflow resource before the dispatcher ConfigMap. It deletes removed resources after it updates the dispatcher ConfigMap.
+* Load the config file and the cluster config
+* Resolve the [repository identity](#repository-identity) from `--repo` or the Git origin
+* Validate the config and [convert it](config.md#conversion) to the rigid CR form
+* Reject a `namespace` that is not in `repoNamespaces`
+* Write the `octoba-git` Secret from the Git options when keys are missing
+* Write the OpenCode Secret when any workflow has an effective model
+* Server-side apply the `OctobaConfig` in the config's `namespace`
+* Wait for `status.conditions[Ready]` to become true for the applied generation
+* Fail early when the condition reports a final problem
 
-When the dispatcher ConfigMap is too large, the error names the config file and tells the user to split it into multiple `.octoba/*.yaml` files.
+The command fails when the config is invalid, the API rejects the CR, the status reports a final problem, or the timeout passes. See [OctobaConfig Status](octoba-config.md#status).
 
-`<config>` is the config file name minus its extension. It must be at most 63 characters, because it is a label value. `<repo>` is the repository identifier: `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
+On failure, it prints the latest `Ready` condition reason and message. A timeout prints the condition the controller last wrote.
 
-`<normalized-path>` is the lowercased repository path, for example `zon/octoba`. Octoba replaces every non-alphanumeric character with `-` and trims leading or trailing `-`. `<hash>` is 8 characters of a hash of the full host and path.
+It does not connect to NATS. It does not render WorkflowTemplates, work ConfigMaps, consumers, or stream subjects. The [controller](controller.md) does that.
 
-Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
+It does not create RoleBindings or the `octoba-nats` Secret copy. The chart creates them for every namespace in `repoNamespaces`.
 
-`octoba apply` only manages resources with the config's `part-of` and `instance` labels. It never changes a resource's `part-of` label. On a name conflict it errors and leaves the existing resource unchanged.
+It manages one `OctobaConfig` per repository. It does not delete generated resources. The controller removes resources that the spec no longer produces. See [OctobaConfig](octoba-config.md#lifecycle).
 
-Shared resources have no `part-of` or `instance` label. The [Helm chart](helm.md) owns the dispatcher resources and the per-namespace access. It also owns the webhook gateway resources when `webhooks.enabled` is true. The dispatcher resources use `app.kubernetes.io/component: common`. The webhook gateway resources use `app.kubernetes.io/component: webhooks` so their selectors do not overlap the dispatcher.
-
-`octoba apply` does not create RoleBindings or the NATS Secret copy. The chart creates them for every namespace in `repoNamespaces`.
-
-When a config lists `repos`, `octoba apply` requires the `octoba-git` Secret in the config's namespace. It checks the Secret has the keys the config's transports need.
-
-When a key is missing, `octoba apply` errors unless the user passes its option. With the option, it creates or fills the Secret in each repo namespace that needs it before it makes any other change. See [Git Auth](git-auth.md#credentials) and [Repos](config.md#repos).
-
-When any workflow has an effective model, `octoba apply` writes the OpenCode Secret. See [OpenCode](opencode.md).
-
-The dispatcher state ConfigMap has `app.kubernetes.io/component: dispatcher-state` and no `part-of` label. [`octoba apply`](#octoba-apply) does not manage it. See [Consumers](consumers.md#state).
-
-`octoba apply` adds each workflow's mapped subject pattern to its `subjects` list and removes repeats.
-
-The dispatcher ConfigMap goes to `octobaNamespace`. WorkflowTemplates and work ConfigMaps go to the namespace from the repository config. `octoba apply` searches both namespaces for existing resources. It requires the chart's `octoba-nats` Secret in each repo namespace.
-
-It merges the top-level and workflow `secrets` lists for each workflow. It checks each mounted Secret exists in the workflow namespace and, for a `destFile` mount, that the named key exists. It errors before it makes any change. See [Secrets](config.md#secrets).
-
-`octoba apply` adds the missing subjects to the stream. See [Cluster Config](cluster-config.md#stream) for the stream update rules. It rejects a dead-letter subject that does not meet the [Dead Letter](dead-letter.md#subject) rules.
-
-It records the stream creation time and each subject pattern's activation sequence in the dispatcher ConfigMap. When the stream creation time differs from the recorded value, it resets every pattern's sequence. See [Config](config.md#workflows) for the sequence rules and [Consumers](consumers.md#start-position) for the start position.
-
-It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the workflow `ttl` or `limits.workflowTTL`.
+Options:
 
 * `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
 * `--git-private-key` — Path to the SSH private key for a missing `octoba-git` Secret
@@ -64,42 +42,44 @@ It sets each WorkflowTemplate's `ttlStrategy.secondsAfterCompletion` from the wo
 * `--github-app-id` — GitHub App ID for a missing `octoba-git` Secret
 * `--github-app-private-key` — Path to the GitHub App PEM private key for a missing `octoba-git` Secret
 * `--model-api-key <provider>=<path>` — API key for an OpenCode provider. Repeat for each provider
-* `--nats-url` — NATS URL for the command's connection. Defaults to the cluster config
+* `--timeout` — How long to wait for the `Ready` condition. Defaults to `2m`
 
-`octoba apply` needs each Git option for a missing key. The known hosts option is optional.
+It needs each Git option for a missing key. The known hosts option is optional.
 
-`--nats-url` changes only the command's connection. `octoba apply` still writes the cluster config URL into the resources it renders. Use it to connect through a local port-forward when the cluster config URL is only reachable inside the cluster.
+### Repository Identity
+
+`<repo>` is the repository identifier: `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
+
+`<normalized-path>` is the lowercased repository path, for example `zon/octoba`. Octoba replaces every non-alphanumeric character with `-` and trims leading or trailing `-`. `<hash>` is 8 characters of a hash of the full host and path.
+
+Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
+
+The identifier names the `OctobaConfig`, sets its `part-of` label, and prefixes the default workflow names.
 
 ## `octoba delete`
 
-Removes the resources that [`octoba apply`](#octoba-apply) created for a repository:
+Deletes the `OctobaConfig` for a repository and waits for its finalizer.
 
-* The dispatcher ConfigMap and the dispatcher state ConfigMap in `octobaNamespace`
-* The consumer in the [cluster config](cluster-config.md) stream
-* The WorkflowTemplates and work ConfigMaps in each repo namespace
-* The OpenCode Secret in each repo namespace
+It deletes:
+
+* The `OctobaConfig`
+* The OpenCode Secret for the repository, when it still exists
+
+The finalizer stops dispatch and deletes the consumer. Kubernetes garbage collection removes the generated resources.
 
 It does not delete:
 
-* The dispatcher Deployment, dispatcher ServiceAccount, dispatcher ClusterRole, workflow ClusterRole, or Octoba RoleBinding
-* The per-namespace RoleBindings and the `octoba-nats` Secret copy
+* Stream subjects
+* The `octoba-git` Secret, the `octoba-nats` Secret copies, or the Secrets a config mounts
+* The controller Deployment, ServiceAccount, ClusterRole, or the chart RoleBindings
 * The webhook gateway
 * The cluster ConfigMap
-* The stream update lease
-* The source Secrets, the `octoba-git` Secrets, and the Secrets a config mounts
 * Workflows already created
 
-It does not remove stream subjects.
+Options:
 
-`octoba delete` reads `.octoba/*.yaml` to find `octobaNamespace` and the repo namespaces. It errors if the config files set conflicting `octobaNamespace` values. It deletes resources with `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. With `--config`, it also filters on `app.kubernetes.io/instance: <config>`. Without `--config`, it deletes every config file for the repository.
-
-It deletes the dispatcher ConfigMap first, then the state ConfigMap, the consumer, and the remaining resources. It reads the [cluster config](cluster-config.md) to delete the consumer.
-
-The dispatcher also deletes the consumer and the state ConfigMap when it sees the ConfigMap deletion.
-
-* `--repo` — Repository host and path, for example `github.com/zon/octoba`. Defaults to the Git origin
-* `--config` — Delete only this config file. Defaults to every config file
-* `--nats-url` — NATS URL for the command's connection. Defaults to the cluster config
+* `--repo` — Repository host and path. Defaults to the Git origin
+* `--timeout` — How long to wait for the finalizer. Defaults to `2m`
 
 ## `octoba bootstrap`
 
@@ -112,21 +92,19 @@ It fails when:
 * The stream does not exist or does not use `limits` retention.
 * The stream limits do not cover `dispatchTimeout`.
 
+Options:
+
 * `--namespace | -n` — Namespace holding the NATS Secret. Defaults to `octoba`
 * `--nats-url` — NATS URL
 * `--nats-secret` — Existing Secret holding NATS credentials and TLS files. Defaults to `nats`
 * `--nats-stream` — Name of the JetStream stream carrying application messages. Defaults to `octoba`
 * `--dispatch-timeout` — Deadline for dispatch. Defaults to `1h`
 
-## `octoba validate <subject> <file>`
+## `octoba controller`
 
-Reads `<file>`, or standard input when `<file>` is `-`. It checks JSON syntax, subject syntax, and that the content fits `limits.natsPayload`. It reads the limit from the environment or the [cluster config](cluster-config.md). It does not connect to NATS.
+Runs the combined controller and dispatch service. It watches `OctobaConfig` resources and the `webhooks` ConfigMap, renders resources, manages consumers, and dispatches messages. See [Controller](controller.md).
 
-Workflows can validate an output file before publishing it. [`octoba work`](#octoba-work) makes the command available in the work step.
-
-## `octoba dispatcher`
-
-Runs the cluster-wide dispatcher service. It uses `nats.stream` from the [cluster config](cluster-config.md). [`octoba apply`](#octoba-apply) generates the ConfigMaps. See [Consumers](consumers.md) and [Argo Workflows](argo.md#dispatcher).
+The [Helm chart](helm.md) deploys it. Users do not normally run it by hand.
 
 ## `octoba gateway`
 
@@ -136,15 +114,12 @@ Users do not normally run it by hand.
 
 ## `octoba work`
 
-Runs one work step. [`octoba apply`](#octoba-apply) generates the WorkflowTemplate and work ConfigMap that run it. It gives the workflow command an installation token for authenticated `gh` commands. See [Work](work.md), [Git Auth](git-auth.md#commands), and [Dead Letter](dead-letter.md).
+Runs one work step. The [controller](controller.md) generates the WorkflowTemplate and work ConfigMap that run it. It gives the workflow command an installation token for authenticated `gh` commands. See [Work](work.md), [Git Auth](git-auth.md#commands), and [Dead Letter](dead-letter.md).
 
 Users do not normally run it by hand.
 
-## `octoba webhooks`
+## `octoba validate <subject> <file>`
 
-Adds the webhook subjects from the `webhooks` ConfigMap to the [cluster config](cluster-config.md) stream. It changes no Kubernetes resource. The [Helm chart](helm.md#webhooks) deploys the gateway and writes the ConfigMap when `webhooks.enabled` is true.
+Reads `<file>`, or standard input when `<file>` is `-`. It checks JSON syntax, subject syntax, and that the content fits `limits.natsPayload`. It reads the limit from the environment or the [cluster config](cluster-config.md). It does not connect to NATS.
 
-The command reads the repo list from the `webhooks.yaml` key. See [Webhooks Config](webhooks-config.md). It checks that the TLS Secret and repo Secrets exist. It adds each repo and event subject under the stream lease. See [Cluster Config](cluster-config.md#stream) for the lease and subject rules.
-
-* `--namespace | -n` — Namespace holding the cluster config and `webhooks` ConfigMap. Defaults to `octoba`
-* `--nats-url` — NATS URL for the command's connection. Defaults to the cluster config
+Workflows can validate an output file before publishing it. [`octoba work`](#octoba-work) makes the command available in the work step.

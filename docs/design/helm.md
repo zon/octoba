@@ -34,7 +34,7 @@ webhooks:
       secret: octoba-webhooks
 ```
 
-The chart also sets `nats` and `limits` from the fields in [Cluster Config](cluster-config.md#file). It writes them into the `cluster` ConfigMap.
+The chart also sets `repoNamespaces`, `nats`, and `limits` from the fields in [Cluster Config](cluster-config.md#file). It writes them into the `cluster` ConfigMap.
 
 The chart release namespace is the Octoba namespace. Every name in `repoNamespaces` must be an existing namespace that holds workflows. See [Config](config.md#workflows) for the repository `namespace` field. Installation fails when the chart namespace or a repo namespace does not exist.
 
@@ -42,16 +42,22 @@ The chart release namespace is the Octoba namespace. Every name in `repoNamespac
 
 ## Resources
 
-The chart creates these resources in the Octoba namespace:
+The chart creates these cluster-scoped resources:
+
+| Resource | Name |
+|---|---|
+| CustomResourceDefinition | `octobaconfigs.octoba.io` |
+| ClusterRole | `controller` |
+| ClusterRole | `workflow` |
+
+It creates these resources in the Octoba namespace:
 
 | Resource | Name |
 |---|---|
 | ConfigMap | `cluster` |
-| Deployment | `dispatcher` |
-| ServiceAccount | `dispatcher` |
-| RoleBinding | `dispatcher` |
-
-It also creates the `dispatcher` and `workflow` ClusterRoles. They are cluster-scoped.
+| Deployment | `controller` |
+| ServiceAccount | `controller` |
+| RoleBinding | `controller` |
 
 When `webhooks.enabled` is true, it also creates the `webhooks` ConfigMap, Deployment, and Service in the Octoba namespace. When it uses cert-manager, it also creates a webhook `Certificate`. See [Webhooks](#webhooks).
 
@@ -59,11 +65,19 @@ For every name in `repoNamespaces`, it creates:
 
 | Resource | Name | Content |
 |---|---|---|
-| RoleBinding | `dispatcher` | Binds the dispatcher ClusterRole to the dispatcher ServiceAccount in the Octoba namespace |
+| RoleBinding | `controller` | Binds the controller ClusterRole to the controller ServiceAccount in the Octoba namespace |
 | RoleBinding | `workflow` | Binds the workflow ClusterRole to the `default` ServiceAccount in the repo namespace |
 | Secret | `octoba-nats` | Holds a copy of the source NATS Secret |
 
-Helm labels these resources with `app.kubernetes.io/managed-by: Helm`. The [`octoba` commands](commands.md#octoba-apply) only change resources with `app.kubernetes.io/managed-by: Octoba`.
+Helm labels these resources with `app.kubernetes.io/managed-by: Helm`. [`octoba apply`](commands.md#octoba-apply) and the controller manage only resources with `app.kubernetes.io/managed-by: Octoba`.
+
+## CRD
+
+The chart installs the `OctobaConfig` CRD from a template with `helm.sh/resource-policy: keep`. The CRD is `v1alpha1` and has no conversion. See [OctobaConfig](octoba-config.md#alpha).
+
+The chart does not use the `crds/` directory, because Helm installs that directory once and does not upgrade it. `helm upgrade` updates the CRD schema. Removing the release keeps the CRD and its resources.
+
+The CRD must exist before the controller starts and before `octoba apply` writes a config.
 
 ## Secret
 
@@ -89,7 +103,7 @@ The chart uses cert-manager for the webhook TLS Secret when it can. It creates a
 
 The repo Secrets must always exist in the Octoba namespace. cert-manager manages the webhook TLS Secret only. The NATS Secret stays administrator-managed because it holds auth credentials and the server consumes it.
 
-The chart does not add the webhook subjects to the stream. Run [`octoba webhooks`](commands.md#octoba-webhooks) after install or upgrade. It reads the `webhooks` ConfigMap.
+The controller watches the `webhooks` ConfigMap and adds its subjects to the stream. See [Webhooks](webhooks.md#subjects).
 
 ## Ownership
 
@@ -103,17 +117,19 @@ The chart does not create or change:
 * The `octoba-git` Secrets
 * The Secrets a repository config mounts
 * The OpenCode Secrets
+* The `OctobaConfig` resources
 * The webhook subjects
-* The per-repo dispatcher ConfigMaps and state ConfigMaps
-* The WorkflowTemplates and work ConfigMaps
+* The WorkflowTemplates, work ConfigMaps, and consumers
 * The stream update lease
 
-`octoba apply` creates the per-repo dispatcher ConfigMaps in the Octoba namespace and the WorkflowTemplates and work ConfigMaps in the repo namespaces. It creates the per-config OpenCode Secret when any workflow has an effective model. It fails when a repository targets a namespace outside `repoNamespaces`. See [Commands](commands.md#octoba-apply) for the Secrets it requires.
+[`octoba apply`](commands.md#octoba-apply) creates the `OctobaConfig` in the repo namespace and the OpenCode Secret when any workflow has an effective model. It fails when a repository targets a namespace outside `repoNamespaces`.
 
-`octoba webhooks` adds the webhook subjects to the stream. See [Commands](commands.md#octoba-webhooks).
+The [controller](controller.md) creates the WorkflowTemplates, work ConfigMaps, and consumers. It owns them through the `OctobaConfig` ownerReference.
 
 ## Install
 
 Create the Octoba namespace, the repo namespaces, the NATS Secret, and the stream first. Then run [`octoba bootstrap`](commands.md#octoba-bootstrap) to check the Secret and stream, and install the chart. Set `webhooks.enabled` when the cluster receives GitHub webhooks. See [Install](../install.md).
+
+Install the CRD before the controller and before `octoba apply`. The chart does both.
 
 Upgrade with `helm upgrade`. The chart replaces its resources in place. See [Upgrade](../upgrade.md).

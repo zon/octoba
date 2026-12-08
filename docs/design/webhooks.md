@@ -4,7 +4,7 @@ How the webhook gateway turns GitHub webhooks into stream messages.
 
 ## Gateway
 
-The [Helm chart](helm.md#webhooks) deploys one gateway for the cluster when `webhooks.enabled` is true. It publishes to the stream named by `nats.stream` in the [cluster config](cluster-config.md#stream). The dispatcher consumes the messages directly. See [Consumers](consumers.md).
+The [Helm chart](helm.md#webhooks) deploys one gateway for the cluster when `webhooks.enabled` is true. It publishes to the stream named by `nats.stream` in the [cluster config](cluster-config.md#stream). The [controller](controller.md) consumes the messages directly. See [Consumers](consumers.md).
 
 ## Command
 
@@ -20,7 +20,7 @@ The gateway terminates TLS on port 8443, and the Service exposes port 443. It re
 
 The subject for a repo and event is `github.<path>.<event>`. `<path>` is the repo `uri` without its host: the part after the first `/`, normalized as in [Request](#request). A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
 
-[`octoba webhooks`](commands.md#octoba-webhooks) adds each repo and event subject to the stream. When a repo `events` list is empty, it adds `github.<path>.>` so the stream accepts any event. Filters do not change the subjects. The chart does not add subjects.
+The [controller](controller.md) watches the `webhooks` ConfigMap and adds each repo and event subject to the stream. When a repo `events` list is empty, it adds `github.<path>.>` so the stream accepts any event. Filters do not change the subjects. The chart does not add subjects.
 
 ## Request
 

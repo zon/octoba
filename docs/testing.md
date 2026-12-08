@@ -7,7 +7,7 @@ Test each behavior at the lowest layer that can prove it. Most tests should run 
 | Layer | Covers | Needs | Command | Runs |
 | --- | --- | --- | --- | --- |
 | Unit | Config, naming, subject matching, start position, outputs, dead letters | Nothing | `just test-unit` | Every change |
-| Seam | Dispatcher state machine, `work`, webhooks, `validate` | Fakes | `just test-seam` | Every change |
+| Seam | Controller state machine, `work`, webhooks, `validate` | Fakes | `just test-seam` | Every change |
 | Integration | Kubernetes and NATS behavior | API server, NATS server | `just test-integration` | Pull requests |
 | End to end | Deployed components | kind, Argo Workflows | `just test-e2e` | Dev, main, and nightly |
 
@@ -49,7 +49,9 @@ Use table-driven tests. Fuzz config parsing, subject matching, and name normaliz
 
 ## Seam Tests
 
-Drive the dispatcher against fakes. Cover every case in [Startup](design/consumers.md#startup), and the replace steps with a crash before and after the state write. Add epoch mismatch, config deletion, re-apply, replay, retry, deadline, abandon, and a failed dead-letter publish.
+Drive the controller against fakes. Cover every case in [Startup](design/consumers.md#startup), and the replace steps with a crash before and after the status write. Add epoch mismatch, config deletion, re-apply, replay, retry, deadline, abandon, and a failed dead-letter publish.
+
+Test the authoring config conversion to `OctobaConfig`. Cover every shorthand, default workflow name, and invalid field. Test the controller status reasons for a missing Secret, a rejected subject, and a namespace without access.
 
 Test [`octoba work`](design/work.md) with a temporary directory and a fake runner. Cover exit codes 0, 1, and 3, a missing output with and without a default, an empty output, invalid JSON, a payload that is too large, and the message ID.
 
@@ -72,8 +74,7 @@ Add one path test that applies a fixture, dispatches a message, runs work, and c
 Run a small smoke suite on kind with Argo Workflows and Helm installed:
 
 * Install the Helm chart with `webhooks.enabled` and a webhook TLS Secret
-* `octoba webhooks`
-* `octoba apply` with a repository fixture
+* `octoba apply` with a repository fixture, and wait for `Ready`
 * Publish a message and check for the Workflow and its output
 * Send a signed webhook
 * `octoba delete`
@@ -98,7 +99,7 @@ staticcheck ./...
 
 Run `just test-e2e` and longer fuzz targets on main, dev, and nightly. Use short fuzz runs on pull requests.
 
-Treat coverage as a signal for the dispatcher and apply planning. Do not set a global coverage target.
+Treat coverage as a signal for the controller and apply conversion. Do not set a global coverage target.
 
 ## Related
 

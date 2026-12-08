@@ -7,6 +7,7 @@ Cluster config sets values shared by every Octoba component in a cluster.
 The [Helm chart](helm.md) creates the `cluster` ConfigMap and the shared resources in the Octoba namespace. The ConfigMap holds the cluster config under the `cluster.yaml` key.
 
 ```yaml
+repoNamespaces: [shop, billing] # namespaces the controller watches
 nats:
   url: nats://nats.octoba.svc:4222 # required
   secret: nats                     # default: nats
@@ -20,6 +21,8 @@ limits:
   workflowTTL: 168h
 ```
 
+`repoNamespaces` lists the namespaces that hold repository configs. The chart writes it from its `repoNamespaces` value. The [controller](controller.md) watches `OctobaConfig` resources in these namespaces. [`octoba apply`](commands.md#octoba-apply) rejects a config whose `namespace` is not in the list.
+
 ## Connection
 
 `url` holds one or more comma-separated NATS URLs.
@@ -30,27 +33,27 @@ limits:
 
 `tls` records the TLS setting. Enable it when the Secret has `ca.crt`. The client verifies the server certificate with `ca.crt`.
 
-[`octoba apply`](commands.md#octoba-apply), [`octoba delete`](commands.md#octoba-delete), and [`octoba webhooks`](commands.md#octoba-webhooks) accept `--nats-url` to override `url` for their own connection. They still use `url` from this config for the resources they write. A local user can port-forward the NATS Service and pass the forwarded URL when the configured URL is only reachable inside the cluster.
+[`octoba bootstrap`](commands.md#octoba-bootstrap) accepts `--nats-url` to override `url` for its own connection. The [controller](controller.md) reads its connection from the environment the chart renders. [`octoba apply`](commands.md#octoba-apply) and [`octoba delete`](commands.md#octoba-delete) do not connect to NATS.
 
 See [Secret](#secret) for the required keys.
 
 ## Stream
 
-`stream` names the JetStream stream that carries application messages. The cluster administrator creates it. The chart records it from `nats.stream`. `octoba work` and the webhook gateway publish to it. The dispatcher consumes it.
+`stream` names the JetStream stream that carries application messages. The cluster administrator creates it. The chart records it from `nats.stream`. `octoba work` and the webhook gateway publish to it. The [controller](controller.md) consumes it.
 
 The NATS server must be 2.10 or later. See [Consumers](consumers.md#filters).
 
 A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
 
-`octoba apply` adds missing workflow subject patterns, output subjects, and dead-letter subjects to the stream. `octoba webhooks` adds missing webhook subjects. They do not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. Both commands fail when the stream rejects a subject or pattern, including when another stream already captures it. The shared credential must allow stream updates.
+The [controller](controller.md) adds missing workflow subject patterns, output subjects, dead-letter subjects, and webhook subjects to the stream. It does not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. The controller sets `Ready=False` on the config when the stream rejects a subject or pattern, including when another stream already captures it. The shared credential must allow stream updates.
 
-`octoba apply` and `octoba webhooks` hold a Kubernetes Lease for the stream in the Octoba namespace while they update it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. They read the stream config under the lease, add their subjects, write the config, and release the lease.
+The controller holds a Kubernetes Lease for the stream in the Octoba namespace while it updates it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. It reads the stream config under the lease, adds its subjects, writes the config, and releases the lease.
 
-The lease makes commands that update the same stream run one at a time, so they cannot overwrite each other's subjects. A command waits for the lease and fails when it cannot acquire it in time. The lease expires when a command stops without releasing it. The command needs `create`, `get`, `update`, and `delete` on the lease.
+The lease makes stream updates run one at a time, so they cannot overwrite each other's subjects. The controller waits for the lease and retries when it cannot acquire it in time. The lease expires when the controller stops without releasing it. The controller needs `create`, `get`, `update`, and `delete` on the lease.
 
-The dispatcher uses the shared credential and needs consumer management. `octoba apply` and `octoba webhooks` need stream update. See [Consumers](consumers.md#permissions) and [Trust](#trust).
+The controller uses the shared credential. It needs stream update, stream read, consumer management, and dead-letter publish. See [Consumers](consumers.md#permissions) and [Trust](#trust).
 
-The stream must use `limits` retention. The dispatcher acknowledges a message before `octoba work` fetches it by sequence.
+The stream must use `limits` retention. The controller acknowledges a message before `octoba work` fetches it by sequence.
 
 Octoba uses the stream creation time as the stream epoch. A recreated stream has a new epoch. See [Argo Workflows](argo.md#workflows) for the Workflow name and [Work](work.md) for the epoch check.
 
@@ -62,11 +65,11 @@ Set `duplicate_window` to cover the dispatch deadline, Workflow retries, and web
 
 `limits` values use Kubernetes quantity units, except `dispatchTimeout` and `workflowTTL`, which use a duration, and `dispatchAttempts`, which is a count.
 
-`limits.natsPayload` is the maximum NATS message payload for input and output messages. It is required. Set it to the server's `max_payload` or lower.
+`limits.natsPayload` is the maximum NATS message payload for input and output messages. Octoba requires it. Set it to the server's `max_payload` or lower.
 
-`limits.dispatchAttempts` is the number of message deliveries the dispatcher tries before it gives up on creating a Workflow. It defaults to 5. The chart writes it from `limits.dispatchAttempts`. See [Dead Letter](dead-letter.md#dispatch).
+`limits.dispatchAttempts` is the number of message deliveries the controller tries before it gives up on creating a Workflow. It defaults to 5. The chart writes it from `limits.dispatchAttempts`. See [Dead Letter](dead-letter.md#dispatch).
 
-`limits.dispatchTimeout` is the deadline for dispatch. It defaults to 1 hour. The chart writes it from `limits.dispatchTimeout`. It must be less than the stream `max_age`. The dispatcher stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
+`limits.dispatchTimeout` is the deadline for dispatch. It defaults to 1 hour. The chart writes it from `limits.dispatchTimeout`. It must be less than the stream `max_age`. The controller stops retrying a message at the deadline. See [Dead Letter](dead-letter.md#dispatch).
 
 `limits.workflowTTL` is how long Octoba keeps a finished Workflow. It defaults to 168 hours. The chart writes it from `limits.workflowTTL`. A workflow `ttl` overrides it. See [Argo Workflows](argo.md#workflows).
 
@@ -104,7 +107,7 @@ A Secret belongs to one namespace. The chart copies the source Secret into each 
 
 ## Trust
 
-Octoba uses one credential for the dispatcher, the webhook gateway, and every work step. It needs the union of their permissions:
+Octoba uses one credential for the controller, the webhook gateway, and every work step. It needs the union of their permissions:
 
 * Stream update
 * Stream read and stream info
@@ -117,4 +120,4 @@ The credential can read every message in the stream with `GetMsg`. It can publis
 
 The chart copies the Secret values into each repo namespace. Other resources reference the copy by name. `octoba apply` does not write NATS secret values. It writes the `octoba-git` Secret only when it fills missing git credentials. It writes the OpenCode Secret when any workflow has an effective model. See [Repos](config.md#repos) and [OpenCode](opencode.md).
 
-The [Helm chart](helm.md) renders the connection and limits into the dispatcher Deployment. When `webhooks.enabled` is true, it renders the connection into the webhook gateway Deployment. `octoba apply` renders the connection and limits into the work step environment and the WorkflowTemplate. The components do not read the cluster config at runtime. Rerun `helm upgrade` or `octoba apply` after changing it.
+The [Helm chart](helm.md) renders the connection and limits into the controller Deployment. When `webhooks.enabled` is true, it renders the connection into the webhook gateway Deployment. The [controller](controller.md) renders the connection and limits into the work step environment and the WorkflowTemplate. It watches the cluster config and re-renders when it changes. Rerun `octoba apply` after changing a repository config.

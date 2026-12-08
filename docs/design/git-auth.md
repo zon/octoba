@@ -50,14 +50,14 @@ stringData:
     ...
 ```
 
-[`octoba apply`](commands.md#octoba-apply) checks for the keys the config needs before it changes any resource. It fills only absent keys and never overwrites a key that exists. It takes the values from these options:
+[`octoba apply`](commands.md#octoba-apply) checks for the keys the config needs before it writes the `OctobaConfig`. It fills only absent keys and never overwrites a key that exists. It takes the values from these options:
 
 * `--git-private-key` — `ssh-privatekey`
 * `--git-known-hosts` — `ssh-knownhosts`
 * `--github-app-id` — `github-app-id`
 * `--github-app-private-key` — `github-app-private-key`
 
-A missing key without its option fails `octoba apply`. `octoba delete` does not remove the Secret.
+A missing key without its option fails `octoba apply`. The [controller](controller.md) rechecks the Secret and reports a missing key as `Ready=False` with `MissingSecret`. `octoba delete` does not remove the Secret.
 
 ## Installation
 

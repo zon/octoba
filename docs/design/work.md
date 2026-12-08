@@ -6,7 +6,7 @@ How [`octoba work`](commands.md#octoba-work) runs a work step.
 
 The WorkflowTemplate runs a single step with one container. The container uses the image from the [repository config](config.md) and runs `octoba work`. The work image includes `octoba`, `git`, and `gh`. The container mounts the work ConfigMap at `/etc/octoba/work.yaml`, the `octoba-nats` Secret, the [configured Secrets](config.md#secrets) at their destinations, and emptyDirs at `/inputs`, `/outputs`, and `/workspace`. When the config lists `repos`, it also mounts the `octoba-git` Secret at `/etc/octoba/git`. When any workflow has an effective model, it mounts the rendered OpenCode Secret key at `/etc/opencode/opencode.json`. See [OpenCode](opencode.md) and [Release](release.md#work-image) for the work image.
 
-The work ConfigMap holds the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). It does not hold Secret data.
+The [controller](controller.md) renders the work ConfigMap with the generated command, args, repo list, output mapping, and dead-letter settings from the [repository config](config.md). It does not hold Secret data.
 
 The step environment holds the NATS connection and limits from the [cluster config](cluster-config.md). The `octoba-nats` Secret contains the shared NATS credentials. See [Trust](cluster-config.md#trust).
 

@@ -6,7 +6,7 @@ How Octoba handles messages that a workflow cannot process.
 
 A message can fail in two places:
 
-* Dispatch — the dispatcher cannot create the Workflow. Octoba has not acknowledged the message.
+* Dispatch — the controller cannot create the Workflow. Octoba has not acknowledged the message.
 * Work — the workflow command, input fetch, or output publish fails. Octoba has already acknowledged the message.
 
 Dispatch publishes a dead letter when the dispatch attempts run out or the dispatch deadline passes. Work publishes one when its work attempts run out, it cannot fetch the source message, or the stream epoch differs.
@@ -28,9 +28,9 @@ The [repository config](config.md) sets a top-level `deadLetter` as the default 
 
 ## Subject
 
-`octoba apply` adds each dead-letter subject to the stream. The shared credential must allow publish access to the dead-letter subjects. See [Cluster Config](cluster-config.md#stream) for the stream update and [Trust](cluster-config.md#trust) for the credential.
+The [controller](controller.md) adds each dead-letter subject to the stream. The shared credential must allow publish access to the dead-letter subjects. See [Cluster Config](cluster-config.md#stream) for the stream update and [Trust](cluster-config.md#trust) for the credential.
 
-Several workflows may share a dead-letter subject. A dead-letter subject may also trigger another workflow. This is how a retry or alert workflow attaches to failures. `octoba apply` rejects a workflow whose dead-letter subject matches one of its own subject patterns.
+Several workflows may share a dead-letter subject. A dead-letter subject may also trigger another workflow. This is how a retry or alert workflow attaches to failures. Octoba rejects a workflow whose dead-letter subject matches one of its own subject patterns.
 
 ## Envelope
 
@@ -89,19 +89,19 @@ Octoba sets `Nats-Msg-Id` from the source stream, stream epoch, sequence, target
 
 ## Dispatch
 
-The dispatcher creates a Workflow for each matching workflow in the ConfigMap.
+The controller creates a Workflow for each matching workflow in the config.
 
-It retries the message until the [dispatch attempts](cluster-config.md#limits) run out or the dispatch deadline passes. It measures the deadline from the source message timestamp. A dispatcher restart does not reset the delivery count or the deadline.
+It retries the message until the [dispatch attempts](cluster-config.md#limits) run out or the dispatch deadline passes. It measures the deadline from the source message timestamp. A controller restart does not reset the delivery count or the deadline.
 
-A workflow becomes resolved when its Workflow exists, when the dispatcher publishes its dead letter, or when the dispatcher abandons it.
+A workflow becomes resolved when its Workflow exists, when the controller publishes its dead letter, or when the controller abandons it.
 
-Once the dispatch attempts run out or the deadline passes, the dispatcher stops creating Workflows. It publishes a dead letter for each unresolved workflow that has one. It records an abandoned workflow for each unresolved workflow without one. It increments `octoba_dispatch_abandoned_total` with the workflow name.
+Once the dispatch attempts run out or the deadline passes, the controller stops creating Workflows. It publishes a dead letter for each unresolved workflow that has one. It records an abandoned workflow for each unresolved workflow without one. It increments `octoba_dispatch_abandoned_total` with the workflow name.
 
 It acknowledges the message once every matching workflow resolves.
 
 A Workflow that already exists counts as created. A consumer replacement resets the delivery count. See [Consumers](consumers.md#replace).
 
-If the dead-letter publish fails, the dispatcher does not acknowledge the message. The stream delivers it again. At the dispatch deadline, it acknowledges the message and increments `octoba_dead_letter_failed_total` with the workflow name. The stream keeps the source message.
+If the dead-letter publish fails, the controller does not acknowledge the message. The stream delivers it again. At the dispatch deadline, it acknowledges the message and increments `octoba_dead_letter_failed_total` with the workflow name. The stream keeps the source message.
 
 ## Work
 
@@ -115,4 +115,4 @@ The command may run more than once before the dead letter. A dead letter does no
 
 ## Apply
 
-`octoba apply` renders the dead-letter subject into the dispatcher ConfigMap and the subject and attempts into the work ConfigMap. It adds the subject to the stream. See [Commands](commands.md#octoba-apply).
+The [controller](controller.md) renders the dead-letter subject and attempts into the work ConfigMap. It adds the subject to the stream. See [Controller](controller.md#reconcile).

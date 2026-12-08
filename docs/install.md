@@ -95,7 +95,7 @@ helm install octoba oci://ghcr.io/zon/charts/octoba \
   --values values.yaml
 ```
 
-The chart expects the Octoba namespace and every `repoNamespaces` entry to exist. It creates the dispatcher Deployment, the shared RBAC, and the per-namespace RoleBindings and `octoba-nats` Secret copies. See [Helm](design/helm.md#resources).
+The chart expects the Octoba namespace and every `repoNamespaces` entry to exist. It installs the `OctobaConfig` CRD, the controller Deployment, the shared RBAC, and the per-namespace RoleBindings and `octoba-nats` Secret copies. See [Helm](design/helm.md#resources).
 
 Use the release version without `v` as the chart version and image tag. See [Release Image](design/release.md#image) and [Release Version](design/release.md#version).
 
@@ -109,9 +109,9 @@ COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 
 Install `git` and the [gh](https://cli.github.com/) CLI in the image. The work step uses `gh` for HTTPS Git auth.
 
-Use an image from the same major version as the cluster. See [Work Image](design/release.md#work-image) and [Work](design/work.md#step). Octoba does not check the image for the binary or tools. A missing binary or tool fails when it is used.
+Use an image from the same major version as the cluster. See [Work Image](design/release.md#work-image) and [Work](design/work.md#step). Octoba does not check the image for the binary or tools. A missing binary or tool fails when a workflow uses it.
 
-### 6. Add `.octoba/*.yaml` to each repository and run `octoba apply`
+### 6. Add `.octoba/config.yaml` to each repository and run `octoba apply`
 
 Point each workflow image at the image from step 5.
 
@@ -119,13 +119,11 @@ Point each workflow image at the image from step 5.
 octoba apply
 ```
 
-The command uses the Git origin as the repository. Pass `--repo` to override it. See [Config Image](design/config.md#image), [Config Workflows](design/config.md#workflows), [Apply](design/commands.md#octoba-apply), and [Argo Workflows](design/argo.md#workflows).
-
-When `nats.url` is only reachable inside the cluster, pass `--nats-url` with a locally forwarded NATS URL. The resources still use `nats.url`.
+The command uses the Git origin as the repository. Pass `--repo` to override it. It converts the config to an `OctobaConfig` and waits for the controller to report `Ready`. See [Config Image](design/config.md#image), [Config Workflows](design/config.md#workflows), [Apply](design/commands.md#octoba-apply), and [Argo Workflows](design/argo.md#workflows).
 
 ### 7. Enable webhooks when the cluster receives GitHub webhooks
 
-Create one Secret per repository. For TLS, use cert-manager when it is installed, or create the TLS Secret yourself.
+Create one Secret per repository. For TLS, use cert-manager when the cluster has it, or create the TLS Secret yourself.
 
 With cert-manager, set `webhooks.enabled: true` and add the gateway config:
 
@@ -158,10 +156,6 @@ helm upgrade octoba oci://ghcr.io/zon/charts/octoba \
   --values values.yaml
 ```
 
-Add the webhook subjects to the stream:
+The controller watches the `webhooks` ConfigMap and adds the subjects. You do not run a command. Wait for the controller to reconcile after the chart upgrade.
 
-```sh
-octoba webhooks
-```
-
-See [Webhooks Config](design/webhooks-config.md), [Webhook TLS](design/webhooks.md#tls), [Webhooks Command](design/commands.md#octoba-webhooks), and [Helm](design/helm.md#webhooks).
+See [Webhooks Config](design/webhooks-config.md), [Webhook TLS](design/webhooks.md#tls), [Webhooks](design/webhooks.md#subjects), and [Helm](design/helm.md#webhooks).

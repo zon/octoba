@@ -1,35 +1,53 @@
 # Config Design
 
-`.octoba/*.yaml` repository config schema. Most properties are optional.
+`.octoba/config.yaml` repository config schema. Most properties are optional. The schema is easy to write. [`octoba apply`](commands.md#octoba-apply) converts it to the rigid [`OctobaConfig`](octoba-config.md).
 
 ```yaml
 namespace: string       # required
-octobaNamespace: string
-image: <image>
-model: string            # default OpenCode model
+octobaNamespace: string # default: octoba
+image: <image>          # default image
+model: string           # default OpenCode model
 deadLetter: <subject | <dead-letter>> # default for every workflow
-secrets: [<secret>]      # mounts on every workflow
-repos:
-- uri: string                  # required
-  dir: string                  # default: base name of uri
-  workingDir: bool             # default: false
-  githubInstallationId: string # optional, HTTPS only
+secrets: [<secret>]     # mounts on every workflow
+repos: [<repo>]
 workflows:
   <subject-pattern>: <workflow>
 ```
 
 * `namespace` — Sets the namespace the workflows run in. It must be in the [Helm chart](helm.md)'s `repoNamespaces`
-* `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. It is the chart release namespace. Defaults to `octoba`. All config files must use the same value.
+* `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The controller lives here. It is the chart release namespace. Defaults to `octoba`
 * `<image>` — Defines the default container [image](#image) for each workflow
 * `model` — Sets the default OpenCode model for every workflow. See [Model](#model)
-* `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](dead-letter.md)
+* `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](#dead-letter)
 * `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
-* `<repos>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
+* `<repo>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
 * `<workflows>` — Maps a NATS subject pattern to a [workflow](#workflows)
+
+Each repository has one config file. The [repository identifier](commands.md#octoba-apply) names the `OctobaConfig` and prefixes the default workflow names.
+
+## Shorthands
+
+The authoring schema accepts a string where an object is also valid.
+
+* `<image>` — `repository:tag`, or an [image](#image) object
+* `<subject>` — A dead-letter subject, or a [dead-letter](#dead-letter) object
+* `<secret>` — A Secret name, or a [secret](#secrets) object
+* `<repo>` — A repository URI, or a [repo](#repos) object
+* Output — An output subject, or an [output](#output) object
+
+The `OctobaConfig` uses the object form. [`octoba apply`](commands.md#octoba-apply) expands the shorthands.
 
 ## Image
 
-An object configuring a container image.
+The image sets the container image a workflow uses.
+
+```yaml
+image: ghcr.io/zon/octoba:1.2.3
+```
+
+A tag after the last `:` sets the tag. Without a tag, the image has no tag.
+
+It also accepts an object:
 
 ```yaml
 repository: string # required
@@ -40,11 +58,22 @@ See [Work Image](release.md#work-image) for the image convention and build steps
 
 ## Model
 
-`model` sets the default OpenCode model for every workflow. It uses `<provider>/<model>`, for example `anthropic/claude-sonnet-5-5`. A workflow `model` overrides it. See [Model](opencode.md#model).
+`model` sets the default OpenCode model. It uses `<provider>/<model>`, for example `anthropic/claude-sonnet-5-5`. A workflow `model` overrides it. See [Model](opencode.md#model).
 
 ## Dead Letter
 
-`deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `null` to disable it. The `attempts` value sets work step attempts. Dispatch attempts come from the [cluster config](cluster-config.md#limits). See [Dead Letter](dead-letter.md).
+`deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `deadLetter: null` to disable it. The `attempts` value sets work step attempts. Dispatch attempts come from the [cluster config](cluster-config.md#limits). See [Dead Letter](dead-letter.md).
+
+```yaml
+deadLetter: orders.failed
+```
+
+It also accepts an object:
+
+```yaml
+subject: string   # required
+attempts: integer # default: 1, work only
+```
 
 ## Repos
 
@@ -52,12 +81,12 @@ See [Work Image](release.md#work-image) for the image convention and build steps
 
 ```yaml
 repos:
-- uri: github.com/zon/octoba
-  dir: octoba
-  workingDir: true
+- github.com/zon/octoba
 - uri: https://github.com/zon/other
-  githubInstallationId: "7890"
+  workingDir: true
 ```
+
+A string is short form for `{uri: <string>}`.
 
 `uri` is the repository host and path. A bare host and path or a `git@<host>:<path>` value uses SSH. An `https://` value uses HTTPS. Octoba rejects `http://`. See [Git Auth](git-auth.md) for the transports.
 
@@ -73,11 +102,20 @@ Each repo namespace with a config that lists `repos` must hold the `octoba-git` 
 
 An HTTPS repo gives the workflow command an authenticated `gh` for that installation. See [Git Auth](git-auth.md#commands).
 
-[`octoba apply`](commands.md#octoba-apply) checks the Secret has the keys the config needs. When a key is missing, `octoba apply` requires its option: `--git-private-key`, `--git-known-hosts`, `--github-app-id`, or `--github-app-private-key`. See [Git Auth](git-auth.md#credentials) and [Work](work.md#repositories) for how the work step uses the credentials.
+[`octoba apply`](commands.md#octoba-apply) checks the Secret has the keys the config needs before it writes the `OctobaConfig`. When a key is missing, it requires its option: `--git-private-key`, `--git-known-hosts`, `--github-app-id`, or `--github-app-private-key`. The controller rechecks the Secret and reports a missing key in status. See [Git Auth](git-auth.md#credentials) and [Work](work.md#repositories) for how the work step uses the credentials.
 
 ## Secrets
 
 `secrets` lists Kubernetes Secrets to mount in the work step container. The top-level list mounts on every workflow in the file. A workflow `secrets` list adds mounts for that workflow. When a workflow entry has the same `name` as a top-level entry, it replaces that entry. A list cannot name the same Secret twice.
+
+```yaml
+secrets:
+- shared
+- name: orders-token
+  destFile: /run/secrets/orders-token
+```
+
+A string is short form for `{name: <string>}`.
 
 An entry configures one mount:
 
@@ -87,9 +125,9 @@ destFile: string # mount one key at this file
 destDir: string  # mount every key at this directory
 ```
 
-`name` is the Secret name. The Secret must exist in the workflow namespace. [`octoba apply`](commands.md#octoba-apply) checks it before it makes any change.
+`name` is the Secret name. The Secret must exist in the workflow namespace. [`octoba apply`](commands.md#octoba-apply) checks it before it writes the CR. The controller rechecks it.
 
-`destFile` mounts one key as a file. The file base name names the Secret key, so `destFile: /run/secrets/token` mounts key `token`. `octoba apply` checks the key exists.
+`destFile` mounts one key as a file. The file base name names the Secret key, so `destFile: /run/secrets/token` mounts key `token`. Octoba checks the key exists.
 
 `destDir` mounts every key in the Secret at the directory.
 
@@ -108,14 +146,14 @@ workflows:
       destFile: /run/secrets/orders-token
 ```
 
-`octoba apply` mounts the effective list. The work ConfigMap does not hold Secret data. See [Work](work.md#step).
+The controller mounts the effective list. The work ConfigMap does not hold Secret data. See [Work](work.md#step).
 
 ## Workflows
 
 An object defining an Argo Workflow that a message triggers.
 
 ```yaml
-name: string             # defaults to <file-name>-<subject-pattern>
+name: string             # defaults to <repository identifier>-<subject pattern>
 subjects: [string]       # additional subject patterns
 image: <image>           # overrides the default image
 model: string            # overrides the root model
@@ -126,26 +164,26 @@ mutex: string            # serializes workflows that share this name
 prompt: string           # OpenCode message. Required when command is absent
 command: [string]        # workflow command. Required when prompt is absent
 args: [string]           # command args. Mutually exclusive with prompt
-out: [string | <output>] # output subjects or objects
+out: [<subject> | <output>] # output subjects or objects
 ```
 
 A workflow sets exactly one of `prompt` and `command`. See [Prompt](#prompt).
 
 `name` is the workflow name. Octoba normalizes it to a DNS label. It lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`. An explicit name must be at most 63 characters after normalization.
 
-The default is the normalized `<file-name>-<subject-pattern>`. `<file-name>` is the config file name minus its extension. When the default exceeds 63 characters, Octoba truncates the normalized name to leave room for a short hash. It appends a hash of the raw `<file-name>:<subject-pattern>`.
+The default is the normalized `<repository identifier>-<subject pattern>`. The [repository identifier](commands.md#octoba-apply) is the config's `part-of` value. When the default exceeds 63 characters, Octoba truncates the normalized name to leave room for a short hash. It appends a hash of the raw `<repository identifier>:<subject-pattern>`.
 
 `ttl` sets how long Octoba keeps a finished Workflow. It uses a duration, for example `72h`. It defaults to `limits.workflowTTL` in the [cluster config](cluster-config.md#limits). See [Argo Workflows](argo.md#workflows).
 
 `mutex` serializes Workflows that use the same value in the same namespace. Argo runs one of them at a time and queues the rest in creation order. It must be a DNS label and cannot use input mapping. Without it, the Workflow has no mutex.
 
-`subjects` lists additional subject patterns that trigger the workflow. `octoba apply` adds the mapped subject pattern to this list and removes repeats.
+`subjects` lists additional subject patterns that trigger the workflow. [`octoba apply`](commands.md#octoba-apply) adds the mapped subject pattern to this list and removes repeats.
 
 A subject pattern may use `*` to match one token or `>` to match the rest.
 
-`octoba apply` errors if two workflows produce the same name. That includes two short defaults that collide. Set an explicit `name` on one workflow.
+Octoba errors if two workflows produce the same name. That includes two short defaults that collide. Set an explicit `name` on one workflow.
 
-Octoba records an activation sequence for each subject pattern when it first applies the pattern. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position) for how a message matches a pattern.
+The controller records an activation sequence for each subject pattern when it first applies the pattern. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position) for how a message matches a pattern.
 
 ### Prompt
 
@@ -177,6 +215,18 @@ file: string
 default: string
 ```
 
-`octoba apply` errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the workflow.
+Octoba errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the workflow.
 
-`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. See [Work](work.md#output) for default handling. `octoba apply` validates all workflow output together. It errors if a single output is invalid.
+`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. See [Work](work.md#output) for default handling. Octoba validates all workflow output together. It errors if a single output is invalid.
+
+## Conversion
+
+[`octoba apply`](commands.md#octoba-apply) converts the authoring schema to the [`OctobaConfig`](octoba-config.md). It:
+
+* Expands every shorthand to its object form
+* Gives every workflow an explicit `name`
+* Copies the mapped subject pattern into `subjects` and removes repeats
+* Moves `namespace` to `metadata.namespace`
+* Fills `openCodeSecret` when a workflow has an effective model
+
+The controller then renders the resources and manages the consumer.

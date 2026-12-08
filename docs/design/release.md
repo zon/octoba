@@ -6,7 +6,7 @@ How Octoba builds, installs, and upgrades a release.
 
 Octoba ships one public container image at `ghcr.io/zon/octoba`. It holds the `octoba` binary at `/usr/local/bin/octoba` and on `PATH`. It includes CA certificates. The first release supports linux/amd64 only.
 
-The dispatcher and webhook gateway run the image directly. See [Commands](commands.md).
+The controller and webhook gateway run the image directly. See [Commands](commands.md).
 
 The image uses a multi-stage build and a minimal base. See [Container Standard](../zpecs/containers.md).
 
@@ -26,7 +26,7 @@ A work image should use a binary from the same major version as the cluster. It 
 
 ## Chart
 
-The release publishes the `octoba` Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version is the release version without the `v`. The chart and the image share the version, so the dispatcher and webhook gateway stay on the same build. See [Helm](helm.md).
+The release publishes the `octoba` Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version is the release version without the `v`. The chart and the image share the version, so the controller and webhook gateway stay on the same build. The chart installs the `OctobaConfig` CRD. See [Helm](helm.md).
 
 ## Branches
 
@@ -111,13 +111,15 @@ Promotion uses the `dev` tip. The prod version comes from `bump` and the newest 
 
 Octoba needs a Kubernetes cluster with Argo Workflows, a NATS JetStream stream, and the NATS Secret. See [Cluster Config](cluster-config.md#stream).
 
-The [Helm chart](helm.md) uses the release image for the dispatcher and, when `webhooks.enabled` is true, the webhook gateway. The chart version and image tag come from the release version. Workflow images include the `octoba` binary from the same major version. See [Work image](#work-image).
+The [Helm chart](helm.md) uses the release image for the controller and, when `webhooks.enabled` is true, the webhook gateway. The chart version and image tag come from the release version. Workflow images include the `octoba` binary from the same major version. See [Work image](#work-image).
 
 [Install](../install.md) gives the steps. [README](../../README.md) links it.
 
 ## Upgrade
 
-Upgrade replaces resources in place. It deletes nothing. Existing workflows keep their image, and the new dispatcher processes messages already in the stream. The dispatcher and webhook gateway end on the same version.
+Upgrade replaces resources in place. It deletes nothing. Existing workflows keep their image, and the new controller processes messages already in the stream. The controller and webhook gateway end on the same version.
+
+The chart updates the `OctobaConfig` CRD. The CRD is alpha and may change fields. Re-run [`octoba apply`](commands.md#octoba-apply) after the upgrade to rewrite each config. See [OctobaConfig](octoba-config.md#alpha).
 
 Rebuild work images when moving to a new major version. See [Work image](#work-image).
 
@@ -125,4 +127,4 @@ Rebuild work images when moving to a new major version. See [Work image](#work-i
 
 ## Verification
 
-The kind suite builds the image, loads it into the cluster, installs the chart, and runs the CLI. It proves install, apply, dispatch, work, webhooks, delete, and replay as one flow. The suite uses the built image for the dispatcher and the webhook gateway. Its work image includes the binary from the built image. See [Testing](../testing.md).
+The kind suite builds the image, loads it into the cluster, installs the chart, and runs the CLI. It proves install, apply, status, dispatch, work, webhooks, delete, and replay as one flow. The suite uses the built image for the controller and the webhook gateway. Its work image includes the binary from the built image. See [Testing](../testing.md).

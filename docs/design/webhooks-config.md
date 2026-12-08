@@ -88,6 +88,6 @@ A property matches when it is a string equal to one of the values. A missing pro
 
 A `require` entry passes when the property matches. A `reject` entry passes when the property does not match.
 
-Filters apply to every event in `events`. With `events: [push]`, the example publishes only pushes to `main` from every user except `dependabot[bot]`. A repo with an empty `events` list adds `github.<path>.>` to the stream and the gateway publishes only matching events. Filters do not add subjects. See [Webhooks](webhooks.md#subjects).
+Filters apply to every event in `events`. With `events: [push]`, the example publishes only pushes to `main` from every user except `dependabot[bot]`. A repo with an empty `events` list makes the controller add `github.<path>.>` to the stream and the gateway publishes only matching events. Filters do not add subjects. See [Webhooks](webhooks.md#subjects).
 
-The chart and [`octoba webhooks`](commands.md#octoba-webhooks) reject a filter entry without `path` or `values`. They also reject an empty path, an empty path segment, and an empty value.
+The chart and the [controller](controller.md) reject a filter entry without `path` or `values`. They also reject an empty path, an empty path segment, and an empty value.
