@@ -92,11 +92,12 @@ func TestDispatchAndWorkOnKind(t *testing.T) {
 	status, err := waitForOctobaConfigStatus(
 		ctx,
 		e2eCluster.dynamic,
-		octobaNamespace,
+		workflowNamespace,
 		identity.Identifier,
 		dispatchWorkflowTimeout,
 	)
 	if err != nil {
+		dumpControllerLogs(t, ctx, octobaNamespace)
 		t.Fatalf("wait for OctobaConfig status: %v", err)
 	}
 
