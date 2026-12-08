@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"reflect"
@@ -14,6 +15,8 @@ import (
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/dispatcher"
 	"github.com/zon/octoba/internal/subjects"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -96,6 +99,79 @@ func TestDispatchMessageCreatesWorkflowForEachMatchingWorkflow(t *testing.T) {
 	}
 	if workflows.has("orders-late") {
 		t.Error("orders-late Workflow was created before its activation sequence")
+	}
+}
+
+func TestDispatchMessageCreatesTemplateWorkflowWithParameters(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Spec.Workflows = append(
+		cfg.Spec.Workflows,
+		apply.OctobaWorkflow{Name: "orders-any", Subjects: []string{"orders.*"}},
+	)
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+		"orders-any":     {"orders.*": 10},
+	}
+
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			dispatcher.WorkflowResource: "WorkflowList",
+		},
+	)
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  dispatcher.NewWorkflowClient(dynamicClient),
+	}
+	message := dispatcher.Message{Subject: "orders.created", Sequence: 15}
+
+	result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err != nil {
+		t.Fatalf("dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("message was not acknowledged")
+	}
+
+	for _, workflowName := range []string{"orders-any", "orders-created"} {
+		name := dispatcher.WorkflowName(workflowName, "octoba", cfg.Status.Epoch, message.Sequence)
+		workflow, err := dynamicClient.Resource(dispatcher.WorkflowResource).
+			Namespace(cfg.Namespace).
+			Get(context.Background(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("get Workflow %q: %v", name, err)
+		}
+
+		template, found, err := unstructured.NestedString(workflow.Object, "spec", "workflowTemplateRef", "name")
+		if err != nil || !found || template != workflowName {
+			t.Errorf("Workflow %q template = %q, %t, %v, want %q", name, template, found, err, workflowName)
+		}
+
+		parameters, found, err := unstructured.NestedSlice(workflow.Object, "spec", "arguments", "parameters")
+		if err != nil || !found {
+			t.Fatalf("read Workflow %q parameters: found %t, error %v", name, found, err)
+		}
+		got := make(map[string]string, len(parameters))
+		for _, parameter := range parameters {
+			value, ok := parameter.(map[string]any)
+			if !ok {
+				t.Fatalf("Workflow %q parameter = %v, want an object", name, parameter)
+			}
+			got[fmt.Sprint(value["name"])] = fmt.Sprint(value["value"])
+		}
+		want := map[string]string{
+			"stream":    "octoba",
+			"epoch":     cfg.Status.Epoch,
+			"sequence":  strconv.FormatUint(message.Sequence, 10),
+			"subject":   message.Subject,
+			"namespace": cfg.Namespace,
+			"name":      workflowName,
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("Workflow %q parameters = %v, want %v", name, got, want)
+		}
 	}
 }
 
