@@ -53,6 +53,113 @@ func TestDispatchConfigUsesStatusPatternsAndWorkflowSettings(t *testing.T) {
 	}
 }
 
+func TestDispatchMessageCreatesWorkflowForEachMatchingWorkflow(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Spec.Workflows = append(
+		cfg.Spec.Workflows,
+		apply.OctobaWorkflow{Name: "orders-any", Subjects: []string{"orders.*"}},
+		apply.OctobaWorkflow{Name: "orders-late", Subjects: []string{"orders.created"}},
+	)
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+		"orders-any":     {"orders.*": 10},
+		"orders-late":    {"orders.created": 20},
+	}
+
+	workflows := newRecordingWorkflowCreator()
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  workflows,
+	}
+
+	result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), dispatcher.Message{
+		Subject:  "orders.created",
+		Sequence: 15,
+	})
+	if err != nil {
+		t.Fatalf("dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("message was not acknowledged")
+	}
+	wantMatched := []string{"orders-any", "orders-created"}
+	if !reflect.DeepEqual(result.Matched, wantMatched) {
+		t.Errorf("matched workflows = %v, want %v", result.Matched, wantMatched)
+	}
+	if !workflows.has("orders-any") || !workflows.has("orders-created") {
+		t.Errorf("created workflows = %v, want orders-any and orders-created", workflows.workflows)
+	}
+	if workflows.has("orders-manual") {
+		t.Error("orders-manual Workflow was created for a non-matching subject")
+	}
+	if workflows.has("orders-late") {
+		t.Error("orders-late Workflow was created before its activation sequence")
+	}
+}
+
+func TestDispatchMessageAcknowledgesMessageWithoutMatchingWorkflow(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 1},
+		"orders-manual":  {"orders.manual": 1},
+	}
+
+	workflows := newRecordingWorkflowCreator()
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  workflows,
+	}
+
+	result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), dispatcher.Message{
+		Subject:  "billing.created",
+		Sequence: 42,
+	})
+	if err != nil {
+		t.Fatalf("dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("non-matching message was not acknowledged")
+	}
+	if len(result.Matched) != 0 || len(result.Created) != 0 {
+		t.Errorf("result = %+v, want no matched or created workflows", result)
+	}
+	if len(workflows.workflows) != 0 {
+		t.Errorf("created %d Workflows, want none", len(workflows.workflows))
+	}
+}
+
+func TestDispatchMessageAcknowledgesMessageBeforeActivation(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 100},
+		"orders-manual":  {"orders.manual": 100},
+	}
+
+	workflows := newRecordingWorkflowCreator()
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  workflows,
+	}
+
+	result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), dispatcher.Message{
+		Subject:  "orders.created",
+		Sequence: 99,
+	})
+	if err != nil {
+		t.Fatalf("dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("message before its activation sequence was not acknowledged")
+	}
+	if len(result.Matched) != 0 || len(workflows.workflows) != 0 {
+		t.Errorf("result = %+v with %d Workflows, want no match", result, len(workflows.workflows))
+	}
+}
+
 func TestDispatchServiceCreatesWorkflowForConsumerMessage(t *testing.T) {
 	server := startControllerNATS(t)
 	conn, err := nats.Connect(server.ClientURL())
@@ -153,6 +260,82 @@ func TestDispatchServiceCreatesWorkflowForConsumerMessage(t *testing.T) {
 			t.Fatal("message was not acknowledged after the Workflow was created")
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestDispatchServiceAcknowledgesMessageWithoutMatchingWorkflow(t *testing.T) {
+	server := startControllerNATS(t)
+	conn, err := nats.Connect(server.ClientURL())
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	jetstream, err := conn.JetStream()
+	if err != nil {
+		t.Fatalf("create JetStream client: %v", err)
+	}
+
+	stream, err := jetstream.AddStream(&nats.StreamConfig{
+		Name:     "octoba",
+		Subjects: []string{"orders.>"},
+	})
+	if err != nil {
+		t.Fatalf("add stream: %v", err)
+	}
+	consumer := ConsumerName(testConfig())
+	if _, err := jetstream.AddConsumer("octoba", &nats.ConsumerConfig{
+		Durable:        consumer,
+		Name:           consumer,
+		AckPolicy:      nats.AckExplicitPolicy,
+		MaxAckPending:  1,
+		FilterSubjects: []string{"orders.>"},
+	}); err != nil {
+		t.Fatalf("add consumer: %v", err)
+	}
+
+	cfg := testConfig()
+	cfg.Status.Consumer = consumer
+	cfg.Status.Epoch = stream.Created.UTC().Format(time.RFC3339)
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 1},
+		"orders-manual":  {"orders.manual": 1},
+	}
+	workflows := newRecordingWorkflowCreator()
+	service := &DispatchService{
+		Messages:   &natsStream{conn: conn, jetstream: jetstream},
+		StreamName: "octoba",
+		Workflows:  workflows,
+		Attempts:   5,
+		Timeout:    time.Hour,
+		Logger:     log.New(io.Discard, "", 0),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	defer service.StopAll()
+
+	published, err := jetstream.Publish("orders.shipped", []byte(`{"order":123}`))
+	if err != nil {
+		t.Fatalf("publish message: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		info, err := jetstream.ConsumerInfo("octoba", consumer)
+		if err != nil {
+			t.Fatalf("read consumer: %v", err)
+		}
+		if info.AckFloor.Stream >= published.Sequence {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("non-matching message was not acknowledged")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(workflows.workflows) != 0 {
+		t.Errorf("created %d Workflows for a non-matching message, want none", len(workflows.workflows))
 	}
 }
 
