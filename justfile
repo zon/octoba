@@ -34,6 +34,10 @@ test: test-seam
 # Run every test layer.
 test-all: test-integration test-e2e
 
+# Install the CLI from this checkout.
+install:
+    go install ./cmd/octoba
+
 # Promote the dev release to prod by fast-forwarding main to dev. The push to main publishes the prod release.
 release:
     #!/usr/bin/env bash
