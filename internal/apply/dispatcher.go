@@ -127,7 +127,7 @@ func UpdateDispatcherState(previous DispatcherState, stream *nats.StreamInfo, cf
 	}
 
 	sequences := previous.Sequences
-	if !sameStreamEpoch(previous.Epoch, stream.Created) {
+	if !SameStreamEpoch(previous.Epoch, stream.Created) {
 		sequences = nil
 	}
 
@@ -142,7 +142,8 @@ func UpdateDispatcherState(previous DispatcherState, stream *nats.StreamInfo, cf
 	}, nil
 }
 
-func sameStreamEpoch(recorded string, created time.Time) bool {
+// SameStreamEpoch reports whether a recorded epoch matches a stream creation time.
+func SameStreamEpoch(recorded string, created time.Time) bool {
 	parsed, err := time.Parse(time.RFC3339, recorded)
 	if err != nil {
 		return false

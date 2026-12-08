@@ -6,6 +6,7 @@ import (
 
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/repository"
+	"github.com/zon/octoba/internal/subjects"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -26,8 +27,13 @@ type OctobaConfig struct {
 
 // OctobaConfigStatus is the applied state the controller writes.
 type OctobaConfigStatus struct {
-	ObservedGeneration int64             `json:"observedGeneration,omitempty" yaml:"observedGeneration,omitempty"`
-	Conditions         []OctobaCondition `json:"conditions,omitempty" yaml:"conditions,omitempty"`
+	ObservedGeneration int64              `json:"observedGeneration,omitempty" yaml:"observedGeneration,omitempty"`
+	Conditions         []OctobaCondition  `json:"conditions,omitempty" yaml:"conditions,omitempty"`
+	Epoch              string             `json:"epoch,omitempty" yaml:"epoch,omitempty"`
+	Consumer           string             `json:"consumer,omitempty" yaml:"consumer,omitempty"`
+	Resume             uint64             `json:"resume,omitempty" yaml:"resume,omitempty"`
+	RegisteredSubjects []string           `json:"registeredSubjects,omitempty" yaml:"registeredSubjects,omitempty"`
+	Patterns           subjects.Sequences `json:"patterns,omitempty" yaml:"patterns,omitempty"`
 }
 
 // OctobaCondition is one status condition on an OctobaConfig.

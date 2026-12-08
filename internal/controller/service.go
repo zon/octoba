@@ -11,12 +11,14 @@ import (
 	"time"
 
 	"github.com/zon/octoba/internal/apply"
+	"github.com/zon/octoba/internal/bootstrap"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/dynamic/dynamicinformer"
 	"k8s.io/client-go/kubernetes"
+	typedcoordv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	"k8s.io/client-go/tools/cache"
 )
 
@@ -43,6 +45,9 @@ type Controller struct {
 	Namespace    string
 	ResyncPeriod time.Duration
 	Logger       *log.Logger
+	Stream       apply.StreamClient
+	Leases       typedcoordv1.LeaseInterface
+	LeaseOptions apply.StreamLeaseOptions
 }
 
 // Run reconciles every config and then follows watch events and periodic
@@ -62,12 +67,14 @@ func (c *Controller) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	reconciler := &Reconciler{
-		Resources: apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
-		Cluster:   cluster,
-		Secrets:   &KubernetesSecretReader{Client: c.Kubernetes},
-		Status:    &KubernetesStatusStore{Dynamic: c.Dynamic},
+	stream, closeStream, err := c.openStream(ctx, cluster)
+	if err != nil {
+		return err
 	}
+	defer closeStream()
+
+	reconciler := c.newReconciler(cluster)
+	reconciler.Stream = stream
 	events := make(chan *apply.OctobaConfig, 128)
 
 	factories := make([]dynamicinformer.DynamicSharedInformerFactory, 0, len(cluster.RepoNamespaces))
@@ -138,13 +145,47 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 			return err
 		}
 	}
+	return c.newReconciler(cluster).ReconcileAll(ctx, configs)
+}
+
+func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
 	reconciler := &Reconciler{
-		Resources: apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
-		Cluster:   cluster,
-		Secrets:   &KubernetesSecretReader{Client: c.Kubernetes},
-		Status:    &KubernetesStatusStore{Dynamic: c.Dynamic},
+		Resources:    apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
+		Cluster:      cluster,
+		Secrets:      &KubernetesSecretReader{Client: c.Kubernetes},
+		Status:       &KubernetesStatusStore{Dynamic: c.Dynamic},
+		Stream:       c.Stream,
+		Leases:       c.Leases,
+		LeaseOptions: c.LeaseOptions,
 	}
-	return reconciler.ReconcileAll(ctx, configs)
+	if reconciler.Leases == nil {
+		reconciler.Leases = c.Kubernetes.CoordinationV1().Leases(c.Namespace)
+	}
+	return reconciler
+}
+
+func (c *Controller) openStream(
+	ctx context.Context,
+	cluster *apply.ClusterConfig,
+) (apply.StreamClient, func(), error) {
+	if c.Stream != nil {
+		return c.Stream, func() {}, nil
+	}
+
+	connection, secret, err := bootstrap.Load(
+		ctx,
+		c.Kubernetes.CoreV1().Secrets(c.Namespace),
+		cluster.NATS.URL,
+		cluster.NATS.Secret,
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("controller: %w", err)
+	}
+	client, err := bootstrap.Connect(connection, secret)
+	if err != nil {
+		return nil, nil, fmt.Errorf("controller: %w", err)
+	}
+	return client, client.Close, nil
 }
 
 func (c *Controller) loadCluster(ctx context.Context) (*apply.ClusterConfig, error) {

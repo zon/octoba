@@ -7,6 +7,7 @@ import (
 	"sort"
 
 	"github.com/zon/octoba/internal/apply"
+	typedcoordv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 )
 
 // Action is what reconciliation does to one generated resource.
@@ -49,10 +50,13 @@ func (e *NameConflictError) Error() string {
 
 // Reconciler renders OctobaConfig resources and converges the cluster on them.
 type Reconciler struct {
-	Resources apply.ResourceStore
-	Cluster   *apply.ClusterConfig
-	Secrets   SecretReader
-	Status    StatusStore
+	Resources    apply.ResourceStore
+	Cluster      *apply.ClusterConfig
+	Secrets      SecretReader
+	Status       StatusStore
+	Stream       apply.StreamClient
+	Leases       typedcoordv1.LeaseInterface
+	LeaseOptions apply.StreamLeaseOptions
 }
 
 // Reconcile renders one config and creates, updates, or deletes its generated
@@ -92,6 +96,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 		return err
 	}
 	if err := validateSecrets(ctx, cfg, r.Secrets); err != nil {
+		return err
+	}
+	if err := r.reconcileStream(ctx, cfg); err != nil {
 		return err
 	}
 
