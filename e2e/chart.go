@@ -19,18 +19,27 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 const (
 	chartReleaseName        = "octoba"
 	chartWorkflowBinding    = "workflow"
+	chartControllerName     = "controller"
+	chartConfigCRDName      = "octobaconfigs.octoba.io"
 	chartInstallTimeout     = 5 * time.Minute
 	chartDefaultAttempts    = 5
 	chartDefaultTimeout     = "1h"
 	chartDefaultWorkflowTTL = "168h"
 	chartPathEnvironment    = "OCTOBA_E2E_CHART"
 )
+
+var crdResource = schema.GroupVersionResource{
+	Group:    "apiextensions.k8s.io",
+	Version:  "v1",
+	Resource: "customresourcedefinitions",
+}
 
 type chartWebhookFilter struct {
 	Path   string
@@ -197,7 +206,7 @@ func installOctoba(
 
 	options := chartOptionsFrom(expectation, repoNamespaces, hooks)
 	installChart(t, ctx, options)
-	assertSharedResources(t, ctx, expectation)
+	assertControllerResources(t, ctx, expectation)
 	assertChartRepoResources(t, ctx, options)
 }
 
@@ -233,9 +242,10 @@ func installChart(t *testing.T, ctx context.Context, options chartOptions) {
 	}
 	t.Cleanup(func() {
 		uninstallChart(t, options.namespace)
+		deleteConfigCRD(t)
 	})
 
-	waitForDeployment(t, ctx, options.namespace, bootstrap.DeploymentName)
+	waitForDeployment(t, ctx, options.namespace, chartControllerName)
 	if options.webhooks != nil {
 		waitForDeployment(t, ctx, options.namespace, webhooks.DeploymentName)
 	}
@@ -266,6 +276,18 @@ func uninstallChart(t *testing.T, namespace string) {
 	args = append(args, helmClusterArgs()...)
 	if output, err := run("helm", args...); err != nil {
 		t.Logf("uninstall chart from namespace %q: %v\n%s", namespace, err, output)
+	}
+}
+
+// The chart keeps the cluster-scoped CRD on uninstall, so the next release in a
+// different namespace could not adopt it.
+func deleteConfigCRD(t *testing.T) {
+	t.Helper()
+
+	ctx := context.Background()
+	err := e2eCluster.dynamic.Resource(crdResource).Delete(ctx, chartConfigCRDName, metav1.DeleteOptions{})
+	if err != nil && !apierrors.IsNotFound(err) {
+		t.Logf("delete CRD %q: %v", chartConfigCRDName, err)
 	}
 }
 
@@ -305,12 +327,12 @@ func assertChartRepoResources(t *testing.T, ctx context.Context, options chartOp
 		}
 		seen[namespace] = struct{}{}
 
-		dispatcher := getRoleBinding(t, ctx, namespace, bootstrap.RoleBindingName)
-		assertLabels(t, dispatcher.Labels)
-		if dispatcher.RoleRef.Kind != "ClusterRole" || dispatcher.RoleRef.Name != bootstrap.ClusterRoleName {
-			t.Errorf("%s dispatcher RoleRef = %+v, want ClusterRole %q", namespace, dispatcher.RoleRef, bootstrap.ClusterRoleName)
+		controller := getRoleBinding(t, ctx, namespace, chartControllerName)
+		assertLabels(t, controller.Labels)
+		if controller.RoleRef.Kind != "ClusterRole" || controller.RoleRef.Name != chartControllerName {
+			t.Errorf("%s controller RoleRef = %+v, want ClusterRole %q", namespace, controller.RoleRef, chartControllerName)
 		}
-		assertRoleBindingSubject(t, dispatcher, bootstrap.ServiceAccountName, options.namespace)
+		assertRoleBindingSubject(t, controller, chartControllerName, options.namespace)
 
 		workflow := getRoleBinding(t, ctx, namespace, chartWorkflowBinding)
 		assertLabels(t, workflow.Labels)
