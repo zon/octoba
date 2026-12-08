@@ -3,6 +3,7 @@ package subjects
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -80,6 +81,69 @@ func validSubject(subject string) bool {
 		}
 	}
 	return true
+}
+
+// ReduceFilters returns each pattern once, dropping a pattern when a broader
+// pattern covers it.
+func ReduceFilters(patterns []string) []string {
+	unique := make(map[string]struct{}, len(patterns))
+	for _, pattern := range patterns {
+		if pattern != "" {
+			unique[pattern] = struct{}{}
+		}
+	}
+
+	kept := make([]string, 0, len(unique))
+	for pattern := range unique {
+		if coveredByOther(pattern, unique) {
+			continue
+		}
+		kept = append(kept, pattern)
+	}
+	sort.Strings(kept)
+	return kept
+}
+
+// Covers reports whether every subject that matches narrower also matches
+// broader.
+func Covers(broader, narrower string) bool {
+	if ValidatePattern(broader) != nil || ValidatePattern(narrower) != nil {
+		return false
+	}
+
+	broad := strings.Split(broader, ".")
+	narrow := strings.Split(narrower, ".")
+
+	for index, token := range broad {
+		if token == ">" {
+			return len(narrow) > index
+		}
+		if index >= len(narrow) {
+			return false
+		}
+		if narrow[index] == ">" {
+			return false
+		}
+		if token == "*" {
+			continue
+		}
+		if token != narrow[index] {
+			return false
+		}
+	}
+	return len(broad) == len(narrow)
+}
+
+func coveredByOther(pattern string, patterns map[string]struct{}) bool {
+	for other := range patterns {
+		if other == pattern {
+			continue
+		}
+		if Covers(other, pattern) && (!Covers(pattern, other) || other < pattern) {
+			return true
+		}
+	}
+	return false
 }
 
 // AddPattern returns patterns with pattern added once, preserving order.

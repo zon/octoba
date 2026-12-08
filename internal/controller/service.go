@@ -46,6 +46,7 @@ type Controller struct {
 	ResyncPeriod time.Duration
 	Logger       *log.Logger
 	Stream       apply.StreamClient
+	Consumers    ConsumerClient
 	Leases       typedcoordv1.LeaseInterface
 	LeaseOptions apply.StreamLeaseOptions
 }
@@ -67,7 +68,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stream, closeStream, err := c.openStream(ctx, cluster)
+	stream, consumers, closeStream, err := c.openStream(ctx, cluster)
 	if err != nil {
 		return err
 	}
@@ -75,6 +76,7 @@ func (c *Controller) Run(ctx context.Context) error {
 
 	reconciler := c.newReconciler(cluster)
 	reconciler.Stream = stream
+	reconciler.Consumers = consumers
 	events := make(chan *apply.OctobaConfig, 128)
 
 	factories := make([]dynamicinformer.DynamicSharedInformerFactory, 0, len(cluster.RepoNamespaces))
@@ -149,12 +151,19 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 }
 
 func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
+	consumers := c.Consumers
+	if consumers == nil {
+		if value, ok := c.Stream.(ConsumerClient); ok {
+			consumers = value
+		}
+	}
 	reconciler := &Reconciler{
 		Resources:    apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
 		Cluster:      cluster,
 		Secrets:      &KubernetesSecretReader{Client: c.Kubernetes},
 		Status:       &KubernetesStatusStore{Dynamic: c.Dynamic},
 		Stream:       c.Stream,
+		Consumers:    consumers,
 		Leases:       c.Leases,
 		LeaseOptions: c.LeaseOptions,
 	}
@@ -167,9 +176,15 @@ func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
 func (c *Controller) openStream(
 	ctx context.Context,
 	cluster *apply.ClusterConfig,
-) (apply.StreamClient, func(), error) {
+) (apply.StreamClient, ConsumerClient, func(), error) {
 	if c.Stream != nil {
-		return c.Stream, func() {}, nil
+		consumers := c.Consumers
+		if consumers == nil {
+			if value, ok := c.Stream.(ConsumerClient); ok {
+				consumers = value
+			}
+		}
+		return c.Stream, consumers, func() {}, nil
 	}
 
 	connection, secret, err := bootstrap.Load(
@@ -179,13 +194,18 @@ func (c *Controller) openStream(
 		cluster.NATS.Secret,
 	)
 	if err != nil {
-		return nil, nil, fmt.Errorf("controller: %w", err)
+		return nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
 	client, err := bootstrap.Connect(connection, secret)
 	if err != nil {
-		return nil, nil, fmt.Errorf("controller: %w", err)
+		return nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
-	return client, client.Close, nil
+	consumers, ok := client.(ConsumerClient)
+	if !ok {
+		client.Close()
+		return nil, nil, nil, fmt.Errorf("controller: NATS client cannot manage consumers")
+	}
+	return client, consumers, client.Close, nil
 }
 
 func (c *Controller) loadCluster(ctx context.Context) (*apply.ClusterConfig, error) {

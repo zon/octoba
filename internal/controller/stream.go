@@ -43,9 +43,9 @@ func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 	return required
 }
 
-func (r *Reconciler) reconcileStream(ctx context.Context, cfg *apply.OctobaConfig) error {
+func (r *Reconciler) reconcileStream(ctx context.Context, cfg *apply.OctobaConfig) (*nats.StreamInfo, error) {
 	if r.Stream == nil {
-		return nil
+		return nil, nil
 	}
 
 	required := ConfigStreamSubjects(cfg)
@@ -59,7 +59,7 @@ func (r *Reconciler) reconcileStream(ctx context.Context, cfg *apply.OctobaConfi
 		r.LeaseOptions,
 	)
 	if err != nil {
-		return conditionError(
+		return nil, conditionError(
 			ReasonStreamRejectedSubject,
 			"register stream subjects for OctobaConfig %q: %v",
 			cfg.Name,
@@ -68,7 +68,7 @@ func (r *Reconciler) reconcileStream(ctx context.Context, cfg *apply.OctobaConfi
 	}
 
 	recordActivation(cfg, info, required)
-	return nil
+	return info, nil
 }
 
 func recordActivation(cfg *apply.OctobaConfig, info *nats.StreamInfo, registered []string) {

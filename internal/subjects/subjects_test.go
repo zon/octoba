@@ -106,6 +106,58 @@ func FuzzMatch(f *testing.F) {
 	})
 }
 
+func TestReduceFilters(t *testing.T) {
+	tests := []struct {
+		name     string
+		patterns []string
+		want     []string
+	}{
+		{name: "empty", want: nil},
+		{name: "single pattern", patterns: []string{"orders.created"}, want: []string{"orders.created"}},
+		{name: "duplicates", patterns: []string{"orders.created", "orders.created"}, want: []string{"orders.created"}},
+		{name: "broader wildcard covers a subject", patterns: []string{"orders.created", "orders.*"}, want: []string{"orders.*"}},
+		{name: "rest wildcard covers a subject", patterns: []string{"orders.created", "orders.>"}, want: []string{"orders.>"}},
+		{name: "bare rest wildcard covers everything", patterns: []string{"orders.created", ">"}, want: []string{">"}},
+		{name: "rest wildcard covers a wildcard", patterns: []string{"orders.*", "orders.>"}, want: []string{"orders.>"}},
+		{name: "partial overlap stays", patterns: []string{"orders.*", "*.created"}, want: []string{"*.created", "orders.*"}},
+		{name: "siblings stay", patterns: []string{"orders.created", "orders.shipped"}, want: []string{"orders.created", "orders.shipped"}},
+		{name: "empty pattern is dropped", patterns: []string{"", "orders.created"}, want: []string{"orders.created"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ReduceFilters(tt.patterns); !slices.Equal(got, tt.want) {
+				t.Errorf("ReduceFilters(%v) = %v, want %v", tt.patterns, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCovers(t *testing.T) {
+	tests := []struct {
+		name     string
+		broader  string
+		narrower string
+		want     bool
+	}{
+		{name: "same literal", broader: "orders.created", narrower: "orders.created", want: true},
+		{name: "different literal", broader: "orders.created", narrower: "orders.shipped"},
+		{name: "single wildcard", broader: "orders.*", narrower: "orders.created", want: true},
+		{name: "rest wildcard", broader: "orders.>", narrower: "orders.created.us", want: true},
+		{name: "rest wildcard covers one token", broader: "orders.>", narrower: "orders.created", want: true},
+		{name: "narrower is broader", broader: "orders.created", narrower: "orders.*"},
+		{name: "invalid pattern", broader: "orders..created", narrower: "orders.created"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := Covers(tt.broader, tt.narrower); got != tt.want {
+				t.Errorf("Covers(%q, %q) = %v, want %v", tt.broader, tt.narrower, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestAddPattern(t *testing.T) {
 	tests := []struct {
 		name     string

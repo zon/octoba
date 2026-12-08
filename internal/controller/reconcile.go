@@ -55,6 +55,7 @@ type Reconciler struct {
 	Secrets      SecretReader
 	Status       StatusStore
 	Stream       apply.StreamClient
+	Consumers    ConsumerClient
 	Leases       typedcoordv1.LeaseInterface
 	LeaseOptions apply.StreamLeaseOptions
 }
@@ -81,14 +82,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 		cfg.Status.Conditions = []apply.OctobaCondition{
 			newReadyCondition(cfg, reason, message),
 		}
-		if cfg.Namespace == "" || r.Status == nil {
-			return
-		}
-		if err := r.Status.UpdateStatus(ctx, cfg); err != nil {
+		if err := r.updateStatus(ctx, cfg); err != nil {
 			reconcileErr = errors.Join(reconcileErr, err)
 		}
 	}()
 
+	previous := consumerStatusOf(cfg)
 	if err := validateNamespace(cfg, r.Cluster); err != nil {
 		return err
 	}
@@ -98,7 +97,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	if err := validateSecrets(ctx, cfg, r.Secrets); err != nil {
 		return err
 	}
-	if err := r.reconcileStream(ctx, cfg); err != nil {
+	stream, err := r.reconcileStream(ctx, cfg)
+	if err != nil {
 		return err
 	}
 
@@ -117,7 +117,17 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	if err != nil {
 		return err
 	}
-	return r.execute(ctx, plan)
+	if err := r.execute(ctx, plan); err != nil {
+		return err
+	}
+	return r.reconcileConsumer(ctx, cfg, previous, stream)
+}
+
+func (r *Reconciler) updateStatus(ctx context.Context, cfg *apply.OctobaConfig) error {
+	if cfg.Namespace == "" || r.Status == nil {
+		return nil
+	}
+	return r.Status.UpdateStatus(ctx, cfg)
 }
 
 func reconciledMessage(cfg *apply.OctobaConfig) string {

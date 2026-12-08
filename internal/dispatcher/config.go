@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"sort"
 	"strings"
 
 	"github.com/zon/octoba/internal/subjects"
@@ -101,34 +100,7 @@ func shortHash(value string) string {
 // ReduceFilters returns each pattern once, dropping a pattern when a broader
 // pattern covers it.
 func ReduceFilters(patterns []string) []string {
-	unique := make(map[string]struct{}, len(patterns))
-	for _, pattern := range patterns {
-		if pattern != "" {
-			unique[pattern] = struct{}{}
-		}
-	}
-
-	kept := make([]string, 0, len(unique))
-	for pattern := range unique {
-		if coveredByOther(pattern, unique) {
-			continue
-		}
-		kept = append(kept, pattern)
-	}
-	sort.Strings(kept)
-	return kept
-}
-
-func coveredByOther(pattern string, patterns map[string]struct{}) bool {
-	for other := range patterns {
-		if other == pattern {
-			continue
-		}
-		if covers(other, pattern) && (!covers(pattern, other) || other < pattern) {
-			return true
-		}
-	}
-	return false
+	return subjects.ReduceFilters(patterns)
 }
 
 // validateFilters reports whether every filter is a valid pattern covered by at
@@ -147,39 +119,11 @@ func validateFilters(filters, streamSubjects []string) error {
 
 func coveredByStream(filter string, streamSubjects []string) bool {
 	for _, streamSubject := range streamSubjects {
-		if covers(streamSubject, filter) {
+		if subjects.Covers(streamSubject, filter) {
 			return true
 		}
 	}
 	return false
-}
-
-func covers(broader, narrower string) bool {
-	if subjects.ValidatePattern(broader) != nil || subjects.ValidatePattern(narrower) != nil {
-		return false
-	}
-
-	broad := strings.Split(broader, ".")
-	narrow := strings.Split(narrower, ".")
-
-	for index, token := range broad {
-		if token == ">" {
-			return len(narrow) > index
-		}
-		if index >= len(narrow) {
-			return false
-		}
-		if narrow[index] == ">" {
-			return false
-		}
-		if token == "*" {
-			continue
-		}
-		if token != narrow[index] {
-			return false
-		}
-	}
-	return len(broad) == len(narrow)
 }
 
 func configPatterns(config Config) []string {
