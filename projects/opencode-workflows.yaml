@@ -1,0 +1,60 @@
+- >-
+  Add a root `model` field and a workflow `model` field to the repository config.
+  Parse `<provider>/<model>`, reject a missing slash or an empty provider or model,
+  and reject input mapping. Resolve each workflow's effective model from its own
+  model or the root model. Add config unit tests for a root default, a workflow
+  override, no model, invalid values, and mapping rejection. See
+  [Config Specification](../specs/config.md#requirement-opencode-models).
+- >-
+  Add a `prompt` field to the workflow config. Require exactly one of `prompt`
+  and `command`, reject an empty prompt, and reject `args` with `prompt`. Allow
+  input mapping in `prompt`. Add config unit tests for each error and for prompt
+  mapping. See
+  [Config Specification](../specs/config.md#requirement-workflow-definition) and
+  [Input Mapping](../specs/config.md#requirement-input-mapping).
+- >-
+  Render prompt workflows in `internal/apply`. Store command `opencode run` and
+  arguments `--model <effective-model> <prompt>` in the work ConfigMap when the
+  workflow has an effective model, and `opencode run <prompt>` when it does not.
+  Keep command workflows unchanged. Add rendered work ConfigMap tests for a root
+  model, a workflow override, no model, a prompt with input mapping, and a
+  command workflow. See
+  [Repository Apply Specification](../specs/repository-apply.md#requirement-prompt-rendering).
+- >-
+  Compile OpenCode providers from the effective models of every workflow in a
+  config file. Add `--model-api-key <provider>=<path>` to `octoba apply`.
+  Require a key for each provider from that option or the existing OpenCode
+  Secret, and fail before changing any resource when a key is missing. Add tests
+  for a new key, an existing key, several providers, a missing key, and
+  rotation. See
+  [Repository Apply Specification](../specs/repository-apply.md#requirement-opencode-credentials).
+- >-
+  Render the OpenCode Secret in `internal/apply`. Store a JSON document with each
+  key at `providers.<provider>.settings.apiKey` under the `opencode.json` key in
+  an `Opaque` Secret named `<repository identifier>-<config name>-opencode`. Give
+  it the standard apply labels, the `opencode` component, and the repository
+  annotation. Reuse existing keys, replace keys when `--model-api-key` is set,
+  and remove keys for providers no longer used. Add render tests for the Secret
+  name, labels, key contents, reuse, rotation, and provider removal. See
+  [Repository Apply Specification](../specs/repository-apply.md#requirement-opencode-credentials).
+- >-
+  Mount the OpenCode Secret in the WorkflowTemplate. When any workflow in the
+  config file has an effective model, mount the `opencode.json` key at
+  `/etc/opencode/opencode.json` read-only, using a volume name that cannot
+  collide with the work and configured Secret volumes. Add a render test for the
+  mount and for its absence without an effective model. See
+  [Repository Apply Specification](../specs/repository-apply.md#requirement-rendered-workflow-resources).
+- >-
+  Add the OpenCode Secret to the apply resource set and lifecycle. Write it
+  before the WorkflowTemplates, prune it when no workflow has an effective
+  model, and delete it with `octoba delete`. Add plan, execute, and delete tests
+  for creation, update, pruning, and deletion. See
+  [Repository Apply Specification](../specs/repository-apply.md#requirement-apply-order-and-pruning)
+  and
+  [Delete Command](../specs/repository-apply.md#requirement-delete-command).
+- >-
+  Add `opencode` to the end-to-end work image in `e2e/Containerfile.work`.
+  Extend the apply end-to-end case to apply a prompt workflow with
+  `--model-api-key` and check the rendered work ConfigMap command and arguments,
+  the OpenCode Secret contents, and the WorkflowTemplate mount. See
+  [Release Specification](../specs/release.md#requirement-work-image).

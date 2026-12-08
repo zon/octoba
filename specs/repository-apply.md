@@ -10,7 +10,7 @@ Apply and delete the repository-specific Kubernetes and NATS resources for a rep
 
 `octoba apply` SHALL apply every config file in the repository config set. It SHALL read the cluster config from the shared Octoba namespace and use it for the stream, limits, and rendered NATS connection.
 
-It SHALL accept `--context`, `--repo`, `--git-private-key`, `--git-known-hosts`, `--github-app-id`, `--github-app-private-key`, and `--nats-url`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
+It SHALL accept `--context`, `--repo`, `--git-private-key`, `--git-known-hosts`, `--github-app-id`, `--github-app-private-key`, `--model-api-key`, and `--nats-url`. The repository identity SHALL come from `--repo` when set, otherwise from the Git origin.
 
 `--nats-url` SHALL override the cluster config URL for the command's own connection. Apply MUST render the cluster config URL into the resources it writes.
 
@@ -97,12 +97,15 @@ For each config file, apply SHALL generate:
 
 * one dispatcher ConfigMap in the Octoba namespace with `app.kubernetes.io/component: dispatcher`
 * one WorkflowTemplate and one work ConfigMap for each workflow in the config file's namespace
+* one OpenCode Secret in the config file's namespace when any workflow has an effective model
 
 Apply SHALL require the workflow namespace to be one the chart installed access for and the `octoba-nats` Secret to exist there.
 
 Each effective Secret mount SHALL name a Secret that exists in the workflow namespace. For a `destFile` mount, the Secret MUST hold the key named by the file's base name. A missing Secret or key MUST fail before apply changes any resource.
 
 The WorkflowTemplate name MUST be the workflow name. The work ConfigMap name MUST be `<workflow-name>-work` and carry `app.kubernetes.io/component: work`.
+
+The OpenCode Secret name MUST include the repository identifier and the config name, MUST be deterministic, and MUST be at most 63 characters. It MUST carry `app.kubernetes.io/component: opencode`.
 
 The dispatcher ConfigMap name MUST include the repository identifier and the config name, MUST be deterministic, and MUST be at most 63 characters. Two config files MUST produce distinct names.
 
@@ -119,6 +122,19 @@ The dispatcher ConfigMap name MUST include the repository identifier and the con
 - WHEN the user runs `octoba apply`
 - THEN its WorkflowTemplate is named `orders-created`
 - AND its work ConfigMap is named `orders-created-work`
+
+#### Scenario: OpenCode resource
+
+- GIVEN a config file with a workflow that has an effective model
+- WHEN the user runs `octoba apply`
+- THEN the namespace holds one OpenCode Secret
+- AND the Secret carries `app.kubernetes.io/component: opencode`
+
+#### Scenario: No OpenCode model
+
+- GIVEN every workflow without an effective model
+- WHEN the user runs `octoba apply`
+- THEN the namespace holds no OpenCode Secret
 
 #### Scenario: Missing shared Secret
 
@@ -272,9 +288,113 @@ Apply MUST NOT label or manage the Secret. Delete MUST NOT remove it.
 - WHEN the user runs `octoba apply --github-app-id <id> --github-app-private-key <path>`
 - THEN both namespaces hold the Secret
 
+### Requirement: OpenCode Credentials
+
+Apply SHALL collect the provider of each workflow's effective model in a config file and remove repeats. Each provider SHALL require an API key from the existing OpenCode Secret or from `--model-api-key <provider>=<path>`.
+
+`--model-api-key` SHALL name a provider and a path to a file with the key. It MAY be repeated. An option SHALL serve every config file that uses the provider.
+
+Apply SHALL render a JSON OpenCode config. It SHALL set each key at `providers.<provider>.settings.apiKey`. It SHALL store the config under the `opencode.json` key in an `Opaque` Secret.
+
+An explicit option SHALL replace the key in the existing Secret. Without an option, apply SHALL reuse the existing key. A missing key MUST fail before apply changes any resource.
+
+Apply MUST NOT require an API key in the repository config. Apply MUST NOT write one to a work ConfigMap, a command, an argument, or output. Apply MUST NOT require a key when no workflow has an effective model.
+
+Apply SHALL create, update, and prune the Secret with the config file. Delete SHALL remove it.
+
+#### Scenario: Existing key is reused
+
+- GIVEN a config file with an effective model for provider `anthropic`
+- AND an OpenCode Secret with an `anthropic` key
+- WHEN the user runs `octoba apply` without `--model-api-key`
+- THEN the Secret keeps the key
+- AND apply succeeds
+
+#### Scenario: Key from the option creates the Secret
+
+- GIVEN a config file with an effective model for provider `anthropic`
+- AND no OpenCode Secret
+- WHEN the user runs `octoba apply --model-api-key anthropic=<path>`
+- THEN the namespace holds an `Opaque` Secret with the `opencode.json` key
+- AND the rendered OpenCode config holds the key at `providers.anthropic.settings.apiKey`
+
+#### Scenario: Several providers
+
+- GIVEN workflows with effective models for providers `anthropic` and `openai`
+- WHEN the user runs `octoba apply` with a key option for each provider
+- THEN the Secret holds both keys
+
+#### Scenario: Missing key fails before changes
+
+- GIVEN a config file with an effective model for provider `anthropic`
+- AND no OpenCode Secret for the provider
+- WHEN the user runs `octoba apply` without its `--model-api-key`
+- THEN the command exits non-zero with an error naming the provider and option
+- AND it changes no resource
+
+#### Scenario: Explicit option rotates the key
+
+- GIVEN an OpenCode Secret with a key for provider `anthropic`
+- WHEN the user runs `octoba apply --model-api-key anthropic=<path>`
+- THEN the rendered OpenCode config holds the key from the file
+
+#### Scenario: Provider is removed
+
+- GIVEN an OpenCode Secret with keys for `anthropic` and `openai`
+- WHEN the config removes every model that uses `openai` and the user applies it
+- THEN the Secret keeps the `anthropic` key
+- AND it holds no `openai` key
+
+#### Scenario: Secret contents
+
+- GIVEN a config file with an effective model for provider `anthropic`
+- WHEN the user runs `octoba apply --model-api-key anthropic=<path>`
+- THEN the `opencode.json` data holds the provider key
+- AND it holds no repository config or work ConfigMap data
+
+### Requirement: Prompt Rendering
+
+For a workflow with `prompt`, apply SHALL store command `opencode run` and arguments in the work ConfigMap. It SHALL place `--model <effective-model>` before the prompt when the workflow has an effective model. It SHALL place the prompt as one argument. Without an effective model, the arguments SHALL hold only the prompt.
+
+For a workflow with `command`, apply SHALL use the command and `args` unchanged. A prompt MAY contain input mapping, which `octoba work` resolves.
+
+#### Scenario: Root model is used
+
+- GIVEN a config file with a root model
+- AND a prompt workflow without its own model
+- WHEN the work ConfigMap is read
+- THEN its command is `opencode run`
+- AND its arguments are `--model <root-model> <prompt>`
+
+#### Scenario: Workflow model overrides the root model
+
+- GIVEN a config file with a root model
+- AND a prompt workflow with its own model
+- WHEN the work ConfigMap is read
+- THEN its arguments use the workflow model
+
+#### Scenario: Prompt without a model
+
+- GIVEN a prompt workflow without an effective model
+- WHEN the work ConfigMap is read
+- THEN its command is `opencode run`
+- AND its arguments hold the prompt only
+
+#### Scenario: Prompt mapping is kept
+
+- GIVEN a prompt that contains an input mapping
+- WHEN the work ConfigMap is read
+- THEN the prompt argument keeps the mapping
+
+#### Scenario: Command workflow is unchanged
+
+- GIVEN a workflow with `command` and `args`
+- WHEN the work ConfigMap is read
+- THEN its command and arguments are unchanged
+
 ### Requirement: Rendered Workflow Resources
 
-A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap, the `octoba-nats` Secret, and an emptyDir at `/workspace`, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. When the config file has a non-empty `repos` list, it SHALL also mount the `octoba-git` Secret at `/etc/octoba/git`. It SHALL mount each effective Secret mount read-only at its resolved destination. It SHALL give each Secret volume a unique name derived from the Secret name, so it cannot collide with another volume. It SHALL NOT add an init container.
+A WorkflowTemplate SHALL run one container with the workflow image. The container SHALL run `octoba work` from `PATH`, mount the workflow's work ConfigMap, the `octoba-nats` Secret, and an emptyDir at `/workspace`, and set `ttlStrategy.secondsAfterCompletion` from the effective workflow TTL. When the config file has a non-empty `repos` list, it SHALL also mount the `octoba-git` Secret at `/etc/octoba/git`. When any workflow in the config file has an effective model, it SHALL also mount the OpenCode Secret key `opencode.json` at `/etc/opencode/opencode.json` read-only. It SHALL mount each effective Secret mount read-only at its resolved destination. It SHALL give each Secret volume a unique name derived from the Secret name, so it cannot collide with another volume. It SHALL NOT add an init container.
 
 It SHALL set the retry limit to one less than the workflow's dead-letter `attempts`. A workflow without a dead letter MUST run once. It SHALL set `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`.
 
@@ -297,6 +417,18 @@ The work ConfigMap SHALL hold the workflow command, arguments, repo list, output
 - GIVEN a config file with a non-empty `repos` list
 - WHEN the WorkflowTemplate is read
 - THEN it mounts the `octoba-git` Secret at `/etc/octoba/git`
+
+#### Scenario: Template mounts OpenCode credentials
+
+- GIVEN a config file with a workflow that has an effective model
+- WHEN the WorkflowTemplate is read
+- THEN it mounts the OpenCode Secret key `opencode.json` at `/etc/opencode/opencode.json` read-only
+
+#### Scenario: Template omits OpenCode credentials
+
+- GIVEN a config file with no effective model
+- WHEN the WorkflowTemplate is read
+- THEN it does not mount the OpenCode Secret
 
 #### Scenario: Template mounts secret credentials
 
@@ -383,7 +515,7 @@ The ConfigMap MUST fit the Kubernetes 1 MiB size limit. When it would not, apply
 
 ### Requirement: Apply Order and Pruning
 
-Apply SHALL update the stream subjects before it changes any workflow resource. It SHALL apply every workflow resource before the dispatcher ConfigMap. It SHALL delete removed managed resources only after it updates the dispatcher ConfigMap.
+Apply SHALL update the stream subjects before it changes any workflow resource. It SHALL apply every workflow resource before the dispatcher ConfigMap. It SHALL write the OpenCode Secret before the WorkflowTemplates that mount it. It SHALL delete removed managed resources only after it updates the dispatcher ConfigMap.
 
 A failed stream update MUST leave the workflow resources and dispatcher ConfigMap unchanged. A failed workflow resource or dispatcher ConfigMap change MUST leave the stream subjects in place.
 
@@ -402,6 +534,12 @@ Reapplying SHALL converge on the config. A managed resource that the config no l
 - WHEN the user applies the updated config
 - THEN the removed workflow's WorkflowTemplate and work ConfigMap are deleted
 - AND the resource for the remaining workflow stays
+
+#### Scenario: OpenCode Secret is pruned
+
+- GIVEN an applied config file with an effective model
+- WHEN the config removes every model and the user applies it
+- THEN the OpenCode Secret is deleted
 
 #### Scenario: Reapply converges
 
@@ -518,17 +656,17 @@ It SHALL delete in this order:
 1. the dispatcher ConfigMap
 2. the dispatcher state ConfigMap
 3. the consumer
-4. the WorkflowTemplates and work ConfigMaps
+4. the WorkflowTemplates, work ConfigMaps, and OpenCode Secrets
 
-It SHALL select the WorkflowTemplates and work ConfigMaps by `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. It SHALL find the dispatcher ConfigMap, state ConfigMap, and consumer by the names derived from the repository identifier and config name. With `--config`, it SHALL also select `app.kubernetes.io/instance: <config>` and delete only that config file. Without `--config`, it SHALL delete every config file of the repository.
+It SHALL select the WorkflowTemplates, work ConfigMaps, and OpenCode Secrets by `app.kubernetes.io/managed-by: Octoba` and `app.kubernetes.io/part-of: <repo>`. It SHALL find the dispatcher ConfigMap, state ConfigMap, and consumer by the names derived from the repository identifier and config name. With `--config`, it SHALL also select `app.kubernetes.io/instance: <config>` and delete only that config file. Without `--config`, it SHALL delete every config file of the repository.
 
 Delete MUST succeed when a resource is already absent. It MUST NOT remove stream subjects. It MUST NOT delete shared resources, the per-namespace RoleBindings, the `octoba-nats` Secret copies, the `octoba-git` Secrets, the Secrets a workflow mounts, the source Secret, or Workflows already created.
 
 #### Scenario: Repository resources are deleted
 
-- GIVEN an applied repository
+- GIVEN an applied repository with an OpenCode Secret
 - WHEN the user runs `octoba delete`
-- THEN the dispatcher ConfigMap, state ConfigMap, consumer, WorkflowTemplates, and work ConfigMaps are gone
+- THEN the dispatcher ConfigMap, state ConfigMap, consumer, WorkflowTemplates, work ConfigMaps, and OpenCode Secret are gone
 
 #### Scenario: One config file is deleted
 

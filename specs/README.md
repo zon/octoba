@@ -1,8 +1,8 @@
 # Specs
 
-- [Config](config.md) — parse and validate repository config, resolve defaults, and derive repository, workflow, subject, input, and output names.
+- [Config](config.md) — parse and validate repository config, resolve its defaults, and derive repository, workflow, prompt, OpenCode model, subject, input, and output settings.
 - [Cluster Config](cluster-config.md) — cluster-wide settings and the Helm chart that installs them.
-- [Repository Apply](repository-apply.md) — apply and delete the repository-specific Kubernetes and NATS resources.
+- [Repository Apply](repository-apply.md) — apply and delete the repository-specific Kubernetes and NATS resources, including OpenCode provider credentials.
 - [Webhooks Config](webhooks-config.md) — validate the webhook gateway config and derive its stream subjects.
 - [Webhooks](webhooks.md) — deploy the webhook gateway and publish signed GitHub events to the stream.
 - [Message Dispatch](message-dispatch.md) — consume the stream and create Argo Workflows from dispatcher ConfigMaps.

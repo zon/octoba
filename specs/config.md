@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Parse and validate the `.octoba/*.yaml` repository config, resolve its defaults, and derive the repository, workflow, subject, input, and output names Octoba uses. See [Config Design](../docs/design/config.md) and [Commands Design](../docs/design/commands.md).
+Parse and validate the `.octoba/*.yaml` repository config, resolve its defaults, and derive the repository, workflow, subject, input, and output names Octoba uses. It also defines workflow prompts and OpenCode models. See [Config Design](../docs/design/config.md) and [Commands Design](../docs/design/commands.md).
 
 ## Requirements
 
@@ -204,17 +204,35 @@ Two workflows in one apply MUST NOT produce the same name, including two truncat
 
 ### Requirement: Workflow Definition
 
-Each workflow MUST set a non-empty `command`. `args` is optional.
+Each workflow MUST set exactly one of `command` or `prompt`. `command` MUST be non-empty. `prompt` MUST be non-empty. `args` is optional and MUST NOT be set with `prompt`.
 
 An image MUST require a `repository`; `tag` is optional. A workflow `image` MUST override the top-level `image`.
 
 A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl` when set, otherwise `limits.workflowTTL` from the cluster config.
 
-#### Scenario: Missing command
+#### Scenario: Missing command and prompt
 
-- GIVEN a workflow without `command`
+- GIVEN a workflow with neither `command` nor `prompt`
 - WHEN the config is validated
 - THEN the command reports an error naming the workflow and field
+
+#### Scenario: Command and prompt are both rejected
+
+- GIVEN a workflow with both `command` and `prompt`
+- WHEN the config is validated
+- THEN the command reports an error naming the workflow and field
+
+#### Scenario: Empty prompt is rejected
+
+- GIVEN a workflow with an empty `prompt`
+- WHEN the config is validated
+- THEN the command reports an error naming the workflow and `prompt`
+
+#### Scenario: Prompt with args is rejected
+
+- GIVEN a workflow with `prompt` and `args`
+- WHEN the config is validated
+- THEN the command reports an error naming the workflow and `args`
 
 #### Scenario: Workflow image overrides the default
 
@@ -235,6 +253,44 @@ A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl
 - THEN the effective TTL is 24 hours
 - AND a workflow without `ttl` uses `limits.workflowTTL`
 - AND a value that is not a duration is rejected
+
+### Requirement: OpenCode Models
+
+A config file MAY set a root `model`. A workflow MAY set its own `model`. A model MUST use `<provider>/<model>`, where the provider is the part before the first `/`. The provider and model parts MUST be non-empty. A workflow model MUST override the root model.
+
+A workflow's effective model MUST be its own model when set, otherwise the root model. The effective model SHALL set the `opencode --model` argument for a prompt workflow and SHALL signal that the workflow needs OpenCode credentials for its provider. Models MUST NOT use input mapping.
+
+#### Scenario: Root model applies
+
+- GIVEN a config file with `model: anthropic/claude-sonnet-5-5`
+- AND a workflow without a model
+- WHEN the config is validated
+- THEN the workflow's effective model is `anthropic/claude-sonnet-5-5`
+
+#### Scenario: Workflow model overrides the root model
+
+- GIVEN a config file with a root model
+- AND a workflow with its own model
+- WHEN the config is validated
+- THEN the workflow's effective model is its own model
+
+#### Scenario: No model
+
+- GIVEN a config file and a workflow without a model
+- WHEN the config is validated
+- THEN the workflow has no effective model
+
+#### Scenario: Invalid model
+
+- GIVEN a model without `/`, or with an empty provider or model part
+- WHEN the config is validated
+- THEN the command reports an error naming the file and field
+
+#### Scenario: Mapping in a model
+
+- GIVEN a root or workflow `model` that contains an input mapping
+- WHEN the config is validated
+- THEN the command reports an error naming the field
 
 ### Requirement: Workflow Mutex
 
@@ -401,23 +457,25 @@ When a pattern first applies, the command MUST record an activation sequence for
 
 ### Requirement: Input Mapping
 
-Workflow `command`, `args`, and every output `default` MAY contain input mapping. A mapping MUST use one of these forms:
+Workflow `prompt`, `command`, `args`, and every output `default` MAY contain input mapping. A mapping MUST use one of these forms:
 
 * `{{subject}}` reads the source subject
 * `{{header.x}}` reads header `x` from the NATS headers
 * `{{body.order.total}}` reads the dotted path from the JSON body
 
-Input mapping MUST NOT appear in `name`, `subjects`, `image`, `deadLetter`, `secrets`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
+Input mapping MUST NOT appear in `name`, `subjects`, `image`, `model`, `deadLetter`, `secrets`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
 
 #### Scenario: Mapping in allowed fields
 
-- GIVEN a workflow whose `command` uses `{{subject}}`, whose `args` use `{{header.tenant}}`, and whose output default uses `{{body.order.total}}`
+- GIVEN a prompt workflow whose `prompt` uses `{{body.order.total}}`
+- AND a command workflow whose `command` uses `{{subject}}` and whose `args` use `{{header.tenant}}`
+- AND an output default that uses `{{body.order.total}}`
 - WHEN the config is validated
 - THEN the config is accepted
 
 #### Scenario: Mapping in a disallowed field
 
-- GIVEN a workflow `name`, `subjects`, `image`, or `deadLetter`, or a `repos` or `secrets` field, that contains an input mapping
+- GIVEN a workflow `name`, `subjects`, `image`, `model`, or `deadLetter`, or a `repos` or `secrets` field, that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
 
