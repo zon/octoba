@@ -13,6 +13,7 @@ import (
 
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
+	"github.com/zon/octoba/internal/dispatcher"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -51,6 +52,12 @@ type Controller struct {
 	Consumers    ConsumerClient
 	Leases       typedcoordv1.LeaseInterface
 	LeaseOptions apply.StreamLeaseOptions
+	Messages     MessageStream
+	Workflows    dispatcher.WorkflowCreator
+	DeadLetters  dispatcher.DeadLetterPublisher
+	Metrics      dispatcher.DispatchMetrics
+	Clock        dispatcher.Clock
+	Dispatch     *DispatchService
 }
 
 // Run reconciles every config and then follows watch events and periodic
@@ -70,15 +77,26 @@ func (c *Controller) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	stream, consumers, closeStream, err := c.openStream(ctx, cluster)
+	stream, consumers, messages, closeStream, err := c.openStream(ctx, cluster)
 	if err != nil {
 		return err
 	}
 	defer closeStream()
+	if c.Messages == nil {
+		c.Messages = messages
+	}
 
 	reconciler := c.newReconciler(cluster)
 	reconciler.Stream = stream
 	reconciler.Consumers = consumers
+	service := c.Dispatch
+	if service == nil || service.Messages == nil {
+		service = c.newDispatchService(cluster)
+		c.Dispatch = service
+	}
+	if service != nil {
+		defer service.StopAll()
+	}
 	events := make(chan *apply.OctobaConfig, 128)
 	webhookEvents := make(chan *corev1.ConfigMap, 16)
 
@@ -96,6 +114,9 @@ func (c *Controller) Run(ctx context.Context) error {
 				c.enqueue(events, object)
 			},
 			UpdateFunc: func(_, object interface{}) {
+				c.enqueue(events, object)
+			},
+			DeleteFunc: func(object interface{}) {
 				c.enqueue(events, object)
 			},
 		})
@@ -130,9 +151,14 @@ func (c *Controller) Run(ctx context.Context) error {
 			if cfg == nil {
 				continue
 			}
+			if cfg.DeletionTimestamp != nil {
+				service.Stop(dispatchKey(cfg))
+			}
 			if err := reconciler.Reconcile(ctx, cfg); err != nil {
 				c.logf("controller: reconcile %s/%s: %v", cfg.Namespace, cfg.Name, err)
+				continue
 			}
+			service.Sync(ctx, cfg)
 		}
 	}
 }
@@ -165,8 +191,18 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 			return errors.Join(failures...)
 		}
 	}
-	if err := c.newReconciler(cluster).ReconcileAll(ctx, configs); err != nil {
-		failures = append(failures, err)
+	service := c.Dispatch
+	if service == nil || service.Messages == nil {
+		service = c.newDispatchService(cluster)
+		c.Dispatch = service
+	}
+	reconciler := c.newReconciler(cluster)
+	for _, cfg := range configs {
+		if err := reconciler.Reconcile(ctx, cfg); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		service.Sync(ctx, cfg)
 	}
 	return errors.Join(failures...)
 }
@@ -199,7 +235,7 @@ func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
 func (c *Controller) openStream(
 	ctx context.Context,
 	cluster *apply.ClusterConfig,
-) (apply.StreamClient, ConsumerClient, func(), error) {
+) (apply.StreamClient, ConsumerClient, MessageStream, func(), error) {
 	if c.Stream != nil {
 		consumers := c.Consumers
 		if consumers == nil {
@@ -207,7 +243,8 @@ func (c *Controller) openStream(
 				consumers = value
 			}
 		}
-		return c.Stream, consumers, func() {}, nil
+		messages := c.Messages
+		return c.Stream, consumers, messages, func() {}, nil
 	}
 
 	connection, secret, err := bootstrap.Load(
@@ -217,18 +254,15 @@ func (c *Controller) openStream(
 		cluster.NATS.Secret,
 	)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("controller: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
-	client, err := bootstrap.Connect(connection, secret)
+	conn, jetstream, err := bootstrap.ConnectJetStream(connection, secret, "octoba-controller")
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("controller: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
-	consumers, ok := client.(ConsumerClient)
-	if !ok {
-		client.Close()
-		return nil, nil, nil, fmt.Errorf("controller: NATS client cannot manage consumers")
-	}
-	return client, consumers, client.Close, nil
+	stream := &natsStream{conn: conn, jetstream: jetstream}
+	client := &natsStreamClient{natsStream: stream}
+	return client, stream, stream, stream.Close, nil
 }
 
 func (c *Controller) loadCluster(ctx context.Context) (*apply.ClusterConfig, error) {
