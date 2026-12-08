@@ -7,6 +7,7 @@ import (
 	"log"
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -173,6 +174,112 @@ func TestDispatchMessageCreatesTemplateWorkflowWithParameters(t *testing.T) {
 			t.Errorf("Workflow %q parameters = %v, want %v", name, got, want)
 		}
 	}
+}
+
+func TestDispatchMessageWorkflowNameFitsKubernetesLimit(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	configuredName := strings.Repeat("a", 63)
+	cfg.Spec.Workflows = []apply.OctobaWorkflow{{
+		Name:     configuredName,
+		Subjects: []string{"orders.created"},
+	}}
+	cfg.Status.Patterns = subjects.Sequences{
+		configuredName: {"orders.created": 10},
+	}
+
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			dispatcher.WorkflowResource: "WorkflowList",
+		},
+	)
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  dispatcher.NewWorkflowClient(dynamicClient),
+	}
+	message := dispatcher.Message{Subject: "orders.created", Sequence: 15}
+
+	result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err != nil {
+		t.Fatalf("dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("message was not acknowledged")
+	}
+
+	wantName := dispatcher.WorkflowName(configuredName, "octoba", cfg.Status.Epoch, message.Sequence)
+	workflow, err := dynamicClient.Resource(dispatcher.WorkflowResource).
+		Namespace(cfg.Namespace).
+		Get(context.Background(), wantName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get Workflow %q: %v", wantName, err)
+	}
+	if workflow.GetName() != wantName {
+		t.Errorf("Workflow name = %q, want %q", workflow.GetName(), wantName)
+	}
+	if len(workflow.GetName()) > 63 {
+		t.Errorf("Workflow name %q has length %d, want at most 63", workflow.GetName(), len(workflow.GetName()))
+	}
+	if workflow.GetName() == configuredName {
+		t.Errorf("Workflow name = %q, want a truncated name with a hash", workflow.GetName())
+	}
+}
+
+func TestDispatchMessageRedeliveryReusesExistingWorkflow(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			dispatcher.WorkflowResource: "WorkflowList",
+		},
+	)
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  dispatcher.NewWorkflowClient(dynamicClient),
+	}
+	message := dispatcher.Message{Subject: "orders.created", Sequence: 42}
+
+	first, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err != nil {
+		t.Fatalf("first dispatchMessage() error = %v", err)
+	}
+	second, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err != nil {
+		t.Fatalf("second dispatchMessage() error = %v", err)
+	}
+	if !first.Acknowledged || !second.Acknowledged {
+		t.Errorf("acknowledged = %t/%t, want both true", first.Acknowledged, second.Acknowledged)
+	}
+
+	if creates := countWorkflowCreates(dynamicClient); creates != 1 {
+		t.Errorf("Workflow create actions = %d, want the redelivery to find the existing Workflow", creates)
+	}
+	workflows, err := dynamicClient.Resource(dispatcher.WorkflowResource).
+		Namespace(cfg.Namespace).
+		List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list Workflows: %v", err)
+	}
+	if len(workflows.Items) != 1 {
+		t.Errorf("Workflows = %d, want one", len(workflows.Items))
+	}
+}
+
+func countWorkflowCreates(client *dynamicfake.FakeDynamicClient) int {
+	creates := 0
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "create" && action.GetResource() == dispatcher.WorkflowResource {
+			creates++
+		}
+	}
+	return creates
 }
 
 func TestDispatchMessageAcknowledgesMessageWithoutMatchingWorkflow(t *testing.T) {
