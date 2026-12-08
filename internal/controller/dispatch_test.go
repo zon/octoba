@@ -96,7 +96,7 @@ func TestDispatchMessageCreatesWorkflowForEachMatchingWorkflow(t *testing.T) {
 		t.Errorf("matched workflows = %v, want %v", result.Matched, wantMatched)
 	}
 	if !workflows.has("orders-any") || !workflows.has("orders-created") {
-		t.Errorf("created workflows = %v, want orders-any and orders-created", workflows.workflows)
+		t.Errorf("created workflows = %v, want orders-any and orders-created", workflows.all())
 	}
 	if workflows.has("orders-manual") {
 		t.Error("orders-manual Workflow was created for a non-matching subject")
@@ -398,8 +398,8 @@ func TestDispatchServiceRetriesUntilAttemptsRunOut(t *testing.T) {
 	if creates := workflows.createCount("orders-created"); creates != 2 {
 		t.Errorf("Workflow create calls = %d, want one per allowed attempt", creates)
 	}
-	if len(deadLetters.published) != 1 {
-		t.Errorf("published %d dead letters, want 1", len(deadLetters.published))
+	if len(deadLetters.list()) != 1 {
+		t.Errorf("published %d dead letters, want 1", len(deadLetters.list()))
 	}
 }
 
@@ -435,10 +435,10 @@ func TestDispatchMessageAttemptsExhaustedPublishesDeadLetter(t *testing.T) {
 	if !result.Acknowledged {
 		t.Error("message was not acknowledged after the attempts ran out")
 	}
-	if len(deadLetters.published) != 1 {
-		t.Fatalf("published %d dead letters, want 1", len(deadLetters.published))
+	if len(deadLetters.list()) != 1 {
+		t.Fatalf("published %d dead letters, want 1", len(deadLetters.list()))
 	}
-	deadLetter := deadLetters.published[0]
+	deadLetter := deadLetters.list()[0]
 	if deadLetter.Workflow != "orders-created" || deadLetter.Attempt != 2 {
 		t.Errorf("dead letter = %+v, want orders-created at attempt 2", deadLetter)
 	}
@@ -480,8 +480,8 @@ func TestDispatchMessageAttemptsExhaustedAbandonsWorkflowWithoutDeadLetter(t *te
 	if !result.Acknowledged {
 		t.Error("message was not acknowledged after the workflow was abandoned")
 	}
-	if !reflect.DeepEqual(metrics.abandoned, []string{"orders-created"}) {
-		t.Errorf("abandoned = %v, want [orders-created]", metrics.abandoned)
+	if !reflect.DeepEqual(metrics.abandonedList(), []string{"orders-created"}) {
+		t.Errorf("abandoned = %v, want [orders-created]", metrics.abandonedList())
 	}
 	if !reflect.DeepEqual(result.Abandoned, []string{"orders-created"}) {
 		t.Errorf("result abandoned = %v, want [orders-created]", result.Abandoned)
@@ -558,18 +558,18 @@ func TestDispatchMessageTerminalResolutionHandlesEveryUnresolvedWorkflow(t *test
 			if !reflect.DeepEqual(result.Resolved, []string{"orders-created", "orders-manual"}) {
 				t.Errorf("resolved = %v, want both workflows", result.Resolved)
 			}
-			if len(deadLetters.published) != 1 {
-				t.Fatalf("published %d dead letters, want 1", len(deadLetters.published))
+			if len(deadLetters.list()) != 1 {
+				t.Fatalf("published %d dead letters, want 1", len(deadLetters.list()))
 			}
-			deadLetter := deadLetters.published[0]
+			deadLetter := deadLetters.list()[0]
 			if deadLetter.Workflow != "orders-created" || deadLetter.Attempt != tc.wantAttempt {
 				t.Errorf("dead letter = %+v, want orders-created at attempt %d", deadLetter, tc.wantAttempt)
 			}
-			if !reflect.DeepEqual(metrics.abandoned, []string{"orders-manual"}) {
-				t.Errorf("abandoned metrics = %v, want [orders-manual]", metrics.abandoned)
+			if !reflect.DeepEqual(metrics.abandonedList(), []string{"orders-manual"}) {
+				t.Errorf("abandoned metrics = %v, want [orders-manual]", metrics.abandonedList())
 			}
-			if len(metrics.deadLetterFailed) != 0 {
-				t.Errorf("dead-letter failed metrics = %v, want none", metrics.deadLetterFailed)
+			if len(metrics.deadLetterFailedList()) != 0 {
+				t.Errorf("dead-letter failed metrics = %v, want none", metrics.deadLetterFailedList())
 			}
 			if creates := workflows.createCount("orders-created") + workflows.createCount("orders-manual"); creates != 0 {
 				t.Errorf("Workflow create calls = %d, want none after terminal resolution", creates)
@@ -613,8 +613,8 @@ func TestDispatchMessageTimeoutStopsCreatingWorkflows(t *testing.T) {
 	if creates := workflows.createCount("orders-created"); creates != 0 {
 		t.Errorf("Workflow create calls = %d, want none after the deadline", creates)
 	}
-	if len(deadLetters.published) != 1 {
-		t.Errorf("published %d dead letters, want 1", len(deadLetters.published))
+	if len(deadLetters.list()) != 1 {
+		t.Errorf("published %d dead letters, want 1", len(deadLetters.list()))
 	}
 }
 
@@ -663,8 +663,8 @@ func TestDispatchRestartKeepsDeliveryCount(t *testing.T) {
 	if !result.Acknowledged {
 		t.Error("message at the kept delivery count was not acknowledged")
 	}
-	if len(deadLetters.published) != 1 {
-		t.Errorf("published %d dead letters, want the kept count to reach the limit", len(deadLetters.published))
+	if len(deadLetters.list()) != 1 {
+		t.Errorf("published %d dead letters, want the kept count to reach the limit", len(deadLetters.list()))
 	}
 	if creates := workflows.createCount("orders-created"); creates != 2 {
 		t.Errorf("Workflow create calls = %d, want the failure and the last attempt", creates)
@@ -715,8 +715,8 @@ func TestDispatchRestartKeepsDeadlineFromSourceTimestamp(t *testing.T) {
 	if creates := workflows.createCount("orders-created"); creates != 1 {
 		t.Errorf("Workflow create calls = %d, want no create after the source deadline", creates)
 	}
-	if len(deadLetters.published) != 1 {
-		t.Errorf("published %d dead letters, want 1", len(deadLetters.published))
+	if len(deadLetters.list()) != 1 {
+		t.Errorf("published %d dead letters, want 1", len(deadLetters.list()))
 	}
 }
 
@@ -874,11 +874,11 @@ func TestDispatchServiceDoesNotAcknowledgeFailedDeadLetterBeforeDeadline(t *test
 	if _, err := dispatchNakDelay(firstResponse); err != nil {
 		t.Fatalf("first reply = %q, want a NAK after the dead-letter publish failed", firstResponse)
 	}
-	if len(deadLetters.published) != 0 {
-		t.Errorf("published %d dead letters after the failure, want none", len(deadLetters.published))
+	if len(deadLetters.list()) != 0 {
+		t.Errorf("published %d dead letters after the failure, want none", len(deadLetters.list()))
 	}
-	if len(metrics.deadLetterFailed) != 0 {
-		t.Errorf("dead-letter failed metrics = %v, want none before the deadline", metrics.deadLetterFailed)
+	if len(metrics.deadLetterFailedList()) != 0 {
+		t.Errorf("dead-letter failed metrics = %v, want none before the deadline", metrics.deadLetterFailedList())
 	}
 
 	deadLetters.err = nil
@@ -894,8 +894,8 @@ func TestDispatchServiceDoesNotAcknowledgeFailedDeadLetterBeforeDeadline(t *test
 	if response := nextDispatchReply(t, secondReplies); response != "+ACK" {
 		t.Errorf("second reply = %q, want an acknowledgment after the publish retry", response)
 	}
-	if len(deadLetters.published) != 1 {
-		t.Errorf("published %d dead letters, want 1", len(deadLetters.published))
+	if len(deadLetters.list()) != 1 {
+		t.Errorf("published %d dead letters, want 1", len(deadLetters.list()))
 	}
 	if creates := workflows.createCount("orders-created"); creates != 1 {
 		t.Errorf("Workflow create calls = %d, want none after the attempts ran out", creates)
@@ -943,11 +943,11 @@ func TestDispatchServiceAcknowledgesFailedDeadLetterAfterDeadline(t *testing.T) 
 	if response := nextDispatchReply(t, replies); response != "+ACK" {
 		t.Errorf("reply = %q, want an acknowledgment at the deadline", response)
 	}
-	if len(deadLetters.published) != 0 {
-		t.Errorf("published %d dead letters, want the failed publish", len(deadLetters.published))
+	if len(deadLetters.list()) != 0 {
+		t.Errorf("published %d dead letters, want the failed publish", len(deadLetters.list()))
 	}
-	if !reflect.DeepEqual(metrics.deadLetterFailed, []string{"orders-created"}) {
-		t.Errorf("dead-letter failed metrics = %v, want [orders-created]", metrics.deadLetterFailed)
+	if !reflect.DeepEqual(metrics.deadLetterFailedList(), []string{"orders-created"}) {
+		t.Errorf("dead-letter failed metrics = %v, want [orders-created]", metrics.deadLetterFailedList())
 	}
 }
 
@@ -1049,8 +1049,8 @@ func TestDispatchMessageAcknowledgesMessageWithoutMatchingWorkflow(t *testing.T)
 	if len(result.Matched) != 0 || len(result.Created) != 0 {
 		t.Errorf("result = %+v, want no matched or created workflows", result)
 	}
-	if len(workflows.workflows) != 0 {
-		t.Errorf("created %d Workflows, want none", len(workflows.workflows))
+	if len(workflows.all()) != 0 {
+		t.Errorf("created %d Workflows, want none", len(workflows.all()))
 	}
 }
 
@@ -1078,8 +1078,8 @@ func TestDispatchMessageAcknowledgesMessageBeforeActivation(t *testing.T) {
 	if !result.Acknowledged {
 		t.Error("message before its activation sequence was not acknowledged")
 	}
-	if len(result.Matched) != 0 || len(workflows.workflows) != 0 {
-		t.Errorf("result = %+v with %d Workflows, want no match", result, len(workflows.workflows))
+	if len(result.Matched) != 0 || len(workflows.all()) != 0 {
+		t.Errorf("result = %+v with %d Workflows, want no match", result, len(workflows.all()))
 	}
 }
 
@@ -1257,8 +1257,8 @@ func TestDispatchServiceAcknowledgesMessageWithoutMatchingWorkflow(t *testing.T)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if len(workflows.workflows) != 0 {
-		t.Errorf("created %d Workflows for a non-matching message, want none", len(workflows.workflows))
+	if len(workflows.all()) != 0 {
+		t.Errorf("created %d Workflows for a non-matching message, want none", len(workflows.all()))
 	}
 }
 
@@ -1363,6 +1363,7 @@ func startControllerNATS(t *testing.T) *natsserver.Server {
 }
 
 type recordingWorkflowCreator struct {
+	mu        sync.Mutex
 	workflows map[string]dispatcher.Workflow
 	failures  map[string]error
 	creates   map[string]int
@@ -1377,6 +1378,9 @@ func newRecordingWorkflowCreator() *recordingWorkflowCreator {
 }
 
 func (c *recordingWorkflowCreator) CreateWorkflow(_ context.Context, workflow dispatcher.Workflow) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	c.creates[workflow.Template]++
 	if err := c.failures[workflow.Template]; err != nil {
 		return err
@@ -1386,6 +1390,9 @@ func (c *recordingWorkflowCreator) CreateWorkflow(_ context.Context, workflow di
 }
 
 func (c *recordingWorkflowCreator) WorkflowExists(_ context.Context, name, namespace string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	for _, workflow := range c.workflows {
 		if workflow.Name == name && workflow.Namespace == namespace {
 			return true, nil
@@ -1395,16 +1402,36 @@ func (c *recordingWorkflowCreator) WorkflowExists(_ context.Context, name, names
 }
 
 func (c *recordingWorkflowCreator) has(template string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	_, ok := c.workflows[template]
 	return ok
 }
 
 func (c *recordingWorkflowCreator) workflow(template string) dispatcher.Workflow {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	return c.workflows[template]
 }
 
 func (c *recordingWorkflowCreator) createCount(template string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	return c.creates[template]
+}
+
+func (c *recordingWorkflowCreator) all() map[string]dispatcher.Workflow {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	copied := make(map[string]dispatcher.Workflow, len(c.workflows))
+	for name, workflow := range c.workflows {
+		copied[name] = workflow
+	}
+	return copied
 }
 
 type dispatchTestClock struct {
@@ -1416,6 +1443,7 @@ func (c dispatchTestClock) Now() time.Time {
 }
 
 type dispatchTestDeadLetters struct {
+	mu        sync.Mutex
 	published []dispatcher.DispatchDeadLetter
 	err       error
 }
@@ -1424,6 +1452,9 @@ func (p *dispatchTestDeadLetters) PublishDispatchDeadLetter(
 	_ context.Context,
 	deadLetter dispatcher.DispatchDeadLetter,
 ) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
 	if p.err != nil {
 		return p.err
 	}
@@ -1431,17 +1462,45 @@ func (p *dispatchTestDeadLetters) PublishDispatchDeadLetter(
 	return nil
 }
 
+func (p *dispatchTestDeadLetters) list() []dispatcher.DispatchDeadLetter {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return append([]dispatcher.DispatchDeadLetter(nil), p.published...)
+}
+
 type dispatchTestMetrics struct {
+	mu               sync.Mutex
 	abandoned        []string
 	deadLetterFailed []string
 }
 
 func (m *dispatchTestMetrics) IncDispatchAbandoned(workflow string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	m.abandoned = append(m.abandoned, workflow)
 }
 
 func (m *dispatchTestMetrics) IncDeadLetterFailed(workflow string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
 	m.deadLetterFailed = append(m.deadLetterFailed, workflow)
+}
+
+func (m *dispatchTestMetrics) abandonedList() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return append([]string(nil), m.abandoned...)
+}
+
+func (m *dispatchTestMetrics) deadLetterFailedList() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return append([]string(nil), m.deadLetterFailed...)
 }
 
 func TestDispatchServiceStopsAfterConsumerDeletionAndRestartsWhenRecreated(t *testing.T) {
