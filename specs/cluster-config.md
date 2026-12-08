@@ -1,7 +1,7 @@
 # Cluster Config Specification
 
 ## Purpose
-Cluster-wide Octoba settings, the Helm chart that installs the shared resources, and the bootstrap check. See [Cluster Config Design](../docs/design/cluster-config.md) and [Helm Design](../docs/design/helm.md).
+Cluster-wide Octoba settings, the Helm chart that installs the shared resources and the `OctobaConfig` CRD, and the bootstrap check. See [Cluster Config Design](../docs/design/cluster-config.md) and [Helm Design](../docs/design/helm.md).
 
 ## Requirements
 
@@ -19,6 +19,8 @@ It MUST require `nats.url`, `nats.stream`, `limits.natsPayload`, `image.reposito
 
 The chart's release namespace SHALL be the Octoba namespace. The chart SHALL NOT create a namespace. It MUST fail when the release namespace or a `repoNamespaces` entry does not exist.
 
+The chart SHALL write `repoNamespaces`, `nats`, and `limits` into the `cluster` ConfigMap.
+
 #### Scenario: Chart installs into an existing namespace
 - GIVEN an existing Octoba namespace, NATS Secret, and stream
 - WHEN the user installs the chart with valid values
@@ -35,19 +37,25 @@ The chart's release namespace SHALL be the Octoba namespace. The chart SHALL NOT
 - GIVEN `repoNamespaces: [shop, billing]`
 - WHEN the user installs the chart
 - THEN the chart creates the per-namespace resources in `shop` and `billing`
+- AND the `cluster` ConfigMap holds both names
 
 ### Requirement: Shared Resources
-The chart SHALL create these resources in the Octoba namespace:
+The chart SHALL create these cluster-scoped resources:
+
+* The `octobaconfigs.octoba.io` CustomResourceDefinition
+* The controller ClusterRole
+* The workflow ClusterRole
+
+It SHALL create these resources in the Octoba namespace:
 
 * the `cluster` ConfigMap under the `cluster.yaml` key
-* one dispatcher Deployment, ServiceAccount, and RoleBinding
-* the dispatcher and workflow ClusterRoles
+* one controller Deployment, ServiceAccount, and RoleBinding
 
 When `webhooks.enabled` is true, it SHALL create the `webhooks` ConfigMap, Deployment, and Service. When it uses cert-manager, it SHALL create the webhook `Certificate`.
 
 For each `repoNamespaces` entry, the chart SHALL create:
 
-* one dispatcher RoleBinding
+* one controller RoleBinding
 * one workflow RoleBinding
 * one `octoba-nats` Secret copy
 
@@ -57,13 +65,14 @@ Chart resources SHALL carry `app.kubernetes.io/managed-by: Helm`. They SHALL NOT
 - GIVEN a valid chart install
 - WHEN the install completes
 - THEN the `cluster` ConfigMap holds the cluster config
-- AND the dispatcher Deployment, ServiceAccount, and RoleBinding exist in the Octoba namespace
-- AND the dispatcher and workflow ClusterRoles exist
+- AND the controller Deployment, ServiceAccount, and RoleBinding exist in the Octoba namespace
+- AND the controller and workflow ClusterRoles exist
+- AND the `OctobaConfig` CRD exists
 
 #### Scenario: Per-namespace resources are created
 - GIVEN `repoNamespaces: [shop]`
 - WHEN the install completes
-- THEN `shop` holds a dispatcher RoleBinding, a workflow RoleBinding, and an `octoba-nats` Secret
+- THEN `shop` holds a controller RoleBinding, a workflow RoleBinding, and an `octoba-nats` Secret
 
 #### Scenario: Rerun updates shared resources
 - GIVEN an installed chart
@@ -77,21 +86,38 @@ Chart resources SHALL carry `app.kubernetes.io/managed-by: Helm`. They SHALL NOT
 - THEN the Octoba namespace holds no webhook gateway resources
 - AND `webhooks.enabled: true` creates the `webhooks` ConfigMap, Deployment, and Service
 
-### Requirement: Dispatcher Deployment
-The chart SHALL create one dispatcher Deployment in the Octoba namespace. It SHALL run one replica with the `Recreate` strategy.
+### Requirement: CRD Installation
+The chart SHALL install the `OctobaConfig` CRD from a template with `helm.sh/resource-policy: keep`. It MUST NOT use the `crds/` directory.
 
-The Deployment SHALL run `octoba dispatcher` with the `image.repository` and `image.tag` values. It SHALL render the connection and limits into its environment and mount the source NATS Secret at `/etc/octoba/nats`.
+`helm upgrade` SHALL update the CRD schema. Removing the release SHALL keep the CRD and its resources.
 
-#### Scenario: Dispatcher Deployment is created
+The CRD SHALL be installed before the controller starts and before `octoba apply` writes a config.
+
+#### Scenario: CRD is installed
 - GIVEN a valid chart install
 - WHEN the install completes
-- THEN one dispatcher Deployment exists in the Octoba namespace
+- THEN the API server serves `octobaconfigs.octoba.io/v1alpha1`
+
+#### Scenario: Upgrade updates the schema
+- GIVEN an installed chart and a changed CRD schema
+- WHEN the user upgrades the chart
+- THEN the API server serves the new schema
+
+### Requirement: Controller Deployment
+The chart SHALL create one controller Deployment in the Octoba namespace. It SHALL run one replica with the `Recreate` strategy.
+
+The Deployment SHALL run `octoba controller` with the `image.repository` and `image.tag` values. It SHALL render the connection and limits into its environment and mount the source NATS Secret at `/etc/octoba/nats`.
+
+#### Scenario: Controller Deployment is created
+- GIVEN a valid chart install
+- WHEN the install completes
+- THEN one controller Deployment exists in the Octoba namespace
 - AND it runs one replica with the `Recreate` strategy
 
 #### Scenario: Deployment uses the image values
 - GIVEN `image.repository: ghcr.io/zon/octoba` and `image.tag: 1.0.0`
 - WHEN the install completes
-- THEN the dispatcher Deployment uses the image `ghcr.io/zon/octoba:1.0.0`
+- THEN the controller Deployment uses the image `ghcr.io/zon/octoba:1.0.0`
 
 #### Scenario: Deployment holds the connection and limits
 - GIVEN a valid chart install
@@ -99,29 +125,41 @@ The Deployment SHALL run `octoba dispatcher` with the `image.repository` and `im
 - THEN it holds the NATS URL, auth method, TLS setting, secret name, stream, and dispatch limits
 - AND the source Secret is mounted at `/etc/octoba/nats`
 
-### Requirement: Dispatcher Permissions
-The chart SHALL create the dispatcher ServiceAccount, ClusterRole, and RoleBinding in the Octoba namespace. It SHALL create a dispatcher RoleBinding in each `repoNamespaces` entry.
+### Requirement: Controller Permissions
+The chart SHALL create the controller ServiceAccount, ClusterRole, and RoleBinding in the Octoba namespace. It SHALL create a controller RoleBinding in each `repoNamespaces` entry.
 
-The dispatcher SHALL be allowed to list and watch ConfigMaps in the Octoba namespace, create, read, update, and delete ConfigMaps there, and create and read Workflows in the repo namespaces.
+The controller SHALL be allowed to:
 
-#### Scenario: Dispatcher identity and role are created
+* get, list, and watch `OctobaConfig` in each repo namespace
+* update `OctobaConfig/status`
+* create, get, update, and delete WorkflowTemplates, work ConfigMaps, and owned Secrets in repo namespaces
+* create and get Workflows in repo namespaces
+* get, create, update, and delete Leases in the Octoba namespace
+* read ConfigMaps and Secrets in the Octoba namespace and repo namespaces
+
+#### Scenario: Controller identity and role are created
 - GIVEN a valid chart install
 - WHEN the install completes
-- THEN the dispatcher ServiceAccount, ClusterRole, and RoleBinding exist in the Octoba namespace
+- THEN the controller ServiceAccount, ClusterRole, and RoleBinding exist in the Octoba namespace
 
-#### Scenario: Dispatcher reads dispatcher ConfigMaps
-- GIVEN the installed dispatcher ServiceAccount
-- WHEN it lists and watches ConfigMaps in the Octoba namespace
+#### Scenario: Controller reads OctobaConfig resources
+- GIVEN the installed controller ServiceAccount
+- WHEN it lists and watches `OctobaConfig` resources in a repo namespace
 - THEN the API server allows the request
 
-#### Scenario: Dispatcher creates Workflows
+#### Scenario: Controller creates Workflows
 - GIVEN a `repoNamespaces` entry named `orders`
-- WHEN the dispatcher ServiceAccount creates and reads a Workflow in `orders`
+- WHEN the controller ServiceAccount creates and reads a Workflow in `orders`
 - THEN the API server allows each request
 
-#### Scenario: Dispatcher is not cluster-wide
+#### Scenario: Controller updates status
+- GIVEN an `OctobaConfig` in `orders`
+- WHEN the controller updates its status
+- THEN the API server allows the request
+
+#### Scenario: Controller is not cluster-wide for workloads
 - GIVEN a namespace outside `repoNamespaces`
-- WHEN the dispatcher ServiceAccount creates a Workflow there
+- WHEN the controller ServiceAccount creates a Workflow there
 - THEN the API server rejects the request
 
 ### Requirement: Workflow Permissions
@@ -139,131 +177,131 @@ The chart SHALL create the workflow ClusterRole. It SHALL allow Argo's executor 
 - THEN `orders` holds a RoleBinding that binds `default` to the workflow ClusterRole
 
 ### Requirement: Secret Copies
-The chart SHALL copy the source NATS Secret into each `repoNamespaces` entry under the name `octoba-nats`. One copy SHALL serve every repository and config in the namespace.
+The chart SHALL read the source Secret named by `nats.secret`, default `nats`, from the Octoba namespace. It SHALL copy its data into each `repoNamespaces` entry under the name `octoba-nats`.
 
-The chart SHALL refresh the copies on install and upgrade. It SHALL NOT change the source Secret or the repo Secrets.
+It SHALL refresh the copy on install and upgrade. It MUST NOT remove the source Secret or the copies.
 
 #### Scenario: Copy is created
-- GIVEN a source Secret named `nats`
-- WHEN the install completes
-- THEN each repo namespace holds an `octoba-nats` Secret
-- AND its keys and values match the source
-
-#### Scenario: Source name is configurable
-- GIVEN `nats.secret: cluster-nats`
-- WHEN the install completes
-- THEN the chart copies `cluster-nats`
-- AND the copy is still named `octoba-nats`
+- GIVEN a source Secret in the Octoba namespace
+- WHEN the chart installs
+- THEN each repo namespace holds an `octoba-nats` Secret with the same data
 
 #### Scenario: Rotation is refreshed
-- GIVEN an installed chart
-- WHEN the source Secret changes and the user upgrades the chart
-- THEN every `octoba-nats` copy holds the new values
+- GIVEN a rotated source Secret
+- WHEN the user upgrades the chart
+- THEN each `octoba-nats` copy holds the new data
 
 ### Requirement: Bootstrap Check
-`octoba bootstrap` SHALL validate the NATS Secret and stream against the cluster config requirements. It SHALL NOT create or change a Kubernetes resource.
+`octoba bootstrap` SHALL check the NATS Secret and stream against the cluster config requirements. It SHALL change no Kubernetes resource.
 
-It SHALL accept `--namespace | -n`, `--nats-url`, `--nats-secret`, `--nats-stream`, and `--dispatch-timeout`. It MUST require `--nats-url`. `--namespace` SHALL default to `octoba`, `--nats-secret` to `nats`, `--nats-stream` to `octoba`, and `--dispatch-timeout` to `1h`.
+It SHALL fail when:
 
-When validation fails, the command SHALL exit non-zero with an error naming the failed setting.
+* The Secret has keys for more than one auth method
+* The server is older than 2.10
+* The stream does not exist or does not use `limits` retention
+* The stream limits do not cover `dispatchTimeout`
+
+It SHALL accept `--namespace`, `--nats-url`, `--nats-secret`, `--nats-stream`, and `--dispatch-timeout`.
 
 #### Scenario: Valid cluster passes
-- GIVEN a valid NATS Secret and stream
+- GIVEN a valid Secret and stream
 - WHEN the user runs `octoba bootstrap`
-- THEN the command exits successfully
-- AND it changes no resource
+- THEN it exits 0
 
 #### Scenario: Invalid cluster fails
-- GIVEN a NATS Secret with keys for more than one auth method
+- GIVEN a missing stream or an unsupported retention
 - WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming the auth methods
-- AND it changes no resource
+- THEN it exits non-zero with an error naming the problem
 
 #### Scenario: No image flags
-- GIVEN a valid cluster
-- WHEN the user runs `octoba bootstrap` with `--image-repository` or `--image-tag`
-- THEN the command rejects the flag
+- GIVEN a user running `octoba bootstrap`
+- WHEN the command parses its options
+- THEN image flags are rejected
 
 ### Requirement: Connection Settings
-The chart SHALL record `nats.url`, `nats.secret`, `nats.auth`, `nats.tls`, and `nats.stream` in the `cluster` ConfigMap. `nats.auth` SHALL name the authentication method the Secret supports. `nats.tls` SHALL be true when the Secret has `ca.crt`.
+`url` SHALL hold one or more comma-separated NATS URLs. `secret` SHALL name the Secret holding credentials and TLS files. `auth` SHALL record the authentication method. `tls` SHALL record the TLS setting.
 
-`octoba bootstrap` SHALL reject a Secret with keys for more than one auth method, incomplete credentials, or an incomplete client certificate.
-
-`octoba apply`, `octoba delete`, and `octoba webhooks` SHALL accept `--nats-url` to override the recorded URL for the command's own connection. They MUST NOT use the override for the resources they write.
+`octoba bootstrap` MAY override `url` with `--nats-url`. The controller SHALL read its connection from the environment the chart renders. [`octoba apply`](repository-apply.md#requirement-apply-command) and [`octoba delete`](repository-apply.md#requirement-delete-command) MUST NOT connect to NATS.
 
 #### Scenario: Connection values are recorded
-- GIVEN a NATS Secret with a username and password
-- WHEN the chart installs
-- THEN the cluster config records the URL, `nats` Secret name, `basic` auth method, and TLS off
+- GIVEN valid connection values
+- WHEN the cluster config is read
+- THEN it holds the URL, secret name, auth method, and TLS setting
 
 #### Scenario: Command connection override
 - GIVEN a cluster config URL that is only reachable inside the cluster
-- WHEN the user runs a command with `--nats-url nats://127.0.0.1:14222`
-- THEN the command connects to `nats://127.0.0.1:14222`
-- AND a resource it writes keeps the cluster config URL
+- WHEN the user runs `octoba bootstrap --nats-url nats://127.0.0.1:14222`
+- THEN bootstrap connects to the forwarded URL
+
+#### Scenario: Apply does not use NATS
+- GIVEN a cluster config with a URL reachable only inside the cluster
+- WHEN the user runs `octoba apply`
+- THEN the command succeeds without connecting to NATS
 
 #### Scenario: Auth methods from Secret keys
-- GIVEN a NATS Secret with a `token` key
-- WHEN the user installs the chart with `nats.auth: token`
-- THEN the cluster config records `token`
-
-#### Scenario: Multiple auth methods
-- GIVEN a NATS Secret with both `username` and `token` keys
-- WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming the conflicting methods
+- GIVEN a Secret with the keys for one auth method
+- WHEN the connection is built
+- THEN it uses that method
+- AND keys for more than one method are rejected
 
 #### Scenario: TLS from ca.crt
-- GIVEN a NATS Secret with `ca.crt`, `username`, and `password`
-- WHEN the user installs the chart with `nats.tls: true`
-- THEN the cluster config records TLS on
-
-#### Scenario: Incomplete client certificate
-- GIVEN a NATS Secret with `ca.crt` and `tls.crt` but no `tls.key`
-- WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming the missing key
+- GIVEN a Secret with `ca.crt`
+- WHEN `tls: true` is set
+- THEN the client verifies the server with `ca.crt`
+- AND an incomplete client certificate is rejected
 
 ### Requirement: NATS Stream
-The chart SHALL record `nats.stream`. The stream MUST exist, MUST use `limits` retention, and the NATS server MUST be 2.10 or later. `max_age` MUST exceed the dispatch timeout. `duplicate_window` MUST be at least the dispatch timeout and MUST NOT exceed `max_age`.
+`stream` SHALL name the JetStream stream that carries application messages. The cluster administrator SHALL create it. The chart SHALL record it from `nats.stream`.
 
-`octoba bootstrap` SHALL check these requirements.
+The [controller](octoba-config.md#requirement-stream-subjects) SHALL add missing workflow, output, dead-letter, and webhook subjects. It MUST NOT remove a subject.
+
+The controller SHALL hold a Kubernetes Lease named `octoba-stream-<hash>` in the Octoba namespace while it updates the stream. The hash SHALL use the stream name. The controller SHALL read the stream config under the lease, add its subjects, write the config, and release the lease.
+
+The stream MUST use `limits` retention. Octoba SHALL use the stream creation time as the epoch.
 
 #### Scenario: Missing stream
-- GIVEN no stream with the requested name
+- GIVEN no stream named by `nats.stream`
 - WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming the stream
+- THEN it fails naming the stream
 
 #### Scenario: Unsupported retention
-- GIVEN a stream with `interest` retention
+- GIVEN a stream without `limits` retention
 - WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming the retention setting
+- THEN it fails naming the retention
 
 #### Scenario: Old NATS server
-- GIVEN a NATS server older than 2.10
+- GIVEN a server older than 2.10
 - WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming the server version
+- THEN it fails naming the server version
 
 #### Scenario: max_age does not cover the dispatch timeout
-- GIVEN a stream whose `max_age` is not longer than the dispatch timeout
+- GIVEN `max_age` shorter than `limits.dispatchTimeout`
 - WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming `max_age` and the dispatch timeout
+- THEN it fails naming both values
 
 #### Scenario: Duplicate window is too short
-- GIVEN a stream whose `duplicate_window` is shorter than the dispatch timeout
+- GIVEN a `duplicate_window` shorter than `dispatchTimeout`
 - WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming `duplicate_window`
+- THEN it fails naming both values
 
 #### Scenario: Duplicate window exceeds max_age
-- GIVEN a stream whose `duplicate_window` is longer than `max_age`
+- GIVEN a `duplicate_window` longer than `max_age`
 - WHEN the user runs `octoba bootstrap`
-- THEN the command exits non-zero with an error naming `duplicate_window` and `max_age`
+- THEN it fails naming both values
 
 ### Requirement: Dispatch Limits
-The chart SHALL record `limits.natsPayload`, `limits.dispatchAttempts`, `limits.dispatchTimeout`, and `limits.workflowTTL`. `limits.natsPayload` MUST be a Kubernetes quantity. The durations MUST parse as durations and `limits.dispatchAttempts` MUST be a positive count.
+`limits` SHALL hold `natsPayload`, `dispatchAttempts`, `dispatchTimeout`, and `workflowTTL`.
+
+`natsPayload` SHALL be the maximum NATS message payload for input and output messages. It is required and MUST be a Kubernetes quantity.
+
+`dispatchAttempts` SHALL default to 5. `dispatchTimeout` SHALL default to `1h` and MUST be less than the stream `max_age`. `workflowTTL` SHALL default to `168h`.
 
 #### Scenario: Limit defaults
-- WHEN the user installs the chart without the optional limit values
-- THEN the cluster config records `dispatchAttempts: 5`, `dispatchTimeout: 1h`, and `workflowTTL: 168h`
+- GIVEN a cluster config without limits
+- WHEN the chart renders the config
+- THEN the defaults apply
 
 #### Scenario: Invalid limit value
-- WHEN the user installs the chart with an invalid quantity, duration, or attempt count
-- THEN the install fails with an error naming the value
+- GIVEN a limit that is not a valid quantity or duration
+- WHEN the chart renders the config
+- THEN it fails naming the value

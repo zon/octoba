@@ -2,70 +2,102 @@
 
 ## Purpose
 
-Parse and validate the `.octoba/*.yaml` repository config, resolve its defaults, and derive the repository, workflow, subject, input, and output names Octoba uses. It also defines workflow prompts and OpenCode models. See [Config Design](../docs/design/config.md) and [Commands Design](../docs/design/commands.md).
+Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, workflow, subject, input, and output names Octoba uses. It also defines workflow prompts, OpenCode models, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/config.md).
 
 ## Requirements
 
 ### Requirement: Repository Config Discovery
 
-A command that reads repository config MUST read every file matching `.octoba/*.yaml` in the repository root as one config set. It MUST ignore files outside that pattern.
+A command that reads repository config MUST read `.octoba/config.yaml` in the repository root. It MUST ignore every other file under `.octoba`.
 
-#### Scenario: Config files are discovered
+#### Scenario: Config file is discovered
 
-- GIVEN a repository with `.octoba/orders.yaml` and `.octoba/billing.yaml`
+- GIVEN a repository with `.octoba/config.yaml`
 - WHEN the command reads repository config
-- THEN both files belong to the config set
-- AND `.octoba/notes.txt` is ignored
+- THEN it reads the file
+- AND it ignores `.octoba/notes.txt` and `.octoba/other.yaml`
 
-#### Scenario: Config file name exceeds the label limit
+#### Scenario: Missing config file
 
-- GIVEN a config file whose name without its extension is 64 characters
+- GIVEN a repository without `.octoba/config.yaml`
 - WHEN the command reads repository config
 - THEN it reports an error naming the file
 
 ### Requirement: Namespace Settings
 
-Each config file MUST set `namespace`. It MUST be a namespace the [Helm chart](cluster-config.md#requirement-helm-chart-inputs) installs access for. `octobaNamespace` MUST default to `octoba` and MUST be the chart's release namespace. Every config file in a config set MUST use the same `octobaNamespace`; otherwise the command MUST report an error.
+The config MUST set `namespace`. It MUST be a namespace in `repoNamespaces` from the [cluster config](cluster-config.md#requirement-helm-chart-inputs). `octobaNamespace` MUST default to `octoba` and MUST be the chart's release namespace. Its value MUST be used as `spec.octobaNamespace`.
 
 #### Scenario: Missing namespace
 
-- GIVEN a config file without `namespace`
-- WHEN the command reads repository config
-- THEN it reports an error naming the file and the missing field
+- GIVEN a config without `namespace`
+- WHEN the config is validated
+- THEN the command reports an error naming the field
 
 #### Scenario: Default Octoba namespace
 
-- GIVEN a config file that sets `namespace` and omits `octobaNamespace`
-- WHEN the command reads repository config
+- GIVEN a config that sets `namespace` and omits `octobaNamespace`
+- WHEN the config is validated
 - THEN the config uses `octoba` as its Octoba namespace
 
-#### Scenario: Conflicting Octoba namespaces
+#### Scenario: Namespace is not in the chart
 
-- GIVEN two config files with different `octobaNamespace` values
-- WHEN the command reads repository config
-- THEN it reports an error naming both values
+- GIVEN `repoNamespaces: [shop]` and a config with `namespace: billing`
+- WHEN the config is validated
+- THEN the command reports an error naming the namespace
+
+### Requirement: Image
+
+An image MAY be a string or an object. A string MUST be `repository` or `repository:tag`. A tag after the last `:` sets the tag. Without a tag, the image has no tag. An object MUST set `repository` and MAY set `tag`.
+
+A workflow `image` MUST override the top-level `image`.
+
+#### Scenario: String image
+
+- GIVEN `image: ghcr.io/zon/octoba:1.2.3`
+- WHEN the config is validated
+- THEN the repository is `ghcr.io/zon/octoba`
+- AND the tag is `1.2.3`
+
+#### Scenario: Object image
+
+- GIVEN an image object with `repository` and `tag`
+- WHEN the config is validated
+- THEN the image uses both values
+
+#### Scenario: Invalid image
+
+- GIVEN an image object without `repository`
+- WHEN the config is validated
+- THEN the command reports an error naming the field
+
+#### Scenario: Workflow image overrides the default
+
+- GIVEN a top-level image and a workflow image
+- WHEN the config is validated
+- THEN the workflow uses its own image
 
 ### Requirement: Repository List
 
-A config file MAY set `repos` as a list. Every workflow in the file MUST use the same list.
+A config MAY set `repos` as a list. Every workflow in the file MUST use the same list. An entry MAY be a string or an object. A string MUST be short form for `{uri: <string>}`.
 
 Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git@<host>:<path>` value MUST use SSH. An `ssh://` value MUST use SSH. An `https://` value MUST use HTTPS. Octoba MUST reject `http://` and any other scheme. See [Git Auth](../docs/design/git-auth.md#transport).
 
-Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config file MUST NOT use the same `dir`.
+Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config MUST NOT use the same `dir`.
 
-An entry MAY set `workingDir`. It MUST default to `false`. At most one entry in one config file MAY set it to `true`. A second entry that sets it to `true` MUST be an error.
+An entry MAY set `workingDir`. It MUST default to `false`. At most one entry MAY set it to `true`. A second entry that sets it to `true` MUST be an error.
 
 An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUST be set only on an HTTPS repo. Without it, the work step resolves the installation. See [Git Auth](../docs/design/git-auth.md#installation).
 
-#### Scenario: Default repository directory
+#### Scenario: String repository
 
-- GIVEN a repo with `uri: github.com/zon/octoba`
+- GIVEN `repos: [github.com/zon/octoba]`
 - WHEN the config is validated
-- THEN its directory is `octoba`
+- THEN the repo URI is `github.com/zon/octoba`
+- AND its directory is `octoba`
 
-#### Scenario: Directory override
+#### Scenario: Object repository
 
-- GIVEN a repo with `uri: github.com/zon/octoba` and `dir: service`
+- GIVEN a repo object with `uri: github.com/zon/octoba` and `dir: service`
 - WHEN the config is validated
 - THEN its directory is `service`
 
@@ -102,13 +134,13 @@ An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUS
 
 #### Scenario: Duplicate repository directory
 
-- GIVEN two repos in one config file with the same `dir`
+- GIVEN two repos with the same `dir`
 - WHEN the config is validated
 - THEN the command reports an error naming both repos
 
 #### Scenario: Several working directories
 
-- GIVEN two repos in one config file with `workingDir: true`
+- GIVEN two repos with `workingDir: true`
 - WHEN the config is validated
 - THEN the command reports an error naming both repos
 
@@ -134,6 +166,8 @@ The identifier MUST be `<normalized-path>-<hash>`, where:
 * `<hash>` is 8 characters of a hash of the full host and path
 
 The command MUST truncate `<normalized-path>` so the complete identifier fits 63 characters. The identifier MUST be stable for the same host and path. The full host and path MUST be retained for the `octoba.io/repo` annotation.
+
+The identifier SHALL name the `OctobaConfig`, set its `part-of` label, and prefix the default workflow names.
 
 #### Scenario: Identifier from the Git origin
 
@@ -163,9 +197,9 @@ A workflow name MUST be normalized to a DNS label by lowercasing it, replacing e
 
 An explicit workflow `name` MUST be at most 63 characters after normalization.
 
-The default name MUST be the normalized `<file-name>-<subject-pattern>`, where `<file-name>` is the config file name without its extension. When the normalized default exceeds 63 characters, the command MUST truncate it to leave room for a short hash and append a hash of the raw `<file-name>:<subject-pattern>`, so the result is at most 63 characters and deterministic.
+The default name MUST be the normalized `<repository identifier>-<subject-pattern>`. When the normalized default exceeds 63 characters, the command MUST truncate it to leave room for a short hash and append a hash of the raw `<repository identifier>:<subject-pattern>`, so the result is at most 63 characters and deterministic.
 
-Two workflows in one apply MUST NOT produce the same name, including two truncated defaults. A collision MUST be an error.
+Two workflows in one config MUST NOT produce the same name, including two truncated defaults. A collision MUST be an error.
 
 #### Scenario: Explicit name is normalized
 
@@ -182,10 +216,10 @@ Two workflows in one apply MUST NOT produce the same name, including two truncat
 
 #### Scenario: Default name
 
-- GIVEN `orders.yaml` maps the pattern `orders.created` to a workflow
-- AND the workflow has no explicit name
+- GIVEN a repository identifier `zon-octoba-1a2b3c4d`
+- AND the pattern `orders.created`
 - WHEN the config is validated
-- THEN the workflow name is `orders-orders-created`
+- THEN the workflow name is `zon-octoba-1a2b3c4d-orders-created`
 
 #### Scenario: Long default name
 
@@ -206,7 +240,7 @@ Two workflows in one apply MUST NOT produce the same name, including two truncat
 
 Each workflow MUST set exactly one of `command` or `prompt`. `command` MUST be non-empty. `prompt` MUST be non-empty. `args` is optional and MUST NOT be set with `prompt`.
 
-An image MUST require a `repository`; `tag` is optional. A workflow `image` MUST override the top-level `image`.
+The config MUST map each workflow to a subject pattern. A workflow MAY set `subjects` with more subject patterns. The mapped pattern SHALL be added to `subjects`, and repeats SHALL be removed.
 
 A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl` when set, otherwise `limits.workflowTTL` from the cluster config.
 
@@ -234,18 +268,6 @@ A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl
 - WHEN the config is validated
 - THEN the command reports an error naming the workflow and `args`
 
-#### Scenario: Workflow image overrides the default
-
-- GIVEN a top-level image and a workflow image
-- WHEN the config is validated
-- THEN the workflow uses its own image
-
-#### Scenario: Invalid image
-
-- GIVEN an image object without `repository`
-- WHEN the config is validated
-- THEN the command reports an error naming the field
-
 #### Scenario: Workflow TTL
 
 - GIVEN a workflow with `ttl: 24h`
@@ -256,27 +278,27 @@ A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl
 
 ### Requirement: OpenCode Models
 
-A config file MAY set a root `model`. A workflow MAY set its own `model`. A model MUST use `<provider>/<model>`, where the provider is the part before the first `/`. The provider and model parts MUST be non-empty. A workflow model MUST override the root model.
+A config MAY set a root `model`. A workflow MAY set its own `model`. A model MUST use `<provider>/<model>`, where the provider is the part before the first `/`. The provider and model parts MUST be non-empty. A workflow model MUST override the root model.
 
 A workflow's effective model MUST be its own model when set, otherwise the root model. The effective model SHALL set the `opencode --model` argument for a prompt workflow and SHALL signal that the workflow needs OpenCode credentials for its provider. Models MUST NOT use input mapping.
 
 #### Scenario: Root model applies
 
-- GIVEN a config file with `model: anthropic/claude-sonnet-5-5`
+- GIVEN a config with `model: anthropic/claude-sonnet-5-5`
 - AND a workflow without a model
 - WHEN the config is validated
 - THEN the workflow's effective model is `anthropic/claude-sonnet-5-5`
 
 #### Scenario: Workflow model overrides the root model
 
-- GIVEN a config file with a root model
+- GIVEN a config with a root model
 - AND a workflow with its own model
 - WHEN the config is validated
 - THEN the workflow's effective model is its own model
 
 #### Scenario: No model
 
-- GIVEN a config file and a workflow without a model
+- GIVEN a config and a workflow without a model
 - WHEN the config is validated
 - THEN the workflow has no effective model
 
@@ -284,7 +306,7 @@ A workflow's effective model MUST be its own model when set, otherwise the root 
 
 - GIVEN a model without `/`, or with an empty provider or model part
 - WHEN the config is validated
-- THEN the command reports an error naming the file and field
+- THEN the command reports an error naming the field
 
 #### Scenario: Mapping in a model
 
@@ -318,7 +340,9 @@ Workflows that use the same mutex in one namespace MUST run one at a time. See [
 
 ### Requirement: Secret Mounts
 
-A config file MAY set `secrets` at the top level and on a workflow. A top-level entry SHALL mount on every workflow in the file. A workflow entry SHALL add to the top-level entries. When a workflow entry and a top-level entry have the same `name`, the workflow entry SHALL replace the top-level entry. A list MUST NOT name the same Secret twice.
+A config MAY set `secrets` at the top level and on a workflow. An entry MAY be a string or an object. A string MUST be short form for `{name: <string>}`.
+
+A top-level entry SHALL mount on every workflow in the file. A workflow entry SHALL add to the top-level entries. When a workflow entry and a top-level entry have the same `name`, the workflow entry SHALL replace the top-level entry. A list MUST NOT name the same Secret twice.
 
 Each entry MUST set `name`. It MAY set `destFile` or `destDir`, but not both.
 
@@ -328,7 +352,14 @@ A relative destination SHALL resolve under `/workspace` and MUST NOT escape it. 
 
 Secret mounts MUST NOT use input mapping.
 
-A violation MUST be an error naming the file and field.
+A violation MUST be an error naming the field.
+
+#### Scenario: String Secret
+
+- GIVEN `secrets: [orders-token]`
+- WHEN the config is validated
+- THEN the entry name is `orders-token`
+- AND it mounts at `/etc/octoba/secrets/orders-token`
 
 #### Scenario: Top-level Secret mounts on every workflow
 
@@ -356,18 +387,6 @@ A violation MUST be an error naming the file and field.
 - GIVEN a list with two entries named `orders-token`
 - WHEN the config is validated
 - THEN the command reports an error naming the second entry
-
-#### Scenario: Default destination
-
-- GIVEN an entry named `orders-token` with no destination
-- WHEN the config is validated
-- THEN it mounts at `/etc/octoba/secrets/orders-token`
-
-#### Scenario: Single key mount
-
-- GIVEN `destFile: /run/secrets/token`
-- WHEN the config is validated
-- THEN the mount uses the Secret key `token`
 
 #### Scenario: Both destinations are rejected
 
@@ -406,7 +425,7 @@ A subject pattern MUST be a valid NATS subject pattern. `*` MUST match exactly o
 
 The mapped subject pattern MUST be added to the workflow `subjects` list, and repeated patterns MUST be removed. Two workflows MAY share a subject pattern.
 
-When a pattern first applies, the command MUST record an activation sequence for it. A pattern that keeps its value MUST keep its sequence. A new or changed pattern MUST start at the next stream sequence. A message MUST trigger a workflow only when its subject matches a pattern and its sequence is at or after that pattern's activation sequence.
+The command MUST reject an invalid pattern. Activation sequences belong to the [controller](octoba-config.md#requirement-activation-sequences), not the config.
 
 #### Scenario: Single-token wildcard
 
@@ -430,7 +449,7 @@ When a pattern first applies, the command MUST record an activation sequence for
 
 #### Scenario: Mapped pattern is added
 
-- GIVEN `orders.yaml` maps `orders.created` to a workflow
+- GIVEN a config that maps `orders.created` to a workflow
 - AND the workflow also lists `orders.created` and `orders.shipped` in `subjects`
 - WHEN the config is validated
 - THEN the workflow subjects hold `orders.created` and `orders.shipped` once each
@@ -440,20 +459,6 @@ When a pattern first applies, the command MUST record an activation sequence for
 - GIVEN two workflows that use the same subject pattern
 - WHEN a matching message arrives
 - THEN both workflows are triggered
-
-#### Scenario: Activation sequence
-
-- GIVEN a pattern is applied when the next stream sequence is 101
-- WHEN a message at sequence 100 is matched
-- THEN it does not trigger the workflow
-- AND a message at sequence 101 triggers it
-
-#### Scenario: Unchanged and changed patterns
-
-- GIVEN a pattern has activation sequence 101
-- WHEN the config is re-applied without changing the pattern
-- THEN the pattern keeps sequence 101
-- AND when the pattern value changes, the new pattern starts at the next stream sequence
 
 ### Requirement: Input Mapping
 
@@ -496,7 +501,7 @@ Without an override, each output derives two names from its subject:
 
 An output object MAY override `env` or `file`. The environment variable holds the output file path. `default` MAY contain input mapping.
 
-Two outputs MUST NOT produce the same environment variable or the same file path. An output subject MUST NOT match any subject pattern that triggers the same workflow. Each of these MUST be an error.
+Two outputs MUST NOT produce the same environment variable or the same file path. An output subject MUST NOT match any subject pattern that triggers the same workflow. Each MUST be an error.
 
 The command MUST validate all workflow outputs together. If any output is invalid, the whole config MUST be rejected.
 
@@ -594,10 +599,11 @@ A workflow's dead-letter subject MUST NOT match one of its own subject patterns.
 
 ### Requirement: Validation Errors
 
-A config error MUST name the config file and the invalid field. A command MUST NOT apply any part of a config set that fails validation.
+A config error MUST name `.octoba/config.yaml` and the invalid field. A command MUST NOT write an `OctobaConfig` that fails validation.
 
 #### Scenario: Error names the file and field
 
-- GIVEN an invalid workflow in `.octoba/orders.yaml`
+- GIVEN an invalid workflow in `.octoba/config.yaml`
 - WHEN the config is validated
-- THEN the error names `.octoba/orders.yaml` and the invalid field
+- THEN the error names `.octoba/config.yaml` and the field
+- AND no `OctobaConfig` is written

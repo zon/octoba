@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Deploy the webhook gateway with the Helm chart and turn signed GitHub webhook requests into stream messages. See [Webhooks Design](../docs/design/webhooks.md), [Webhooks Config Design](../docs/design/webhooks-config.md), [Helm Design](../docs/design/helm.md#webhooks), and [Commands Design](../docs/design/commands.md#octoba-webhooks).
+Deploy the webhook gateway with the Helm chart and turn signed GitHub webhook requests into stream messages. See [Webhooks Design](../docs/design/webhooks.md), [Webhooks Config Design](../docs/design/webhooks-config.md), [Helm Design](../docs/design/helm.md#webhooks), and [OctobaConfig](octoba-config.md#requirement-webhook-subjects).
 
 ## Requirements
 
@@ -43,12 +43,12 @@ The ConfigMap, Deployment, and Service SHALL carry `app.kubernetes.io/managed-by
 - THEN it exposes port 443 to container port 8443
 - AND it selects pods labeled `app.kubernetes.io/name: webhooks`
 
-#### Scenario: Deployment selector does not overlap the dispatcher
+#### Scenario: Deployment selector does not overlap the controller
 
-- GIVEN a deployed dispatcher and webhook gateway
+- GIVEN a deployed controller and webhook gateway
 - WHEN their Deployments are read
 - THEN the webhook gateway pods carry `app.kubernetes.io/component: webhooks`
-- AND the dispatcher selector requires `app.kubernetes.io/component: common`
+- AND the controller selector requires `app.kubernetes.io/component: common`
 
 #### Scenario: Webhooks are disabled
 
@@ -91,48 +91,38 @@ The chart SHALL not create or change the TLS Secret. When cert-manager is not us
 - THEN it creates no `Certificate`
 - AND the TLS Secret must already exist
 
-### Requirement: Subject Command
+### Requirement: Subject Registration
 
-`octoba webhooks` SHALL read the `webhooks` ConfigMap from `--namespace`, validate the referenced Secrets, and add every derived webhook subject to the stream. It SHALL NOT create or change a Kubernetes resource.
+The [controller](octoba-config.md#requirement-webhook-subjects) SHALL read the `webhooks` ConfigMap and add every derived webhook subject to the stream under the [stream update lease](cluster-config.md#requirement-nats-stream). It SHALL retry on a ConfigMap change and on resync.
 
-`--namespace | -n` SHALL default to `octoba`. `--nats-url` SHALL override the cluster config URL for the command's own connection. The command MUST NOT accept a config file or image flags.
+It SHALL add `github.<path>.<event>` for each repo and event. When a repo `events` list is empty, it SHALL add `github.<path>.>`.
 
-The command SHALL validate a TLS Secret holding `tls.crt` and `tls.key` and each repo Secret holding the `secret` key. A missing Secret or key MUST stop the command before it changes the stream.
-
-The command SHALL hold the [stream update lease](cluster-config.md#requirement-nats-stream) while it updates the stream. When the stream rejects a subject, the command MUST fail.
+It MUST NOT require a CLI command to add the subjects.
 
 #### Scenario: Subjects are added
 
 - GIVEN a repo URI of `github.com/zon/octoba` with the event `push`
-- WHEN the user runs `octoba webhooks`
+- WHEN the controller reconciles the ConfigMap
 - THEN the stream holds `github.zon/octoba.push`
-- AND the command changes no Kubernetes resource
 
-#### Scenario: Missing Secret
+#### Scenario: Empty events adds a wildcard
 
-- GIVEN a config whose TLS Secret or repo Secret is missing
-- WHEN the user runs `octoba webhooks`
-- THEN the command fails with an error naming the Secret
-- AND it changes no resource
-
-#### Scenario: Missing Secret key
-
-- GIVEN a TLS Secret without `tls.crt` or a repo Secret without `secret`
-- WHEN the user runs `octoba webhooks`
-- THEN the command fails with an error naming the Secret and key
+- GIVEN a repo with an empty `events` list
+- WHEN the controller reconciles
+- THEN the stream holds `github.zon/octoba.>`
 
 #### Scenario: Stream rejects a subject
 
 - GIVEN a webhook subject that the stream rejects
-- WHEN the user runs `octoba webhooks`
-- THEN the command fails naming the subject
-- AND it changes no resource
+- WHEN the controller reconciles
+- THEN it records an error
+- AND it retries on the next event or resync
 
-#### Scenario: Removed arguments
+#### Scenario: No subjects are added without webhooks
 
-- GIVEN the command
-- WHEN the user passes a config file or an image flag
-- THEN the command rejects it
+- GIVEN `webhooks.enabled: false`
+- WHEN the controller reconciles
+- THEN it adds no webhook subject
 
 ### Requirement: TLS
 

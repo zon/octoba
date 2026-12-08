@@ -8,13 +8,16 @@
   description: Checks the cluster-wide Octoba settings before the Helm chart installs.
 
 - path: internal/apply
-  description: Plans, applies, and deletes a repository's Kubernetes and NATS resources.
+  description: Converts repository config to OctobaConfig and applies and deletes the resource and its Secrets.
+
+- path: internal/controller
+  description: Reconciles OctobaConfig resources into Kubernetes and NATS resources and runs the combined controller and dispatch service.
 
 - path: internal/dispatcher
-  description: Turns stream messages into Argo Workflows as the cluster-wide service.
+  description: Consumes the stream and turns messages into Argo Workflows for the controller.
 
 - path: internal/config
-  description: Loads and validates repository config files.
+  description: Loads and validates `.octoba/config.yaml`.
 
 - path: internal/repository
   description: Identifies the repository Octoba manages.
@@ -29,7 +32,7 @@
   description: Reports the version of the running build.
 
 - path: internal/webhooks
-  description: Adds webhook subjects from the chart config and publishes GitHub events to the stream.
+  description: Publishes GitHub events to the stream. The controller registers webhook subjects.
 
 - path: internal/work
   description: Runs a workflow work step from its source message.

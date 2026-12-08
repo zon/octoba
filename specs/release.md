@@ -44,7 +44,7 @@ A work image SHALL include the `octoba` binary from a release image, `git`, and 
 
 Octoba SHALL publish the Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version MUST be the release version without `v`. The chart and the image SHALL share the version.
 
-The chart SHALL install the shared resources described in [Cluster Config](cluster-config.md#requirement-shared-resources). It SHALL NOT create a namespace.
+The chart SHALL install the shared resources described in [Cluster Config](cluster-config.md#requirement-shared-resources). It SHALL install the `OctobaConfig` CRD. It SHALL NOT create a namespace.
 
 #### Scenario: Chart uses the release version
 - GIVEN release `v1.2.3`
@@ -61,7 +61,7 @@ The chart SHALL install the shared resources described in [Cluster Config](clust
 
 A prod release SHALL be a Git tag `v<major>.<minor>.<patch>`. A dev release SHALL be a Git tag `v<major>.<minor>.<patch>-d<run>`, where `<run>` is the run number. The image tag SHALL be the version without `v`. A prod release SHALL publish the version tag and `latest`. A dev release SHALL publish the version tag and `dev`, and its GitHub release SHALL be a prerelease.
 
-Every release SHALL apply `bump` to the newest prod tag in the repository. See [Bump](#requirement-bump). A dev release SHALL append `-d<run>`. Every dev push SHALL use a new run number. Each dev release SHALL create its own tag; dev tags SHALL NOT move.
+Every release SHALL apply `bump` to the newest prod tag in the repository. See [Bump](#requirement-bump). A dev release SHALL append `-d<run>`. Every dev push SHALL use a new run number. Each dev release SHALL create its own tag. Dev tags SHALL NOT move.
 
 Dev tags SHALL NOT set the base version. A prod release SHALL NOT reuse a dev version.
 
@@ -303,8 +303,8 @@ Install SHALL follow these steps:
 3. Run `octoba bootstrap` to check the Secret and stream.
 4. Install the Helm chart with `repoNamespaces`, NATS, limits, image, and optional cert-manager and webhooks values.
 5. Build each workflow image with the `octoba` binary, `git`, and `gh`.
-6. Add `.octoba/*.yaml` to each repository and run `octoba apply`.
-7. Enable webhooks in the chart and run `octoba webhooks` when the cluster receives GitHub webhooks.
+6. Add `.octoba/config.yaml` to each repository and run `octoba apply`.
+7. Enable webhooks in the chart when the cluster receives GitHub webhooks. The controller adds the webhook subjects.
 
 #### Scenario: Fresh install
 - GIVEN the install prerequisites
@@ -334,12 +334,12 @@ Install SHALL follow these steps:
 Octoba SHALL document upgrade in `docs/upgrade.md`. Upgrade SHALL follow these steps:
 
 1. Install the new CLI.
-2. Run `octoba apply`. Upgrade the Helm chart with the new release version.
-3. Run `octoba webhooks` when the chart has webhooks enabled.
+2. Upgrade the Helm chart with the new release version. It installs the new CRD and controller.
+3. Run `octoba apply` to rewrite each `OctobaConfig` and wait for `Ready`.
 4. Rebuild work images with the new binary when moving to a new major version.
 5. Delete nothing.
 
-The chart and commands SHALL replace resources in place. Workflows already created SHALL keep the image they started with. The new dispatcher SHALL process messages already in the stream. The dispatcher and webhook gateway SHALL run the same version after the upgrade.
+The chart and commands SHALL replace resources in place. Workflows already created SHALL keep the image they started with. The new controller SHALL process messages already in the stream. The controller and webhook gateway SHALL run the same version after the upgrade. The CRD is alpha, so apply SHALL rewrite each config after the chart upgrade.
 
 #### Scenario: Upgrade keeps existing state
 - GIVEN a cluster with applied repositories
@@ -354,23 +354,23 @@ The chart and commands SHALL replace resources in place. Workflows already creat
 
 #### Scenario: Pending messages are processed
 - GIVEN messages in the stream before the upgrade
-- WHEN the new dispatcher starts
+- WHEN the new controller starts
 - THEN it creates Workflows for them
 
 #### Scenario: Both services move together
 - GIVEN an upgrade from one version to another
 - WHEN the user follows the upgrade steps
-- THEN the dispatcher and webhook gateway run the new version
+- THEN the controller and webhook gateway run the new version
 - AND neither keeps the old version
 
 ### Requirement: Release Verification
 
-The kind suite SHALL build the image, load it into the cluster, install the chart, and run the CLI. It SHALL prove chart install, bootstrap check, apply, dispatch, work, webhooks subjects, delete, and replay as one flow. It SHALL use the built image for the dispatcher and the webhook gateway. Its work image SHALL include the binary from the built image, `git`, and `gh`. See [Testing](../docs/testing.md).
+The kind suite SHALL build the image, load it into the cluster, install the chart, and run the CLI. It SHALL prove chart install, bootstrap check, apply, status, dispatch, work, webhook subjects, delete, and replay as one flow. It SHALL use the built image for the controller and the webhook gateway. Its work image SHALL include the binary from the built image, `git`, and `gh`. See [Testing](../docs/testing.md).
 
 #### Scenario: Suite uses the built image
 - GIVEN the kind suite
 - WHEN it installs Octoba
-- THEN the dispatcher and webhook gateway run the built image
+- THEN the controller and webhook gateway run the built image
 - AND the work image holds the same binary
 - AND the work image holds `git` and `gh`
 

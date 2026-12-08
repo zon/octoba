@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Validate the webhook gateway config values, render them into the chart's `webhooks` ConfigMap, and derive the subjects the gateway publishes to. See [Webhooks Config Design](../docs/design/webhooks-config.md), [Webhooks Design](../docs/design/webhooks.md#subjects), [Helm Design](../docs/design/helm.md#webhooks), and [Commands Design](../docs/design/commands.md#octoba-webhooks).
+Validate the webhook gateway config values, render them into the chart's `webhooks` ConfigMap, and derive the subjects the controller registers and the gateway publishes to. See [Webhooks Config Design](../docs/design/webhooks-config.md), [Webhooks Design](../docs/design/webhooks.md#subjects), [Helm Design](../docs/design/helm.md#webhooks), and [OctobaConfig](octoba-config.md#requirement-webhook-subjects).
 
 ## Requirements
 
@@ -10,7 +10,7 @@ Validate the webhook gateway config values, render them into the chart's `webhoo
 
 The Helm chart SHALL accept `webhooks.tls.secret`, `webhooks.tls.dnsNames`, and `webhooks.repos`. When `webhooks.enabled` is true, it SHALL render `tls.secret` and `repos` into the `webhooks` ConfigMap under the `webhooks.yaml` key.
 
-`octoba webhooks` SHALL read the config from that ConfigMap. `octoba gateway` SHALL read it from the mounted `webhooks.yaml` file.
+The [controller](octoba-config.md#requirement-webhook-subjects) SHALL read the config from that ConfigMap. `octoba gateway` SHALL read it from the mounted `webhooks.yaml` file.
 
 The config MUST set `tls.secret`. It MUST set `repos` to a list. Each repo MUST set `uri` and `secret` and MAY set `events` and `filters`. An omitted `events` list SHALL be empty. An omitted `filters` object SHALL impose no condition.
 
@@ -44,7 +44,7 @@ A config error MUST name the invalid field. The chart and the command MUST NOT d
 #### Scenario: Invalid ConfigMap content
 
 - GIVEN a `webhooks` ConfigMap whose `webhooks.yaml` key does not hold valid config
-- WHEN `octoba webhooks` reads it
+- WHEN the controller reads it
 - THEN it reports an error naming the key and the invalid field
 
 ### Requirement: Repo URI
@@ -107,7 +107,7 @@ A repo MAY set `filters` to an object with optional `require` and `reject` lists
 
 Each list entry MUST set `path` and `values`. `path` MUST be a non-empty dot-separated path of object keys, and no segment may be empty. `values` MUST be a non-empty list of non-empty strings.
 
-The chart and `octoba webhooks` SHALL reject an invalid filter entry and name its field.
+The chart and the controller SHALL reject an invalid filter entry and name its field.
 
 #### Scenario: Valid filters
 
@@ -136,7 +136,7 @@ The chart and `octoba webhooks` SHALL reject an invalid filter entry and name it
 #### Scenario: Invalid filter in the ConfigMap
 
 - GIVEN a `webhooks` ConfigMap whose `webhooks.yaml` key holds an invalid filter entry
-- WHEN `octoba webhooks` reads it
+- WHEN the controller reads it
 - THEN it reports an error naming the ConfigMap key and the invalid field
 
 ### Requirement: Subject Derivation

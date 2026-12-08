@@ -2,483 +2,481 @@
 
 ## Purpose
 
-Turn stream messages into Argo Workflows. The dispatcher owns one durable consumer per dispatcher ConfigMap, tracks the stream position in state ConfigMaps, and retries or dead-letters messages it cannot dispatch. See [Consumers Design](../docs/design/consumers.md), [Argo Workflows Design](../docs/design/argo.md), and [Dead Letter Design](../docs/design/dead-letter.md).
+Consume the stream and create Argo Workflows for each [`OctobaConfig`](octoba-config.md). The controller owns one durable consumer per config and records its state in `status`. See [Consumers Design](../docs/design/consumers.md) and [Controller Design](../docs/design/controller.md).
 
 ## Requirements
 
-### Requirement: Dispatcher Service
+### Requirement: Controller Service
 
-`octoba dispatcher` SHALL run the cluster-wide dispatcher service. It SHALL read its NATS URL, auth method, TLS setting, stream, dispatch attempt limit, dispatch timeout, and workflow TTL from the environment that the [Helm chart](cluster-config.md#requirement-dispatcher-deployment) renders. It SHALL read the NATS credential files from the mounted Secret.
+`octoba controller` SHALL run the cluster-wide controller and dispatch service. It SHALL watch `OctobaConfig` resources in each `repoNamespaces` entry, the `cluster` ConfigMap, and the `webhooks` ConfigMap.
 
-It SHALL list and watch the dispatcher ConfigMaps in the namespace it runs in. A dispatcher ConfigMap carries `app.kubernetes.io/component: dispatcher`. The dispatcher SHALL reconcile every dispatcher ConfigMap on startup, after a NATS or Kubernetes reconnect, and on a periodic interval.
+It SHALL reconcile on startup, on every watch event, on NATS reconnect, and on a periodic interval.
 
-A failure for one config file MUST NOT stop the other config files. A missing setting or an initial connection failure MUST exit non-zero so the Deployment restarts.
+A failing config SHALL set `Ready=False` on that resource. It MUST NOT stop other configs or their dispatch.
 
-#### Scenario: ConfigMaps are reconciled on startup
+#### Scenario: Configs are reconciled on startup
 
-- GIVEN two dispatcher ConfigMaps in the Octoba namespace
-- WHEN the dispatcher starts
-- THEN it reconciles both config files
-- AND each ConfigMap has its consumer
+- GIVEN two applied `OctobaConfig` resources
+- WHEN the controller starts
+- THEN it reconciles both
+- AND it creates their consumers
 
-#### Scenario: One config file fails alone
+#### Scenario: One config fails alone
 
-- GIVEN two dispatcher ConfigMaps where one cannot be consumed
-- WHEN the dispatcher reconciles both
-- THEN the failing config file records an error
-- AND the other config file still dispatches messages
+- GIVEN two configs where one has an invalid Secret
+- WHEN the controller reconciles
+- THEN the invalid config reports `Ready=False`
+- AND the other config keeps dispatching
 
 #### Scenario: Reconnect resyncs consumers
 
-- GIVEN a running dispatcher with consumers that changed while the connection was down
-- WHEN the dispatcher reconnects
-- THEN it reconciles every dispatcher ConfigMap again
+- GIVEN a running controller and a lost NATS connection
+- WHEN the connection returns
+- THEN it reconciles every config
 
 #### Scenario: Missing setting stops startup
 
-- GIVEN no `NATS_URL` in the dispatcher environment
-- WHEN the dispatcher starts
-- THEN it exits non-zero with an error naming the missing setting
+- GIVEN a controller without a NATS URL, stream, or credential
+- WHEN `octoba controller` starts
+- THEN it exits non-zero
 
-### Requirement: Dispatcher Deployment
+### Requirement: Controller Deployment
 
-The Helm chart SHALL run `octoba dispatcher` as a single-replica Deployment with the `Recreate` strategy and the dispatcher ServiceAccount. It SHALL mount the cluster config NATS Secret at `/etc/octoba/nats` in the dispatcher pod. The shared credential MUST allow stream read and stream info, consumer management, and dead-letter publish.
+The chart SHALL create one controller Deployment in the Octoba namespace. It SHALL run one replica with the `Recreate` strategy. Two active replicas would race on consumers and stream updates.
 
-The chart SHALL create the dispatcher ServiceAccount. It SHALL list and watch dispatcher ConfigMaps, create and read Workflows in repo namespaces, and create, read, update, and delete dispatcher state ConfigMaps.
+The Deployment SHALL run `octoba controller` with the image values. It SHALL render the connection and limits into its environment and mount the source NATS Secret at `/etc/octoba/nats`.
 
-#### Scenario: Deployment runs the dispatcher with credentials
+#### Scenario: Deployment runs the controller
 
-- GIVEN a cluster config that references the `nats` Secret
-- WHEN the user reads the dispatcher Deployment
-- THEN its container runs `octoba dispatcher`
-- AND the `nats` Secret is mounted for the dispatcher
-- AND the Deployment uses one replica and the `Recreate` strategy
+- GIVEN a valid chart install
+- WHEN the Deployment is read
+- THEN it runs one replica with the `Recreate` strategy
+- AND it runs `octoba controller`
+- AND the source Secret is mounted at `/etc/octoba/nats`
 
 ### Requirement: Consumer Ownership
 
-The dispatcher SHALL create one durable pull consumer for each dispatcher ConfigMap and own its lifecycle. The consumer name MUST be `octoba-<hash>`. The hash MUST use the repository identifier and config name. The name MUST use only characters NATS allows in a durable name. The description SHALL hold both values.
+The controller SHALL create one durable consumer for each `OctobaConfig`. The name SHALL be `octoba-<hash>`, where the hash uses the repository identifier. The name SHALL use only characters NATS allows in a durable name. The description SHALL hold the repository host and path.
 
-The dispatcher SHALL delete the consumer when its dispatcher ConfigMap is gone.
+The controller SHALL reconcile configs, consumers, and status on startup, reconnect, and a periodic interval. It SHALL create missing consumers, replace changed consumers, and delete consumers with no config.
 
-#### Scenario: One consumer per ConfigMap
+#### Scenario: One consumer per config
 
-- GIVEN two dispatcher ConfigMaps for the same repository
-- WHEN the dispatcher reconciles them
-- THEN the stream holds one consumer for each ConfigMap
-- AND each consumer name uses its own config name
+- GIVEN two reconciled configs
+- WHEN the stream is read
+- THEN it holds one consumer for each config
 
 #### Scenario: Consumer deletion
 
-- GIVEN a dispatcher ConfigMap that was deleted from the cluster
-- WHEN the dispatcher reconciles
-- THEN its consumer is gone
-- AND the other consumers are unchanged
+- GIVEN a consumer with no `OctobaConfig`
+- WHEN the controller reconciles
+- THEN it deletes the consumer
 
 ### Requirement: Consumer Filters
 
-The consumer filter list SHALL hold the subject patterns of the workflows in the dispatcher ConfigMap. Each pattern SHALL appear once. When one pattern covers another, the list MUST keep only the broader pattern. A pattern covers another when every subject that matches the other also matches it. Partly overlapping patterns SHALL both stay.
+The consumer filter list SHALL hold the subject patterns of the workflows in the config. Each pattern SHALL appear once. When one pattern covers another, the list MUST keep only the broader pattern. A pattern covers another when every subject that matches the other also matches it. Partly overlapping patterns SHALL both stay.
 
-The dispatcher MUST still match each workflow's own patterns locally, so one filter may select a message for several workflows. A dead-letter subject that triggers no workflow is not a filter. Two dispatcher ConfigMaps that use the same pattern SHALL each receive the message.
+The controller MUST still match each workflow's own patterns locally, so one filter may select a message for several workflows. A dead-letter subject that triggers no workflow is not a filter. Two configs that use the same pattern SHALL each receive the message.
 
-A dispatcher ConfigMap with no workflow patterns MUST have its consumer deleted.
+The controller SHALL delete the consumer when the config has no workflow patterns.
 
 #### Scenario: Broader pattern replaces a covered pattern
 
-- GIVEN one workflow with `orders.*` and another with `orders.created`
-- WHEN the consumer is created
-- THEN its filter list holds `orders.*`
-- AND a message on `orders.created` can trigger both workflows
+- GIVEN patterns `orders.*` and `orders.created`
+- WHEN the filter list is built
+- THEN it holds only `orders.*`
 
 #### Scenario: Partial overlap keeps both patterns
 
-- GIVEN workflows with `orders.*` and `*.created`
-- WHEN the consumer is created
-- THEN its filter list holds both patterns
+- GIVEN patterns `orders.*` and `*.created`
+- WHEN the filter list is built
+- THEN both stay
 
 #### Scenario: Dead-letter subject is not a filter
 
 - GIVEN a workflow with subject `orders.created` and dead letter `orders.failed`
 - AND no workflow uses `orders.failed` as a subject
-- WHEN the consumer is created
-- THEN its filter list holds only `orders.created`
+- WHEN the filter list is built
+- THEN it holds only `orders.created`
 
 #### Scenario: No patterns deletes the consumer
 
-- GIVEN a dispatcher ConfigMap with no workflow subject patterns
-- WHEN the dispatcher reconciles it
-- THEN the consumer is deleted or not created
+- GIVEN a config with no workflow patterns
+- WHEN the controller reconciles
+- THEN it deletes the consumer
 
 #### Scenario: Shared pattern feeds both configs
 
-- GIVEN two dispatcher ConfigMaps that both use `orders.created`
-- WHEN a message is published on `orders.created`
-- THEN each config file receives the message
-- AND each creates its own Workflows
+- GIVEN two configs with the same subject pattern
+- WHEN a matching message arrives
+- THEN both configs create their own workflows
 
-### Requirement: Dispatcher State
+### Requirement: Consumer State
 
-The dispatcher SHALL keep one state ConfigMap for each dispatcher ConfigMap. Its name MUST be `<consumer-name>-state`. It SHALL record the stream epoch the consumer was built against, the next stream sequence (`resume`), and each workflow's subject patterns with their activation sequences.
+The controller SHALL record the consumer state in `OctobaConfig.status`:
 
-The state ConfigMap SHALL carry `app.kubernetes.io/managed-by: Octoba`, `app.kubernetes.io/component: dispatcher-state`, `app.kubernetes.io/instance: <config>`, and the `octoba.io/repo` annotation. It MUST NOT carry `app.kubernetes.io/part-of`, so [`octoba apply`](repository-apply.md#requirement-apply-command) does not manage it. [`octoba delete`](repository-apply.md#requirement-delete-command) and the dispatcher SHALL delete it.
+* `epoch` — the stream creation time the consumer was built against
+* `resume` — the next stream sequence
+* `consumer` — the durable consumer name
+* `patterns` — each workflow's patterns with their activation sequences
+
+Only the controller SHALL write `status`.
 
 #### Scenario: State contents
 
-- GIVEN a consumer built against epoch `2026-12-02T12:00:00Z`
-- AND a workflow `orders-created` with patterns `orders.created` at sequence 40 and `orders.shipped` at sequence 101
-- WHEN the state ConfigMap is read
-- THEN it records that epoch, the resume sequence, and both patterns with their sequences
+- GIVEN a reconciled config with two patterns
+- WHEN status is read
+- THEN it holds the epoch, resume, consumer name, and both patterns with their sequences
 
 #### Scenario: State ownership
 
-- GIVEN a state ConfigMap
-- WHEN its labels are read
-- THEN it carries the dispatcher-state component and the config instance
-- AND it has no part-of label
+- GIVEN an applied config
+- WHEN status is read
+- THEN `octoba apply` did not write it
 
 ### Requirement: Consumer Change and Replacement
 
-A consumer-relevant change is a change to the set of workflow names, a workflow subject pattern, a pattern activation sequence, or the stream epoch. The dispatcher SHALL replace the consumer on a consumer-relevant change. It SHALL reload other ConfigMap changes in place.
+A consumer-relevant change is a change to the set of workflow names, a workflow subject pattern, a pattern activation sequence, or the stream epoch.
 
-A replacement SHALL follow this order:
+The controller SHALL replace the consumer on a consumer-relevant change. It SHALL delete the old consumer and create a new one that filters only on the new patterns. It MUST NOT keep the old filters. It SHALL reload other changes in place.
 
-1. Stop pulling.
-2. Check each new filter against the stream subjects. When a filter is invalid, MUST keep the old consumer and record an error metric.
-3. Compute the start sequence.
-4. Write the state ConfigMap with the new epoch, `resume` set to the start sequence, and the new workflow set.
-5. Delete the old consumer.
-6. Create the new consumer at the start sequence with the new filters.
-7. Resume pulling.
+When it replaces a consumer, it SHALL:
 
-A crash after the state write MUST leave the start sequence in the state ConfigMap, and the next reconciliation MUST create the consumer at `resume`. A crash before the state write MUST leave the old consumer, and the next reconciliation MUST compute the start sequence again. A replacement MUST reset the message delivery count.
+1. Stop pulling
+2. Check each new filter against the stream subjects
+3. Compute the start sequence
+4. Write `status` with the new epoch, `resume` set to the start sequence, and the new workflow set
+5. Delete the old consumer
+6. Create the new consumer at the start sequence with the new filters
+7. Resume pulling
 
-#### Scenario: Replacement follows the state write order
+When a filter is invalid, it MUST keep the old consumer and set `Ready=False` with `reason: StreamRejectedSubject`.
 
-- GIVEN a running consumer and a consumer-relevant config change
-- WHEN the dispatcher replaces the consumer
-- THEN it writes the new state before it deletes the old consumer
-- AND it creates the new consumer with only the new filters
+#### Scenario: Replacement follows the status write order
+
+- GIVEN a changed pattern
+- WHEN the controller replaces the consumer
+- THEN it writes the start sequence to status before it deletes the old consumer
 
 #### Scenario: Invalid filter keeps the old consumer
 
 - GIVEN a new filter that the stream rejects
-- WHEN the dispatcher replaces the consumer
-- THEN the old consumer still exists
-- AND the dispatcher records an error metric
+- WHEN the controller reconciles
+- THEN it keeps the old consumer
+- AND it sets `Ready=False`
 
-#### Scenario: Crash after the state write
+#### Scenario: Crash after the status write
 
-- GIVEN a replacement that wrote the state and stopped before it created the new consumer
-- WHEN the dispatcher starts again
-- THEN it creates the consumer at the recorded `resume`
+- GIVEN a crash after writing the new `resume`
+- WHEN the controller restarts
+- THEN it creates the consumer at `resume`
 
-#### Scenario: Crash before the state write
+#### Scenario: Crash before the status write
 
-- GIVEN a replacement that stopped before it wrote the state
-- WHEN the dispatcher starts again
-- THEN the old consumer still exists
-- AND the dispatcher computes the start sequence again
+- GIVEN a crash before writing the new `resume`
+- WHEN the controller restarts
+- THEN it computes the start sequence again
 
 #### Scenario: Replacement resets delivery count
 
-- GIVEN a message with deliveries from the old consumer
-- WHEN the dispatcher replaces the consumer
-- THEN the message may get its attempts again
+- GIVEN a message delivered several times
+- WHEN the controller replaces the consumer
+- THEN the delivery count resets
 
 #### Scenario: Other changes reload in place
 
-- GIVEN a running consumer and a change only to a workflow target namespace or dead-letter subject
-- WHEN the dispatcher reconciles
+- GIVEN a change only to a workflow target namespace or dead-letter subject
+- WHEN the controller reconciles
 - THEN it keeps the consumer
-- AND it uses the new ConfigMap values for dispatch
+- AND it reloads the config in place
 
 ### Requirement: Start Position
 
-The start sequence SHALL be the lower of the old consumer position and the earliest activation sequence among the added or changed patterns. The old consumer position is `AckFloor.Stream + 1`, or `OptStartSeq` when the consumer has no acknowledgment. The start sequence MUST be at least 1.
+The start sequence SHALL be the lower of:
 
-When no pattern has a new or changed activation sequence, the start sequence SHALL be the old consumer position.
+* The old consumer's next unprocessed sequence, `AckFloor.Stream + 1`. When the consumer has no ack, use its `OptStartSeq`
+* The earliest activation sequence among the added or changed patterns
+
+When no pattern has a new or changed activation sequence, the start sequence SHALL be the old position. The start sequence MUST be at least 1.
 
 A message SHALL trigger a workflow only when it matches a workflow pattern whose activation sequence is at or before the message sequence.
 
 #### Scenario: Unchanged patterns keep their backlog
 
 - GIVEN an old position of 100 and no changed pattern
-- WHEN the dispatcher replaces the consumer
-- THEN the start sequence is 100
+- WHEN the controller creates the consumer
+- THEN it starts at 100
 
 #### Scenario: Changed pattern starts at its activation
 
 - GIVEN an old position of 100 and a changed pattern activation of 40
-- WHEN the dispatcher replaces the consumer
-- THEN the start sequence is 40
+- WHEN the controller creates the consumer
+- THEN it starts at 40
 
 #### Scenario: Start sequence is at least one
 
 - GIVEN an old position of 0
-- WHEN the dispatcher creates the consumer
-- THEN the start sequence is 1
+- WHEN the controller computes the start sequence
+- THEN it is 1
 
 #### Scenario: Activation gates old messages
 
 - GIVEN a pattern with activation sequence 100
-- WHEN a message at sequence 99 matches it
-- THEN the workflow does not trigger
-- AND the message is acknowledged when no other workflow matches
+- WHEN a message at sequence 99 matches
+- THEN it does not trigger the workflow
+- AND a message at sequence 100 triggers it
 
 ### Requirement: Startup Reconciliation
 
-On startup the dispatcher SHALL compare the state ConfigMap, the dispatcher ConfigMap, and the consumer:
+The controller SHALL check status, the spec, and the consumer on startup:
 
-* When the state epoch differs from the dispatcher ConfigMap epoch, it SHALL treat every pattern as new and replace the consumer.
-* When the consumer exists with the filters in the state and the state matches the dispatcher ConfigMap, it SHALL attach at the saved position.
-* When the consumer exists and either its filters or the state differ, it SHALL replace the consumer.
-* When the consumer is missing and the state matches, it SHALL create it at `resume`.
-* When the consumer is missing and the state differs, it SHALL use `resume` as the old position, write the state, and create the consumer at the start sequence.
-* When the state is missing, it SHALL create it from the dispatcher ConfigMap. When the consumer exists, it SHALL attach at the saved position. Otherwise it SHALL create the consumer at the earliest activation sequence.
+* The epoch differs. It SHALL treat every pattern as new, replace the consumer, and record the new epoch
+* The consumer exists and status matches the spec. It SHALL attach at the saved position
+* The consumer exists and status differs. It SHALL replace the consumer
+* The consumer is missing and status matches. It SHALL create it at `resume`
+* The consumer is missing and status differs. It SHALL use `resume` as the old position, write status, and create it at the start sequence
+* Status is missing. It SHALL treat every pattern as new, write status, and replace the consumer
 
-A restart with no change MUST attach to the existing consumer and MUST NOT replay acknowledged messages.
+A restart with no change SHALL attach to the existing consumer and MUST NOT replay messages.
 
-#### Scenario: State epoch differs
+#### Scenario: Status epoch differs
 
-- GIVEN a state epoch from an older stream and a dispatcher ConfigMap with a new epoch
-- WHEN the dispatcher starts
-- THEN it replaces the consumer
+- GIVEN a status epoch from an older stream
+- WHEN the controller starts
+- THEN it replaces the consumer against the new epoch
 
-#### Scenario: Consumer and state match
+#### Scenario: Consumer and status match
 
-- GIVEN a consumer whose filters match the state and a state that matches the dispatcher ConfigMap
-- WHEN the dispatcher starts
-- THEN it attaches at the saved position
-- AND it does not replay acknowledged messages
+- GIVEN a matching consumer and status
+- WHEN the controller starts
+- THEN it attaches and does not replay
 
 #### Scenario: Consumer filters differ
 
-- GIVEN a consumer with older filters and a state that matches the dispatcher ConfigMap
-- WHEN the dispatcher starts
+- GIVEN a consumer whose filters differ from the spec
+- WHEN the controller starts
 - THEN it replaces the consumer
 
 #### Scenario: Consumer is missing
 
-- GIVEN a matching state with `resume` 42 and no consumer
-- WHEN the dispatcher starts
-- THEN it creates the consumer at sequence 42
+- GIVEN a missing consumer and matching status
+- WHEN the controller starts
+- THEN it creates the consumer at `resume`
 
-#### Scenario: Consumer is missing and state differs
+#### Scenario: Status is missing
 
-- GIVEN a state with `resume` 42 that differs from the dispatcher ConfigMap and no consumer
-- WHEN the dispatcher starts
-- THEN it writes the state
-- AND it creates the consumer at the start sequence computed from 42
-
-#### Scenario: State is missing
-
-- GIVEN a dispatcher ConfigMap with no state ConfigMap
-- WHEN the dispatcher starts
-- THEN it creates the state from the ConfigMap
-- AND it attaches to an existing consumer or creates one at the earliest activation sequence
+- GIVEN a config without status
+- WHEN the controller starts
+- THEN it treats every pattern as new
+- AND it creates a new consumer
 
 ### Requirement: Stream Epoch Mismatch
 
-The dispatcher SHALL compare the live stream creation time with the epoch in the dispatcher ConfigMap on each reconciliation. When they differ, it MUST stop the config file without dispatching, record an error metric, and leave the consumer in place.
+The controller SHALL compare the live stream creation time with `status.epoch` on each reconcile. When they differ, it SHALL reset every activation sequence to the next stream sequence and replace the consumer.
 
-[`octoba apply`](repository-apply.md#requirement-activation-sequences) resets the epoch and activation sequences. The next reconciliation SHALL replace the consumer against the new epoch.
+It MUST NOT wait for `octoba apply` to recover from a recreated stream.
 
-#### Scenario: Recreated stream stops dispatch
+#### Scenario: Recreated stream resets the consumer
 
-- GIVEN a dispatcher ConfigMap with an older stream epoch
-- AND a stream that was recreated with a new epoch
-- WHEN the dispatcher reconciles
-- THEN it dispatches no message for that config file
-- AND it records an error metric
-- AND the consumer remains
+- GIVEN a config with an old epoch
+- WHEN the stream is recreated
+- THEN the controller records the new epoch
+- AND it replaces the consumer
 
-#### Scenario: Reapply resumes dispatch
+#### Scenario: Dispatch resumes after recreation
 
-- GIVEN a stopped config file after a stream recreation
-- WHEN the user runs `octoba apply`
-- AND the dispatcher reconciles again
-- THEN it replaces the consumer against the new epoch
-- AND it dispatches new messages
+- GIVEN a stopped consumer after a stream recreation
+- WHEN the controller reconciles
+- THEN it replaces the consumer and resumes dispatch
 
 ### Requirement: Delete and Cleanup
 
-The dispatcher SHALL delete the consumer and the state ConfigMap when it sees its dispatcher ConfigMap deletion. On startup it SHALL delete `octoba-` consumers and state ConfigMaps with no dispatcher ConfigMap. It MUST wait for the dispatcher ConfigMap list to sync before it deletes orphans.
+A finalizer SHALL stop dispatch and delete the consumer before the `OctobaConfig` leaves the cluster. The controller SHALL also delete consumers with no config on startup after the config list syncs.
 
-A re-applied ConfigMap is a new config. Its patterns MUST start at new activation sequences, and messages published while the ConfigMap was absent MUST NOT be processed.
+A re-applied config SHALL start its patterns at new activation sequences. The controller MUST NOT process messages published while the config was absent.
 
-#### Scenario: Config deletion removes consumer and state
+#### Scenario: Config deletion removes the consumer
 
-- GIVEN a dispatcher ConfigMap with a consumer and state ConfigMap
-- WHEN the ConfigMap is deleted and the dispatcher reconciles
-- THEN the consumer and state ConfigMap are gone
+- GIVEN a reconciled config
+- WHEN the user deletes the `OctobaConfig`
+- THEN the finalizer deletes the consumer
 
 #### Scenario: Startup removes orphans
 
-- GIVEN an `octoba-` consumer and a state ConfigMap with no dispatcher ConfigMap
-- WHEN the dispatcher starts
-- THEN both are deleted
+- GIVEN a consumer with no config
+- WHEN the controller starts
+- THEN it deletes the consumer
 
 #### Scenario: Reapply skips absent-period messages
 
-- GIVEN a config file that was deleted and re-applied
-- WHEN messages were published while it was absent
-- THEN the re-applied patterns do not trigger workflows for those messages
+- GIVEN a config that was absent while messages were published
+- WHEN the user applies it again
+- THEN old messages do not trigger workflows
 
 ### Requirement: Consumer Settings
 
-The dispatcher SHALL use a pull consumer with explicit acknowledgment. `AckWait` MUST be longer than the longest dispatch attempt. `MaxDeliver` MUST be `-1`, so the dispatcher controls the attempt limit. `MaxAckPending` MUST be `1`, so the dispatcher keeps stream order. A retryable create failure SHALL use `NakWithDelay` with a bounded backoff.
+The controller SHALL use a pull consumer with explicit acknowledgment. `AckWait` SHALL be longer than the longest dispatch attempt. `MaxDeliver` SHALL be `-1`. `MaxAckPending` SHALL be 1 for each consumer. A retryable create failure SHALL use `NakWithDelay` with a bounded backoff.
 
-The dispatcher SHALL process one message at a time for each consumer.
+The controller SHALL process one message at a time for each consumer.
 
 #### Scenario: Consumer settings
 
-- GIVEN a created consumer
-- WHEN its configuration is read
+- GIVEN a reconciled config
+- WHEN the consumer is read
 - THEN it is a pull consumer with explicit acknowledgment
-- AND `MaxDeliver` is `-1`
-- AND `MaxAckPending` is `1`
-- AND `AckWait` exceeds the dispatch attempt time
+- AND its `AckWait`, `MaxDeliver`, and `MaxAckPending` match the rules
 
 #### Scenario: Stream order is kept
 
 - GIVEN two messages in stream order
-- WHEN the dispatcher processes both
-- THEN it starts the second only after it acknowledges the first
+- WHEN the controller dispatches
+- THEN it handles the first before the second
 
 ### Requirement: Workflow Dispatch
 
-The dispatcher SHALL process only the workflows in the ConfigMap that owns the consumer. For each workflow whose pattern matches the message subject and whose activation sequence is at or before the message sequence, it SHALL create one Workflow in the workflow namespace. It MUST NOT copy the message body or resolve input mapping.
+The controller SHALL process only the workflows in the config that owns the consumer. For each workflow whose pattern matches the message subject and whose activation sequence is at or before the message sequence, it SHALL create one Workflow in the workflow namespace. It MUST NOT copy the message body or resolve input mapping.
 
 A Workflow SHALL run the workflow's WorkflowTemplate. It SHALL pass the stream name, stream epoch, message sequence, source subject, target namespace, and configured workflow name as parameters.
 
-The Workflow name SHALL be derived from the configured workflow name, stream name, stream epoch, and message sequence. It SHALL truncate the configured name and append a short hash of those values, so the name is at most 63 characters. A message delivered again MUST find the existing Workflow and count it as created. When the Workflow TTL has deleted it, a later delivery SHALL create a new Workflow.
+The Workflow name SHALL be derived from the configured workflow name, stream name, stream epoch, and message sequence. It SHALL truncate the configured name and append a short hash of those values, so the name is at most 63 characters.
 
-The dispatcher SHALL acknowledge the message when no workflow matches. Otherwise it SHALL acknowledge only when every matching Workflow exists, has a dead letter, or was abandoned. A matching workflow that is not yet resolved keeps the message unacknowledged.
+A message delivered again MUST find the existing Workflow and count it as created. When the Workflow TTL has deleted it, a later delivery SHALL create a new one.
 
 #### Scenario: One Workflow per matching workflow
 
-- GIVEN a message that matches two workflows in one config file
-- WHEN the dispatcher processes it
-- THEN it creates one Workflow for each workflow
-- AND each Workflow uses its own template and namespace
+- GIVEN a message that matches two workflows
+- WHEN the controller dispatches
+- THEN it creates two Workflows
 
 #### Scenario: Non-matching workflows are ignored
 
-- GIVEN a message that matches no workflow in the file
-- WHEN the dispatcher processes it
+- GIVEN a message that matches no workflow
+- WHEN the controller dispatches
 - THEN it creates no Workflow
 - AND it acknowledges the message
 
 #### Scenario: Workflow parameters
 
-- GIVEN a message at sequence 42 on `orders.created`
+- GIVEN a matching message
 - WHEN the Workflow is created
 - THEN it passes the stream, epoch, sequence, subject, namespace, and workflow name to the template
 
 #### Scenario: Redelivery is idempotent
 
-- GIVEN a message whose Workflow already exists
+- GIVEN a Workflow that already exists
 - WHEN the message is delivered again
-- THEN the dispatcher creates no second Workflow
-- AND it counts the existing Workflow as created
+- THEN the controller creates no second Workflow
+- AND it counts the workflow as created
 
 #### Scenario: Deleted Workflow is recreated
 
-- GIVEN a message whose Workflow was removed by its TTL
+- GIVEN a Workflow deleted by its TTL
 - WHEN the message is delivered again
-- THEN the dispatcher creates a new Workflow
+- THEN the controller creates a new Workflow
 
 #### Scenario: Workflow name length
 
 - GIVEN a long configured workflow name
-- WHEN the dispatcher creates a Workflow
-- THEN the name is at most 63 characters
+- WHEN the Workflow is created
+- THEN its name is at most 63 characters
 
 ### Requirement: Dispatch Retry and Abandon
 
-The dispatcher SHALL retry the message until the cluster dispatch attempts run out or the dispatch timeout passes. It SHALL measure the timeout from the source message timestamp. A dispatcher restart MUST NOT reset the delivery count or the timeout.
+The controller SHALL retry a message until `limits.dispatchAttempts` run out or the dispatch deadline passes. It SHALL measure the deadline from the source message timestamp. A restart MUST NOT reset the delivery count or the deadline.
 
-A workflow becomes resolved when its Workflow exists, its dead letter is published, or the dispatcher abandons it. On redelivery, the dispatcher SHALL retry only unresolved workflows.
+A workflow becomes resolved when its Workflow exists, when the controller publishes its dead letter, or when the controller abandons it.
 
-Once the attempts run out or the timeout passes, the dispatcher MUST stop creating Workflows. It SHALL publish a dead letter for each unresolved workflow that has one. It SHALL abandon each unresolved workflow without a dead letter and increment `octoba_dispatch_abandoned_total` with the workflow name. It SHALL acknowledge the message once every matching workflow is resolved.
+Once the attempts run out or the deadline passes, the controller SHALL stop creating Workflows. It SHALL publish a dead letter for each unresolved workflow that has one. It SHALL record an abandoned workflow for each unresolved workflow without one. It SHALL increment `octoba_dispatch_abandoned_total` with the workflow name.
 
-A consumer replacement resets the delivery count. A Workflow that already exists still counts as created.
+It SHALL acknowledge the message once every matching workflow resolves.
 
 #### Scenario: A retry creates the Workflow
 
-- GIVEN a Workflow create failure below the dispatch attempt limit
-- WHEN the dispatcher retries the message
-- THEN a later attempt creates the Workflow
-- AND it acknowledges the message
+- GIVEN a create failure
+- WHEN the controller retries and the create succeeds
+- THEN it acknowledges the message
 
 #### Scenario: Attempts run out with a dead letter
 
-- GIVEN an unresolved workflow with a dead letter at the dispatch attempt limit
-- WHEN the last attempt fails
-- THEN the dispatcher publishes the dead letter
+- GIVEN a workflow with a dead letter and exhausted attempts
+- WHEN the controller stops
+- THEN it publishes the dead letter
 - AND it acknowledges the message
 
 #### Scenario: Attempts run out without a dead letter
 
-- GIVEN an unresolved workflow without a dead letter at the dispatch attempt limit
-- WHEN the last attempt fails
-- THEN the dispatcher abandons the workflow
-- AND it increments `octoba_dispatch_abandoned_total` with the workflow name
+- GIVEN a workflow without a dead letter and exhausted attempts
+- WHEN the controller stops
+- THEN it records the abandoned workflow
 - AND it acknowledges the message
 
 #### Scenario: Timeout stops dispatch
 
-- GIVEN a source message older than `limits.dispatchTimeout`
-- WHEN the dispatcher processes it
-- THEN it creates no new Workflow
-- AND it resolves each unresolved workflow
+- GIVEN a message older than `limits.dispatchTimeout`
+- WHEN the controller dispatches
+- THEN it stops retrying
+- AND it resolves each workflow
 
 #### Scenario: Restart keeps the delivery count
 
-- GIVEN a message that failed twice before a dispatcher restart
-- WHEN the dispatcher retries it
-- THEN it continues from the same delivery count
-- AND it keeps the same timeout
+- GIVEN a message with two failed deliveries
+- WHEN the controller restarts
+- THEN the next delivery is the third attempt
 
 ### Requirement: Dispatch Dead Letters
 
-A dispatch dead letter SHALL carry the envelope and headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `dispatch`. The attempt MUST be the delivery count capped at the dispatch attempt limit. The error SHALL name the dispatch failure.
+The controller SHALL publish a dead letter when a workflow cannot be created. The envelope and headers SHALL follow the [Dead Letter](dead-letter.md) contract with phase `dispatch`.
 
-The dispatcher SHALL publish a header-only failure when the source body is not JSON or the envelope does not fit `limits.natsPayload`. It SHALL set `Nats-Msg-Id` from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase, so a retry within the duplicate window does not publish a second dead letter.
+It SHALL set `Nats-Msg-Id` from the source stream, stream epoch, sequence, target namespace, workflow name, and phase.
 
-When the publish fails, the dispatcher MUST NOT acknowledge the message, so the stream delivers it again. At the dispatch timeout it SHALL acknowledge the message and increment `octoba_dead_letter_failed_total` with the workflow name. The source message SHALL remain in the stream.
+When the publish fails, it MUST NOT acknowledge the message. At the dispatch deadline, it SHALL acknowledge the message and increment `octoba_dead_letter_failed_total` with the workflow name. The stream SHALL keep the source message.
 
 #### Scenario: Dispatch dead letter contents
 
-- GIVEN an unresolved workflow with a dead letter at the attempt limit
-- WHEN the dispatcher publishes the dead letter
-- THEN the envelope has phase `dispatch`, the workflow name, namespace, attempt, error, and time
-- AND it holds the source message subject, sequence, headers, and body
-- AND the headers carry the `Octoba-` values
+- GIVEN an exhausted dispatch for a matching message
+- WHEN the dead letter is published
+- THEN it holds the failure and source message
+- AND its phase is `dispatch`
 
 #### Scenario: Header-only failure
 
-- GIVEN a source message with a non-JSON body
-- WHEN the dispatcher publishes the dead letter
-- THEN the dead letter has no body
-- AND it sets `Octoba-Body-Missing: true`
+- GIVEN a source message whose body is not JSON, or an envelope too large for the payload limit
+- WHEN the controller publishes the dead letter
+- THEN it publishes headers only
 
 #### Scenario: Duplicate dead letter
 
-- GIVEN a dead letter already published for a workflow
-- WHEN the message is delivered again within the duplicate window
+- GIVEN a dead letter already published
+- WHEN the controller retries within the duplicate window
 - THEN the stream stores only one dead letter
 
 #### Scenario: Failed dead-letter publish
 
-- GIVEN a dead letter publish that fails before the timeout
-- WHEN the message is delivered again
-- THEN the dispatcher does not acknowledge it
-- AND it retries the publish
+- GIVEN a dead-letter publish that fails
+- WHEN the controller retries
+- THEN it does not acknowledge the message
 
 #### Scenario: Timeout acknowledges a failed publish
 
-- GIVEN a dead letter publish that keeps failing until the dispatch timeout
-- WHEN the dispatcher processes the message
-- THEN it acknowledges the message
-- AND it increments `octoba_dead_letter_failed_total` with the workflow name
-- AND the source message remains in the stream
+- GIVEN a dead-letter publish that keeps failing
+- WHEN the dispatch deadline passes
+- THEN the controller acknowledges the message
+- AND it increments `octoba_dead_letter_failed_total`
+
+### Requirement: Permissions
+
+The controller SHALL use the shared NATS credential. It SHALL need stream read, stream info, stream update, consumer management, and publish access to dead letters.
+
+The controller ServiceAccount SHALL update `OctobaConfig/status` and manage the resources it owns. See [Cluster Config](cluster-config.md#requirement-controller-permissions).
+
+#### Scenario: Controller manages its resources
+
+- GIVEN the controller ServiceAccount
+- WHEN it updates status, creates a WorkflowTemplate, and manages a consumer
+- THEN the API server and NATS allow each request
+
+#### Scenario: No dispatch access outside the repo namespaces
+
+- GIVEN a namespace outside `repoNamespaces`
+- WHEN the controller tries to create a Workflow there
+- THEN the API server rejects the request
