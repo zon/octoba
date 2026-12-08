@@ -152,6 +152,58 @@ The command SHALL run in `/workspace` by default. When a repo sets `workingDir: 
 - WHEN the command runs
 - THEN its working directory is `/workspace/service`
 
+### Requirement: Command Authentication
+
+When the work ConfigMap lists an HTTPS repo, `octoba work` SHALL give the command an installation token so its `gh` commands authenticate. It SHALL use the installation of the HTTPS repo that sets `workingDir`. When no HTTPS repo sets it, it SHALL use the first HTTPS repo. Only that installation SHALL be available to the command.
+
+For a `github.com` repo, it SHALL set `GH_TOKEN` in the command environment. For a GitHub Enterprise Server repo, it SHALL set `GH_HOST` and `GH_ENTERPRISE_TOKEN`. It MUST NOT set `GH_HOST` or `GH_ENTERPRISE_TOKEN` for `github.com`.
+
+The token MUST stay in the command environment. Octoba MUST NOT write it to a file, an argument, the work ConfigMap, or output.
+
+When the work ConfigMap lists only SSH repos, it SHALL NOT set any of these variables. A token failure SHALL make `octoba work` exit with code 1. It MUST NOT run the command or publish output.
+
+#### Scenario: Working directory repository is used
+
+- GIVEN a work ConfigMap with an HTTPS repo that sets `workingDir: true`
+- AND another HTTPS repo that does not
+- WHEN the command runs
+- THEN `GH_TOKEN` holds a token for the working directory repository's installation
+
+#### Scenario: First HTTPS repository is used
+
+- GIVEN a work ConfigMap with two HTTPS repos and no `workingDir: true`
+- WHEN the command runs
+- THEN `GH_TOKEN` holds a token for the first repository's installation
+
+#### Scenario: GitHub Enterprise Server host
+
+- GIVEN an HTTPS repo on a GitHub Enterprise Server host
+- WHEN the command runs
+- THEN `GH_HOST` holds the host
+- AND `GH_ENTERPRISE_TOKEN` holds the installation token
+
+#### Scenario: SSH only
+
+- GIVEN a work ConfigMap with only SSH repos
+- WHEN the command runs
+- THEN it sets no GitHub token variables
+
+#### Scenario: Token is not exposed
+
+- GIVEN a command that receives the installation token
+- WHEN `octoba work` runs it
+- THEN the token is not in the command arguments
+- AND it is not in the work ConfigMap
+- AND it is not written to a file
+
+#### Scenario: Token failure
+
+- GIVEN the installation token for the command cannot be minted
+- WHEN `octoba work` starts
+- THEN it exits with code 1
+- AND it does not run the command
+- AND it publishes no output
+
 ### Requirement: Command Execution
 
 `octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`.
