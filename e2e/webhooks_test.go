@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/util/wait"
+
 	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/webhooks"
 	appsv1 "k8s.io/api/apps/v1"
@@ -71,13 +73,7 @@ func TestWebhooksOnKind(t *testing.T) {
 		}},
 	})
 
-	args := []string{"webhooks", "--namespace", namespace}
-	if e2eCluster.context != "" {
-		args = append(args, "--context", e2eCluster.context)
-	}
-	runOctoba(t, "", webhooksE2ETimeout, args...)
-
-	assertWebhooksStream(t, server, stream, "github.zon/octoba-e2e.push")
+	waitForWebhooksSubjects(t, ctx, server, stream, "github.zon/octoba-e2e.push")
 	assertWebhooksResources(t, ctx, namespace, expectation)
 }
 
@@ -138,7 +134,9 @@ func webhooksCertificate(t *testing.T) ([]byte, []byte) {
 	return certificate, privateKey
 }
 
-func assertWebhooksStream(t *testing.T, server *natsServer, stream string, subjects ...string) {
+// waitForWebhooksSubjects waits until the controller registers the chart
+// webhook subjects on the stream.
+func waitForWebhooksSubjects(t *testing.T, ctx context.Context, server *natsServer, stream string, subjects ...string) {
 	t.Helper()
 
 	connection := server.connect(t)
@@ -146,14 +144,20 @@ func assertWebhooksStream(t *testing.T, server *natsServer, stream string, subje
 	if err != nil {
 		t.Fatalf("create JetStream client: %v", err)
 	}
-	info, err := jetstream.StreamInfo(stream)
-	if err != nil {
-		t.Fatalf("read stream %q: %v", stream, err)
-	}
-	for _, subject := range subjects {
-		if !contains(info.Config.Subjects, subject) {
-			t.Errorf("stream %q subjects = %v, want %q", stream, info.Config.Subjects, subject)
+	err = wait.PollUntilContextTimeout(ctx, dispatchPollInterval, webhooksE2ETimeout, true, func(context.Context) (bool, error) {
+		info, err := jetstream.StreamInfo(stream)
+		if err != nil {
+			return false, err
 		}
+		for _, subject := range subjects {
+			if !contains(info.Config.Subjects, subject) {
+				return false, nil
+			}
+		}
+		return true, nil
+	})
+	if err != nil {
+		t.Fatalf("wait for stream %q subjects %v: %v", stream, subjects, err)
 	}
 }
 

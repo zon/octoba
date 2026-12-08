@@ -98,6 +98,7 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 	assertRepositoryApplyConfig(
 		t,
 		ctx,
+		workflowNamespace,
 		octobaNamespace,
 		identity,
 		openCodeSecretName,
@@ -202,7 +203,7 @@ workflows:
 func assertRepositoryApplyConfig(
 	t *testing.T,
 	ctx context.Context,
-	namespace string,
+	namespace, octobaNamespace string,
 	identity repository.Identity,
 	openCodeSecret string,
 	subjects []string,
@@ -222,8 +223,8 @@ func assertRepositoryApplyConfig(
 		repositoryApplyConfig,
 		"OctobaConfig "+name,
 	)
-	if got, _, _ := unstructured.NestedString(config.Object, "spec", "octobaNamespace"); got != namespace {
-		t.Errorf("OctobaConfig %q octobaNamespace = %q, want %q", name, got, namespace)
+	if got, _, _ := unstructured.NestedString(config.Object, "spec", "octobaNamespace"); got != octobaNamespace {
+		t.Errorf("OctobaConfig %q octobaNamespace = %q, want %q", name, got, octobaNamespace)
 	}
 	if got, _, _ := unstructured.NestedString(config.Object, "spec", "openCodeSecret"); got != openCodeSecret {
 		t.Errorf("OctobaConfig %q openCodeSecret = %q, want %q", name, got, openCodeSecret)
@@ -496,7 +497,7 @@ func assertRepositoryApplyDeleted(
 	t.Helper()
 
 	assertRepositoryApplyEventuallyNotFound(t, ctx, "OctobaConfig "+identity.Identifier, func() error {
-		_, err := e2eCluster.dynamic.Resource(octobaConfigResource).Namespace(octobaNamespace).Get(ctx, identity.Identifier, metav1.GetOptions{})
+		_, err := e2eCluster.dynamic.Resource(octobaConfigResource).Namespace(workflowNamespace).Get(ctx, identity.Identifier, metav1.GetOptions{})
 		return err
 	})
 	assertRepositoryApplyEventuallyNotFound(t, ctx, "ConfigMap orders-created-work", func() error {

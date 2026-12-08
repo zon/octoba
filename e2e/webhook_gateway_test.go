@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/dispatcher"
 	"github.com/zon/octoba/internal/repository"
 	"github.com/zon/octoba/internal/webhooks"
@@ -94,12 +93,7 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 		"--repo", webhooksE2ERepo,
 	)...)
 
-	args := []string{"webhooks", "--namespace", octobaNamespace}
-	if e2eCluster.context != "" {
-		args = append(args, "--context", e2eCluster.context)
-	}
-	runOctoba(t, "", webhooksE2ETimeout, args...)
-
+	waitForWebhooksSubjects(t, ctx, server, stream, webhookGatewayE2ESubject)
 	waitForWebhookGateway(t, ctx, octobaNamespace)
 	url := startServicePortForward(t, ctx, octobaNamespace, webhooks.ServiceName, webhooks.ServicePort)
 
@@ -122,17 +116,12 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 		t.Errorf("stored body = %q, want %q", stored.Data, body)
 	}
 
-	dispatcherName := apply.RenderDispatcherConfigMapName(identity.Identifier, webhookGatewayE2EConfig)
-	dispatcherConfigMap, err := e2eCluster.client.CoreV1().ConfigMaps(octobaNamespace).Get(ctx, dispatcherName, metav1.GetOptions{})
+	status, err := waitForOctobaConfigStatus(ctx, e2eCluster.dynamic, workflowNamespace, identity.Identifier, dispatchWorkflowTimeout)
 	if err != nil {
-		t.Fatalf("get dispatcher ConfigMap %q: %v", dispatcherName, err)
-	}
-	state, err := apply.ReadDispatcherState(dispatcherConfigMap)
-	if err != nil {
-		t.Fatalf("read dispatcher ConfigMap %q: %v", dispatcherName, err)
+		t.Fatalf("wait for OctobaConfig status: %v", err)
 	}
 
-	workflowName := dispatcher.WorkflowName(webhookGatewayE2EName, stream, state.Epoch, stored.Sequence)
+	workflowName := dispatcher.WorkflowName(webhookGatewayE2EName, stream, status.Epoch, stored.Sequence)
 	workflow, err := waitForWorkflow(ctx, e2eCluster.dynamic, workflowNamespace, workflowName, dispatchWorkflowTimeout)
 	if err != nil {
 		t.Fatalf("wait for webhook Workflow: %v", err)
