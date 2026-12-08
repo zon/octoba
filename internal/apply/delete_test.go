@@ -197,6 +197,69 @@ func TestDeleteConfigSetLeavesGitSecrets(t *testing.T) {
 	}
 }
 
+func TestBuildDeletePlanDeletesOpenCodeSecret(t *testing.T) {
+	identity := renderTestIdentity()
+	orders := deleteTestConfig(t, "orders", "orders")
+	set := &config.Set{Configs: []*config.Config{orders}, OctobaNamespace: "flows"}
+	existing := deleteTestExisting(identity, orders)
+	secret := deleteTestOpenCodeSecret(identity, orders)
+	existing.Secrets = append(existing.Secrets, secret)
+
+	plan, err := BuildDeletePlan(DeleteInputs{Set: set, Identity: identity}, existing)
+	if err != nil {
+		t.Fatalf("BuildDeletePlan() error = %v", err)
+	}
+
+	secretIndex := -1
+	lastSetupIndex := -1
+	for index, operation := range plan.Operations {
+		if operation.Resource.Kind == SecretKind && operation.Resource.Name == secret.Name {
+			secretIndex = index
+		}
+		if operation.Action != ActionDeleteResource {
+			lastSetupIndex = index
+		}
+	}
+	if secretIndex < 0 {
+		t.Fatalf("plan does not delete the OpenCode Secret: %v", deletePlanCalls(plan))
+	}
+	if secretIndex < lastSetupIndex {
+		t.Errorf("OpenCode Secret delete at %d happens before setup operations end at %d", secretIndex, lastSetupIndex)
+	}
+}
+
+func TestDeleteConfigSetDeletesOpenCodeSecret(t *testing.T) {
+	identity := renderTestIdentity()
+	orders := deleteTestConfig(t, "orders", "orders")
+	set := &config.Set{Configs: []*config.Config{orders}, OctobaNamespace: "flows"}
+	store := newMemoryResourceStore()
+	seedDeleteStore(t, store, identity, orders)
+	secret := deleteTestOpenCodeSecret(identity, orders)
+	store.addSecret(secret)
+	consumers := &fakeConsumerClient{missing: true}
+	runtime := DeleteRuntime{Resources: store, Consumers: consumers, Stream: "octoba"}
+
+	if err := DeleteConfigSet(context.Background(), DeleteInputs{Set: set, Identity: identity}, runtime); err != nil {
+		t.Fatalf("DeleteConfigSet() error = %v", err)
+	}
+
+	if _, ok := store.objects[secretResource(secret).key()]; ok {
+		t.Errorf("OpenCode Secret %q was not deleted", secret.Name)
+	}
+	if !containsString(store.calls, "delete/"+SecretKind+"/"+secret.Name) {
+		t.Errorf("calls = %v, want an OpenCode Secret delete", store.calls)
+	}
+}
+
+func deleteTestOpenCodeSecret(identity repository.Identity, cfg *config.Config) *corev1.Secret {
+	secret := openCodeTestSecret(cfg.Namespace, map[string]string{"anthropic": "key"})
+	secret.Name = RenderOpenCodeSecretName(identity.Identifier, cfg.Name)
+	secret.Labels = ResourceLabels(identity, cfg.Name)
+	secret.Labels[ComponentLabel] = OpenCodeComponent
+	secret.Annotations = ResourceAnnotations(identity)
+	return secret
+}
+
 func TestBuildDeletePlanLeavesAccessResources(t *testing.T) {
 	identity := renderTestIdentity()
 	orders := deleteTestConfig(t, "orders", "orders")

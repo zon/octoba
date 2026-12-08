@@ -462,6 +462,8 @@ workflows:
 	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
 	secret := openCodeTestSecret(cfg.Namespace, map[string]string{"anthropic": "existing-key"})
 	secret.Name = RenderOpenCodeSecretName(renderTestIdentity().Identifier, cfg.Name)
+	secret.Labels = ResourceLabels(renderTestIdentity(), cfg.Name)
+	secret.Labels[ComponentLabel] = OpenCodeComponent
 	store.addSecret(secret)
 	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
 	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
@@ -542,4 +544,306 @@ func openCodeTestSecret(namespace string, keys map[string]string) *corev1.Secret
 		ObjectMeta: metav1.ObjectMeta{Name: "opencode", Namespace: namespace},
 		Data:       map[string][]byte{OpenCodeConfigKey: data},
 	}
+}
+
+func TestBuildPlanCreatesOpenCodeSecretBeforeWorkflowTemplates(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	identity := renderTestIdentity()
+	rendered := renderApplyConfigResourcesWithOpenCode(t, cfg, map[string][]byte{
+		"anthropic": []byte("api-key"),
+	})
+
+	plan, err := BuildPlan(identity, []*ConfigResources{rendered}, ExistingResources{})
+	if err != nil {
+		t.Fatalf("BuildPlan() error = %v", err)
+	}
+
+	name := RenderOpenCodeSecretName(identity.Identifier, cfg.Name)
+	secretIndex := openCodePlanIndex(plan, name)
+	templateIndex := firstOperationIndex(plan, WorkflowTemplateKind)
+	if secretIndex < 0 {
+		t.Fatalf("plan has no OpenCode Secret %q: %+v", name, plan.Operations)
+	}
+	if got := plan.Operations[secretIndex].Action; got != ActionCreate {
+		t.Errorf("OpenCode Secret action = %q, want create", got)
+	}
+	if templateIndex < 0 {
+		t.Fatal("plan has no WorkflowTemplate")
+	}
+	if secretIndex > templateIndex {
+		t.Errorf("OpenCode Secret at %d appears after the first WorkflowTemplate at %d", secretIndex, templateIndex)
+	}
+}
+
+func TestBuildPlanUpdatesOpenCodeSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	identity := renderTestIdentity()
+	rendered := renderApplyConfigResourcesWithOpenCode(t, cfg, map[string][]byte{
+		"anthropic": []byte("api-key"),
+	})
+	existing := existingApplyResources(rendered)
+
+	plan, err := BuildPlan(identity, []*ConfigResources{rendered}, existing)
+	if err != nil {
+		t.Fatalf("BuildPlan() error = %v", err)
+	}
+
+	index := openCodePlanIndex(plan, RenderOpenCodeSecretName(identity.Identifier, cfg.Name))
+	if index < 0 {
+		t.Fatalf("plan has no OpenCode Secret: %+v", plan.Operations)
+	}
+	if got := plan.Operations[index].Action; got != ActionUpdate {
+		t.Errorf("OpenCode Secret action = %q, want update", got)
+	}
+}
+
+func TestBuildPlanPrunesOpenCodeSecretWithoutModel(t *testing.T) {
+	oldConfig := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	newConfig := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+`)
+	identity := renderTestIdentity()
+	oldRendered := renderApplyConfigResourcesWithOpenCode(t, oldConfig, map[string][]byte{
+		"anthropic": []byte("api-key"),
+	})
+	newRendered := renderApplyConfigResourcesWithOpenCode(t, newConfig, nil)
+	existing := existingApplyResources(oldRendered)
+
+	plan, err := BuildPlan(identity, []*ConfigResources{newRendered}, existing)
+	if err != nil {
+		t.Fatalf("BuildPlan() error = %v", err)
+	}
+
+	name := RenderOpenCodeSecretName(identity.Identifier, oldConfig.Name)
+	index := openCodePlanIndex(plan, name)
+	if index < 0 {
+		t.Fatalf("plan does not prune the OpenCode Secret: %+v", plan.Operations)
+	}
+	if got := plan.Operations[index].Action; got != ActionDelete {
+		t.Errorf("OpenCode Secret action = %q, want delete", got)
+	}
+}
+
+func TestApplyConfigSetCreatesOpenCodeSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:          set,
+			Identity:     renderTestIdentity(),
+			Cluster:      renderTestClusterConfig(),
+			ModelAPIKeys: map[string][]byte{"anthropic": []byte("new-key")},
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+
+	name := RenderOpenCodeSecretName(renderTestIdentity().Identifier, cfg.Name)
+	secret := storedOpenCodeSecret(t, store, cfg.Namespace, name)
+	if got := openCodeSecretKeys(t, secret)["anthropic"]; got != "new-key" {
+		t.Errorf("anthropic key = %q, want new-key", got)
+	}
+	if got := operationCallIndex(store.calls, "create/Secret/"+name); got < 0 {
+		t.Errorf("calls = %v, want the OpenCode Secret create", store.calls)
+	} else if template := operationCallIndex(store.calls, "create/"+WorkflowTemplateKind+"/"+cfg.Workflows["orders.created"].Name); template < 0 || got > template {
+		t.Errorf("calls = %v, want the OpenCode Secret before the WorkflowTemplate", store.calls)
+	}
+}
+
+func TestApplyConfigSetUpdatesOpenCodeSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	set := &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: cfg.OctobaNamespace}
+	store := newMemoryResourceStoreWithNATSSecret(cfg.Namespace)
+	name := RenderOpenCodeSecretName(renderTestIdentity().Identifier, cfg.Name)
+	secret := openCodeTestSecret(cfg.Namespace, map[string]string{"anthropic": "old-key"})
+	secret.Name = name
+	secret.Labels = ResourceLabels(renderTestIdentity(), cfg.Name)
+	secret.Labels[ComponentLabel] = OpenCodeComponent
+	store.addSecret(secret)
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(cfg.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+
+	err := ApplyConfigSet(
+		context.Background(),
+		ApplyInputs{
+			Set:          set,
+			Identity:     renderTestIdentity(),
+			Cluster:      renderTestClusterConfig(),
+			ModelAPIKeys: map[string][]byte{"anthropic": []byte("new-key")},
+		},
+		ApplyRuntime{
+			Resources:    store,
+			Stream:       stream,
+			Leases:       leases,
+			LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+		},
+	)
+	if err != nil {
+		t.Fatalf("ApplyConfigSet() error = %v", err)
+	}
+
+	stored := storedOpenCodeSecret(t, store, cfg.Namespace, name)
+	if got := openCodeSecretKeys(t, stored)["anthropic"]; got != "new-key" {
+		t.Errorf("anthropic key = %q, want new-key", got)
+	}
+	if !containsString(store.calls, "update/Secret/"+name) {
+		t.Errorf("calls = %v, want an OpenCode Secret update", store.calls)
+	}
+}
+
+func TestApplyConfigSetPrunesOpenCodeSecretWithoutModel(t *testing.T) {
+	oldConfig := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	newConfig := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+`)
+	store := newMemoryResourceStoreWithNATSSecret(oldConfig.Namespace)
+	leases := fake.NewSimpleClientset().CoordinationV1().Leases(oldConfig.OctobaNamespace)
+	stream := &fakeStreamClient{config: nats.StreamConfig{Name: "octoba"}}
+	runtime := ApplyRuntime{
+		Resources:    store,
+		Stream:       stream,
+		Leases:       leases,
+		LeaseOptions: StreamLeaseOptions{Holder: "test", Wait: 1},
+	}
+	inputs := ApplyInputs{
+		Identity: renderTestIdentity(),
+		Cluster:  renderTestClusterConfig(),
+		Secret:   &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: oldConfig.OctobaNamespace}},
+	}
+
+	inputs.Set = &config.Set{Configs: []*config.Config{oldConfig}, OctobaNamespace: oldConfig.OctobaNamespace}
+	inputs.ModelAPIKeys = map[string][]byte{"anthropic": []byte("new-key")}
+	if err := ApplyConfigSet(context.Background(), inputs, runtime); err != nil {
+		t.Fatalf("first ApplyConfigSet() error = %v", err)
+	}
+
+	name := RenderOpenCodeSecretName(renderTestIdentity().Identifier, oldConfig.Name)
+	if _, ok := store.objects[resourceKey{kind: SecretKind, namespace: oldConfig.Namespace, name: name}]; !ok {
+		t.Fatal("first apply did not create the OpenCode Secret")
+	}
+
+	store.calls = nil
+	inputs.Set = &config.Set{Configs: []*config.Config{newConfig}, OctobaNamespace: newConfig.OctobaNamespace}
+	inputs.ModelAPIKeys = nil
+	if err := ApplyConfigSet(context.Background(), inputs, runtime); err != nil {
+		t.Fatalf("second ApplyConfigSet() error = %v", err)
+	}
+
+	if _, ok := store.objects[resourceKey{kind: SecretKind, namespace: newConfig.Namespace, name: name}]; ok {
+		t.Errorf("OpenCode Secret %q remains after the model was removed", name)
+	}
+	if !containsString(store.calls, "delete/Secret/"+name) {
+		t.Errorf("calls = %v, want an OpenCode Secret delete", store.calls)
+	}
+}
+
+func openCodePlanIndex(plan *Plan, name string) int {
+	for index, operation := range plan.Operations {
+		if operation.Resource.Kind == SecretKind && operation.Resource.Name == name {
+			return index
+		}
+	}
+	return -1
+}
+
+func firstOperationIndex(plan *Plan, kind string) int {
+	for index, operation := range plan.Operations {
+		if operation.Resource.Kind == kind {
+			return index
+		}
+	}
+	return -1
+}
+
+func storedOpenCodeSecret(t *testing.T, store *memoryResourceStore, namespace, name string) *corev1.Secret {
+	t.Helper()
+
+	resource, ok := store.objects[resourceKey{kind: SecretKind, namespace: namespace, name: name}]
+	if !ok {
+		t.Fatalf("OpenCode Secret %q not found in namespace %q", name, namespace)
+	}
+	secret, ok := resource.Object.(*corev1.Secret)
+	if !ok {
+		t.Fatalf("OpenCode Secret object = %T, want *corev1.Secret", resource.Object)
+	}
+	return secret
+}
+
+func operationCallIndex(calls []string, want string) int {
+	for index, call := range calls {
+		if call == want {
+			return index
+		}
+	}
+	return -1
 }
