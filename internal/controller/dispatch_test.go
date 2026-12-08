@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1441,4 +1442,440 @@ func (m *dispatchTestMetrics) IncDispatchAbandoned(workflow string) {
 
 func (m *dispatchTestMetrics) IncDeadLetterFailed(workflow string) {
 	m.deadLetterFailed = append(m.deadLetterFailed, workflow)
+}
+
+func TestDispatchServiceStopsAfterConsumerDeletionAndRestartsWhenRecreated(t *testing.T) {
+	cfg := testConfig()
+	consumer := ConsumerName(cfg)
+	cfg.Status.Consumer = consumer
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	stream := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:   stream,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	first := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForLifecycleSubscriptions(t, stream, 1)
+	subscription := stream.subscription(consumer)
+	if subscription == nil {
+		t.Fatalf("consumer %q was not subscribed", consumer)
+	}
+
+	stream.fail(consumer, nats.ErrConsumerNotFound)
+	waitForDispatchLoopDone(t, first)
+	waitForDispatchLoopCount(t, service, 0)
+	if !subscription.isUnsubscribed() {
+		t.Error("subscription was not unsubscribed after the consumer was deleted")
+	}
+
+	service.Sync(ctx, cfg)
+	second := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	if second == first {
+		t.Error("dispatch did not restart after the consumer was recreated")
+	}
+	waitForLifecycleSubscriptions(t, stream, 2)
+	if got := stream.lastConsumer(); got != consumer {
+		t.Errorf("subscribed consumer = %q, want %q", got, consumer)
+	}
+}
+
+func TestDispatchServiceStopsWhenConfigIsDeleted(t *testing.T) {
+	cfg := testConfig()
+	consumer := ConsumerName(cfg)
+	cfg.Status.Consumer = consumer
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	stream := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:   stream,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	subscription := stream.subscription(consumer)
+
+	cfg.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+	service.Sync(ctx, cfg)
+
+	waitForDispatchLoopDone(t, loop)
+	waitForDispatchLoopCount(t, service, 0)
+	if subscription != nil && !subscription.isUnsubscribed() {
+		t.Error("subscription was not unsubscribed after the config was deleted")
+	}
+}
+
+func TestControllerStopsDispatchWhenConfigLeavesCluster(t *testing.T) {
+	cfg := testConfig()
+	consumer := ConsumerName(cfg)
+	cfg.Status.Consumer = consumer
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	stream := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:   stream,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
+
+	controller := &Controller{}
+	controller.applyConfigEvent(ctx, configEvent{config: cfg, deleted: true}, nil, service)
+
+	waitForDispatchLoopDone(t, loop)
+	waitForDispatchLoopCount(t, service, 0)
+}
+
+func TestDispatchServiceRestartsWhenConsumerChanges(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Consumer = "octoba-first"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	stream := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:   stream,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	first := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForLifecycleSubscriptions(t, stream, 1)
+
+	cfg.Status.Consumer = "octoba-second"
+	service.Sync(ctx, cfg)
+	waitForDispatchLoopDone(t, first)
+	second := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	if second == first {
+		t.Error("dispatch did not restart after the consumer changed")
+	}
+	waitForLifecycleSubscriptions(t, stream, 2)
+	if got := stream.lastConsumer(); got != "octoba-second" {
+		t.Errorf("subscribed consumer = %q, want octoba-second", got)
+	}
+}
+
+func TestReconcileReplacingConsumerStopsDispatch(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)
+	consumerStream := testConsumerStream(149, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	name := ConsumerName(cfg)
+	consumers.consumers[name] = &nats.ConsumerInfo{
+		Name: name,
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			FilterSubjects: []string{"orders.created", "orders.manual"},
+			OptStartSeq:    100,
+		},
+		AckFloor: nats.SequenceInfo{Stream: 200},
+	}
+	reconciler, _, _ := testConsumerReconciler(cfg, consumerStream, consumers)
+	messageStream := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:   messageStream,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+	reconciler.Dispatch = service
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForLifecycleSubscriptions(t, messageStream, 1)
+
+	cfg.Spec.Workflows[0].Subjects = []string{"orders.updated"}
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	waitForDispatchLoopDone(t, loop)
+	waitForDispatchLoopCount(t, service, 0)
+	if got := consumers.count("delete " + name); got != 1 {
+		t.Errorf("consumer deletes = %d, want the consumer replaced", got)
+	}
+}
+
+func TestControllerRunStopsDispatchOnDisconnectAndResumesOnReconnect(t *testing.T) {
+	server := startControllerNATS(t)
+	conn, err := nats.Connect(server.ClientURL())
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	jetstream, err := conn.JetStream()
+	if err != nil {
+		t.Fatalf("create JetStream client: %v", err)
+	}
+	if _, err := jetstream.AddStream(&nats.StreamConfig{
+		Name:     "octoba",
+		Subjects: []string{"orders.created", "orders.manual"},
+	}); err != nil {
+		t.Fatalf("add stream: %v", err)
+	}
+
+	cfg := testConfig()
+	kubernetesClient := fake.NewSimpleClientset(
+		append([]runtime.Object{testClusterConfigMap(t)}, testControllerSecrets()...)...,
+	)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		storedConfig(t, cfg),
+	)
+	stream := &natsStream{conn: conn, jetstream: jetstream}
+	workflows := newRecordingWorkflowCreator()
+	connection := make(chan connectionEvent, 2)
+	service := &DispatchService{
+		Messages:   stream,
+		StreamName: "octoba",
+		Workflows:  workflows,
+		Attempts:   5,
+		Timeout:    time.Hour,
+		Logger:     log.New(io.Discard, "", 0),
+	}
+	controller := &Controller{
+		Kubernetes:   kubernetesClient,
+		Dynamic:      dynamicClient,
+		Namespace:    "octoba",
+		ResyncPeriod: time.Hour,
+		Stream:       &natsStreamClient{natsStream: stream},
+		Consumers:    stream,
+		Messages:     stream,
+		Workflows:    workflows,
+		Dispatch:     service,
+		Connection:   connection,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- controller.Run(ctx) }()
+
+	first := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	connection <- connectionEvent{}
+	waitForDispatchLoopDone(t, first)
+	waitForDispatchLoopCount(t, service, 0)
+
+	connection <- connectionEvent{connected: true}
+	second := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	if second == first {
+		t.Error("dispatch did not resume after the NATS connection reconnected")
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func waitForDispatchLoop(t *testing.T, service *DispatchService, key string) *dispatchLoop {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		service.mu.Lock()
+		loop := service.loops[key]
+		service.mu.Unlock()
+		if loop != nil {
+			return loop
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("dispatch loop for %q did not start", key)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func waitForDispatchLoopDone(t *testing.T, loop *dispatchLoop) {
+	t.Helper()
+	select {
+	case <-loop.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("dispatch loop did not stop")
+	}
+}
+
+func waitForDispatchLoopCount(t *testing.T, service *DispatchService, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		service.mu.Lock()
+		count := len(service.loops)
+		service.mu.Unlock()
+		if count == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("dispatch loops = %d, want %d", count, want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func waitForLifecycleSubscriptions(t *testing.T, stream *lifecycleMessageStream, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if count := stream.subscriptionCount(); count >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("subscriptions = %d, want %d", stream.subscriptionCount(), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+type lifecycleMessageStream struct {
+	mu            sync.Mutex
+	subscriptions []*lifecycleSubscription
+}
+
+func newLifecycleMessageStream() *lifecycleMessageStream {
+	return &lifecycleMessageStream{}
+}
+
+func (s *lifecycleMessageStream) PullSubscribe(
+	_, durable string,
+	_ ...nats.SubOpt,
+) (dispatcher.PullSubscription, error) {
+	subscription := &lifecycleSubscription{
+		consumer:     durable,
+		messages:     make(chan *nats.Msg, 1),
+		closed:       make(chan struct{}),
+		fetchTimeout: 2 * time.Millisecond,
+	}
+	s.mu.Lock()
+	s.subscriptions = append(s.subscriptions, subscription)
+	s.mu.Unlock()
+	return subscription, nil
+}
+
+func (s *lifecycleMessageStream) subscription(consumer string) *lifecycleSubscription {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for index := len(s.subscriptions) - 1; index >= 0; index-- {
+		if s.subscriptions[index].consumer == consumer {
+			return s.subscriptions[index]
+		}
+	}
+	return nil
+}
+
+func (s *lifecycleMessageStream) subscriptionCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subscriptions)
+}
+
+func (s *lifecycleMessageStream) lastConsumer() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.subscriptions) == 0 {
+		return ""
+	}
+	return s.subscriptions[len(s.subscriptions)-1].consumer
+}
+
+func (s *lifecycleMessageStream) fail(consumer string, err error) {
+	if subscription := s.subscription(consumer); subscription != nil {
+		subscription.fail(err)
+	}
+}
+
+type lifecycleSubscription struct {
+	consumer     string
+	fetchTimeout time.Duration
+	messages     chan *nats.Msg
+	closed       chan struct{}
+	closeOnce    sync.Once
+	mu           sync.Mutex
+	fetchErr     error
+	unsubscribed bool
+}
+
+func (s *lifecycleSubscription) Fetch(int, ...nats.PullOpt) ([]*nats.Msg, error) {
+	s.mu.Lock()
+	err := s.fetchErr
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+
+	select {
+	case <-s.closed:
+		s.mu.Lock()
+		err := s.fetchErr
+		s.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return nil, nats.ErrBadSubscription
+	case message := <-s.messages:
+		return []*nats.Msg{message}, nil
+	case <-time.After(s.fetchTimeout):
+		return nil, nats.ErrTimeout
+	}
+}
+
+func (s *lifecycleSubscription) Unsubscribe() error {
+	s.closeOnce.Do(func() { close(s.closed) })
+	s.mu.Lock()
+	s.unsubscribed = true
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *lifecycleSubscription) fail(err error) {
+	s.mu.Lock()
+	s.fetchErr = err
+	s.mu.Unlock()
+	s.closeOnce.Do(func() { close(s.closed) })
+}
+
+func (s *lifecycleSubscription) isUnsubscribed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unsubscribed
 }

@@ -98,6 +98,7 @@ func (r *Reconciler) reconcileConsumer(
 	streamName := r.Cluster.NATS.Stream
 
 	if len(filters) == 0 {
+		r.stopDispatch(cfg)
 		return r.deleteConsumer(streamName, name)
 	}
 
@@ -128,6 +129,7 @@ func (r *Reconciler) reconcileConsumer(
 		if err := r.updateStatus(ctx, cfg); err != nil {
 			return err
 		}
+		r.stopDispatch(cfg)
 		if err := r.deleteConsumer(streamName, name); err != nil {
 			return err
 		}
@@ -144,7 +146,14 @@ func (r *Reconciler) reconcileConsumer(
 			return err
 		}
 	}
+	r.stopDispatch(cfg)
 	return r.addConsumer(streamName, cfg, start, filters)
+}
+
+func (r *Reconciler) stopDispatch(cfg *apply.OctobaConfig) {
+	if r.Dispatch != nil {
+		r.Dispatch.Stop(dispatchKey(cfg))
+	}
 }
 
 // ConsumerPosition returns the next stream sequence after the consumer's

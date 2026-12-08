@@ -64,6 +64,7 @@ type Reconciler struct {
 	Finalizers   any
 	Finalizer    any
 	Dynamic      dynamic.Interface
+	Dispatch     *DispatchService
 }
 
 // Reconcile renders one config and creates, updates, or deletes its generated

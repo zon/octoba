@@ -48,6 +48,18 @@ type dispatchLoop struct {
 	done      chan struct{}
 }
 
+func (l *dispatchLoop) running() bool {
+	if l == nil {
+		return false
+	}
+	select {
+	case <-l.done:
+		return false
+	default:
+		return true
+	}
+}
+
 // DispatchConfig returns the dispatch view of a reconciled config. It uses the
 // activation sequences recorded in status so only active patterns trigger.
 func DispatchConfig(cfg *apply.OctobaConfig) dispatcher.Config {
@@ -97,7 +109,7 @@ func (s *DispatchService) Sync(ctx context.Context, cfg *apply.OctobaConfig) {
 
 	signature := dispatchSignature(consumer, config)
 	s.mu.Lock()
-	if existing := s.loops[key]; existing != nil && existing.signature == signature {
+	if existing := s.loops[key]; existing != nil && existing.signature == signature && existing.running() {
 		s.mu.Unlock()
 		return
 	}
@@ -120,6 +132,11 @@ func (s *DispatchService) Sync(ctx context.Context, cfg *apply.OctobaConfig) {
 	go func() {
 		defer close(loop.done)
 		s.runLoop(loopCtx, consumer, config)
+		s.mu.Lock()
+		if s.loops[key] == loop {
+			delete(s.loops, key)
+		}
+		s.mu.Unlock()
 	}()
 }
 

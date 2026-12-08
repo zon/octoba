@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/dispatcher"
@@ -58,6 +59,16 @@ type Controller struct {
 	Metrics      dispatcher.DispatchMetrics
 	Clock        dispatcher.Clock
 	Dispatch     *DispatchService
+	Connection   <-chan connectionEvent
+}
+
+type configEvent struct {
+	config  *apply.OctobaConfig
+	deleted bool
+}
+
+type connectionEvent struct {
+	connected bool
 }
 
 // Run reconciles every config and then follows watch events and periodic
@@ -94,10 +105,11 @@ func (c *Controller) Run(ctx context.Context) error {
 		service = c.newDispatchService(cluster)
 		c.Dispatch = service
 	}
+	reconciler.Dispatch = service
 	if service != nil {
 		defer service.StopAll()
 	}
-	events := make(chan *apply.OctobaConfig, 128)
+	events := make(chan configEvent, 128)
 	webhookEvents := make(chan *corev1.ConfigMap, 16)
 
 	factories := make([]dynamicinformer.DynamicSharedInformerFactory, 0, len(cluster.RepoNamespaces))
@@ -111,13 +123,13 @@ func (c *Controller) Run(ctx context.Context) error {
 		informer := factory.ForResource(octobaConfigResource).Informer()
 		_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 			AddFunc: func(object interface{}) {
-				c.enqueue(events, object)
+				c.enqueue(events, object, false)
 			},
 			UpdateFunc: func(_, object interface{}) {
-				c.enqueue(events, object)
+				c.enqueue(events, object, false)
 			},
 			DeleteFunc: func(object interface{}) {
-				c.enqueue(events, object)
+				c.enqueue(events, object, true)
 			},
 		})
 		if err != nil {
@@ -140,6 +152,14 @@ func (c *Controller) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case event := <-c.Connection:
+			if !event.connected {
+				service.StopAll()
+				c.logf("controller: NATS disconnected; dispatch stopped")
+				continue
+			}
+			c.logf("controller: NATS reconnected; resuming dispatch")
+			c.reconcileAll(ctx, cluster, reconciler, service)
 		case configMap := <-webhookEvents:
 			if configMap == nil {
 				continue
@@ -147,19 +167,52 @@ func (c *Controller) Run(ctx context.Context) error {
 			if err := c.reconcileWebhooks(ctx, cluster, stream); err != nil {
 				c.logf("controller: reconcile webhooks: %v", err)
 			}
-		case cfg := <-events:
-			if cfg == nil {
-				continue
-			}
-			if cfg.DeletionTimestamp != nil {
-				service.Stop(dispatchKey(cfg))
-			}
-			if err := reconciler.Reconcile(ctx, cfg); err != nil {
-				c.logf("controller: reconcile %s/%s: %v", cfg.Namespace, cfg.Name, err)
-				continue
-			}
-			service.Sync(ctx, cfg)
+		case event := <-events:
+			c.applyConfigEvent(ctx, event, reconciler, service)
 		}
+	}
+}
+
+func (c *Controller) applyConfigEvent(
+	ctx context.Context,
+	event configEvent,
+	reconciler *Reconciler,
+	service *DispatchService,
+) {
+	cfg := event.config
+	if cfg == nil {
+		return
+	}
+	if event.deleted || cfg.DeletionTimestamp != nil {
+		service.Stop(dispatchKey(cfg))
+	}
+	if event.deleted && cfg.DeletionTimestamp == nil {
+		return
+	}
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		c.logf("controller: reconcile %s/%s: %v", cfg.Namespace, cfg.Name, err)
+		return
+	}
+	service.Sync(ctx, cfg)
+}
+
+func (c *Controller) reconcileAll(
+	ctx context.Context,
+	cluster *apply.ClusterConfig,
+	reconciler *Reconciler,
+	service *DispatchService,
+) {
+	configs, err := c.listConfigs(ctx, cluster.RepoNamespaces)
+	if err != nil {
+		c.logf("controller: list configs: %v", err)
+		return
+	}
+	for _, cfg := range configs {
+		if err := reconciler.Reconcile(ctx, cfg); err != nil {
+			c.logf("controller: reconcile %s/%s: %v", cfg.Namespace, cfg.Name, err)
+			continue
+		}
+		service.Sync(ctx, cfg)
 	}
 }
 
@@ -225,6 +278,7 @@ func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
 		LeaseOptions: c.LeaseOptions,
 		Configs:      apply.NewOctobaConfigStore(c.Dynamic),
 		Dynamic:      c.Dynamic,
+		Dispatch:     c.Dispatch,
 	}
 	if reconciler.Leases == nil {
 		reconciler.Leases = c.Kubernetes.CoordinationV1().Leases(c.Namespace)
@@ -260,9 +314,35 @@ func (c *Controller) openStream(
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
+	reconnected := make(chan connectionEvent, 2)
+	conn.SetReconnectHandler(func(*nats.Conn) {
+		notifyConnection(reconnected, connectionEvent{connected: true})
+	})
+	conn.SetDisconnectHandler(func(*nats.Conn) {
+		notifyConnection(reconnected, connectionEvent{})
+	})
+	c.Connection = reconnected
 	stream := &natsStream{conn: conn, jetstream: jetstream}
 	client := &natsStreamClient{natsStream: stream}
 	return client, stream, stream, stream.Close, nil
+}
+
+func notifyConnection(events chan connectionEvent, event connectionEvent) {
+	// Keep only the latest state so a reconnect cannot be handled before its
+	// disconnect when the controller is busy.
+	select {
+	case events <- event:
+		return
+	default:
+	}
+	select {
+	case <-events:
+	default:
+	}
+	select {
+	case events <- event:
+	default:
+	}
 }
 
 func (c *Controller) loadCluster(ctx context.Context) (*apply.ClusterConfig, error) {
@@ -291,7 +371,10 @@ func (c *Controller) listConfigs(ctx context.Context, namespaces []string) ([]*a
 	return configs, nil
 }
 
-func (c *Controller) enqueue(events chan<- *apply.OctobaConfig, object interface{}) {
+func (c *Controller) enqueue(events chan<- configEvent, object interface{}, deleted bool) {
+	if tombstone, ok := object.(cache.DeletedFinalStateUnknown); ok {
+		object = tombstone.Obj
+	}
 	unstructuredObject, ok := object.(*unstructured.Unstructured)
 	if !ok {
 		return
@@ -301,7 +384,7 @@ func (c *Controller) enqueue(events chan<- *apply.OctobaConfig, object interface
 		c.logf("controller: read OctobaConfig: %v", err)
 		return
 	}
-	events <- cfg
+	events <- configEvent{config: cfg, deleted: deleted}
 }
 
 func (c *Controller) logf(format string, values ...interface{}) {
