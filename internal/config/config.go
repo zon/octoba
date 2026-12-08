@@ -45,8 +45,8 @@ type Config struct {
 
 // Image configures the container image a workflow uses.
 type Image struct {
-	Repository string `yaml:"repository"`
-	Tag        string `yaml:"tag"`
+	Repository string `yaml:"repository" json:"repository"`
+	Tag        string `yaml:"tag" json:"tag,omitempty"`
 }
 
 // UnmarshalYAML accepts a repository or repository:tag string or an image object.

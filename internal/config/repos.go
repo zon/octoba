@@ -25,11 +25,11 @@ const (
 
 // Repo is one Git repository the work step clones before it runs a workflow.
 type Repo struct {
-	URI                  string    `yaml:"uri"`
-	Dir                  string    `yaml:"dir"`
-	WorkingDir           bool      `yaml:"workingDir"`
-	GitHubInstallationID string    `yaml:"githubInstallationId,omitempty"`
-	Transport            Transport `yaml:"-"`
+	URI                  string    `yaml:"uri" json:"uri"`
+	Dir                  string    `yaml:"dir" json:"dir"`
+	WorkingDir           bool      `yaml:"workingDir" json:"workingDir,omitempty"`
+	GitHubInstallationID string    `yaml:"githubInstallationId,omitempty" json:"githubInstallationId,omitempty"`
+	Transport            Transport `yaml:"-" json:"-"`
 
 	dirSet            bool
 	installationIDSet bool

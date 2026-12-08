@@ -24,9 +24,9 @@ var builtinSecretDestinations = map[string]struct{}{
 
 // Secret is one Kubernetes Secret mount for a workflow.
 type Secret struct {
-	Name     string `yaml:"name"`
-	DestFile string `yaml:"destFile"`
-	DestDir  string `yaml:"destDir"`
+	Name     string `yaml:"name" json:"name"`
+	DestFile string `yaml:"destFile" json:"destFile,omitempty"`
+	DestDir  string `yaml:"destDir" json:"destDir,omitempty"`
 }
 
 // UnmarshalYAML accepts a Secret name string or a Secret object.

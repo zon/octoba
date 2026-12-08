@@ -11,10 +11,10 @@ import (
 
 // Output is one workflow output. A string is short form for an output subject.
 type Output struct {
-	Subject string `yaml:"subject"`
-	Env     string `yaml:"env"`
-	File    string `yaml:"file"`
-	Default string `yaml:"default"`
+	Subject string `yaml:"subject" json:"subject"`
+	Env     string `yaml:"env" json:"env,omitempty"`
+	File    string `yaml:"file" json:"file,omitempty"`
+	Default string `yaml:"default" json:"default,omitempty"`
 
 	stringForm bool
 }
