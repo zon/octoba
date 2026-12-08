@@ -37,10 +37,11 @@ const (
 
 // ConfigResources are the rendered resources for one config file.
 type ConfigResources struct {
-	Config       *config.Config
-	Workflows    *WorkflowResources
-	Dispatcher   *corev1.ConfigMap
-	OpenCodeKeys map[string][]byte
+	Config         *config.Config
+	Workflows      *WorkflowResources
+	Dispatcher     *corev1.ConfigMap
+	OpenCodeSecret *corev1.Secret
+	OpenCodeKeys   map[string][]byte
 }
 
 // ExistingResources are the cluster resources apply found for the repository.

@@ -163,6 +163,210 @@ func TestResolveOpenCodeKeysRotatesExplicitKey(t *testing.T) {
 	}
 }
 
+func TestRenderOpenCodeSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	identity := renderTestIdentity()
+
+	secret, err := RenderOpenCodeSecret(
+		cfg,
+		identity,
+		map[string][]byte{"anthropic": []byte("api-key")},
+	)
+	if err != nil {
+		t.Fatalf("RenderOpenCodeSecret() error = %v", err)
+	}
+
+	if got, want := secret.Name, RenderOpenCodeSecretName(identity.Identifier, cfg.Name); got != want {
+		t.Errorf("Secret name = %q, want %q", got, want)
+	}
+	if got := secret.Namespace; got != cfg.Namespace {
+		t.Errorf("Secret namespace = %q, want %q", got, cfg.Namespace)
+	}
+	if got := secret.Type; got != corev1.SecretTypeOpaque {
+		t.Errorf("Secret type = %q, want %q", got, corev1.SecretTypeOpaque)
+	}
+	if got := secret.Labels[ComponentLabel]; got != OpenCodeComponent {
+		t.Errorf("component label = %q, want %q", got, OpenCodeComponent)
+	}
+	assertApplyIdentity(t, secret.Labels, secret.Annotations, cfg.Name)
+
+	if len(secret.Data) != 1 {
+		t.Errorf("Secret data keys = %v, want only %q", secret.Data, OpenCodeConfigKey)
+	}
+	keys := openCodeSecretKeys(t, secret)
+	if got := keys["anthropic"]; got != "api-key" {
+		t.Errorf("anthropic key = %q, want api-key", got)
+	}
+}
+
+func TestRenderOpenCodeSecretName(t *testing.T) {
+	identity := renderTestIdentity()
+	if got, want := RenderOpenCodeSecretName(identity.Identifier, "orders"), "zon-orders-1a2b3c4d-orders-opencode"; got != want {
+		t.Errorf("RenderOpenCodeSecretName() = %q, want %q", got, want)
+	}
+
+	identifier := strings.Repeat("a", maxNameLength)
+	configName := strings.Repeat("b", maxNameLength)
+	name := RenderOpenCodeSecretName(identifier, configName)
+	if len(name) > maxNameLength {
+		t.Errorf("name = %q, length %d, want at most %d", name, len(name), maxNameLength)
+	}
+	if name != RenderOpenCodeSecretName(identifier, configName) {
+		t.Errorf("name = %q, want the same name on every render", name)
+	}
+}
+
+func TestRenderOpenCodeSecretReusesExistingKey(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	existing := openCodeTestSecret(cfg.Namespace, map[string]string{"anthropic": "existing-key"})
+
+	keys, err := ResolveOpenCodeKeys(OpenCodeProviders(cfg), existing, nil)
+	if err != nil {
+		t.Fatalf("ResolveOpenCodeKeys() error = %v", err)
+	}
+	secret, err := RenderOpenCodeSecret(cfg, renderTestIdentity(), keys)
+	if err != nil {
+		t.Fatalf("RenderOpenCodeSecret() error = %v", err)
+	}
+
+	if got := openCodeSecretKeys(t, secret)["anthropic"]; got != "existing-key" {
+		t.Errorf("anthropic key = %q, want existing-key", got)
+	}
+}
+
+func TestRenderOpenCodeSecretRotatesExplicitKey(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	existing := openCodeTestSecret(cfg.Namespace, map[string]string{"anthropic": "existing-key"})
+
+	keys, err := ResolveOpenCodeKeys(
+		OpenCodeProviders(cfg),
+		existing,
+		map[string][]byte{"anthropic": []byte("rotated-key")},
+	)
+	if err != nil {
+		t.Fatalf("ResolveOpenCodeKeys() error = %v", err)
+	}
+	secret, err := RenderOpenCodeSecret(cfg, renderTestIdentity(), keys)
+	if err != nil {
+		t.Fatalf("RenderOpenCodeSecret() error = %v", err)
+	}
+
+	if got := openCodeSecretKeys(t, secret)["anthropic"]; got != "rotated-key" {
+		t.Errorf("anthropic key = %q, want rotated-key", got)
+	}
+}
+
+func TestRenderOpenCodeSecretRemovesUnusedProvider(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	existing := openCodeTestSecret(cfg.Namespace, map[string]string{
+		"anthropic": "anthropic-key",
+		"openai":    "openai-key",
+	})
+
+	keys, err := ResolveOpenCodeKeys(OpenCodeProviders(cfg), existing, nil)
+	if err != nil {
+		t.Fatalf("ResolveOpenCodeKeys() error = %v", err)
+	}
+	secret, err := RenderOpenCodeSecret(cfg, renderTestIdentity(), keys)
+	if err != nil {
+		t.Fatalf("RenderOpenCodeSecret() error = %v", err)
+	}
+
+	rendered := openCodeSecretKeys(t, secret)
+	if got := rendered["anthropic"]; got != "anthropic-key" {
+		t.Errorf("anthropic key = %q, want anthropic-key", got)
+	}
+	if _, ok := rendered["openai"]; ok {
+		t.Error("rendered OpenCode config kept the removed openai provider")
+	}
+}
+
+func TestRenderOpenCodeSecretWithoutProviders(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    command: [run]
+`)
+
+	secret, err := RenderOpenCodeSecret(cfg, renderTestIdentity(), nil)
+	if err != nil {
+		t.Fatalf("RenderOpenCodeSecret() error = %v", err)
+	}
+	if secret != nil {
+		t.Errorf("RenderOpenCodeSecret() = %+v, want no Secret", secret)
+	}
+}
+
+func openCodeSecretKeys(t *testing.T, secret *corev1.Secret) map[string]string {
+	t.Helper()
+
+	data, ok := secret.Data[OpenCodeConfigKey]
+	if !ok {
+		t.Fatalf("Secret data has no %q key: %v", OpenCodeConfigKey, secret.Data)
+	}
+	var rendered map[string]any
+	if err := json.Unmarshal(data, &rendered); err != nil {
+		t.Fatalf("parse %q: %v", OpenCodeConfigKey, err)
+	}
+	providers, ok := rendered["providers"].(map[string]any)
+	if !ok {
+		t.Fatalf("rendered config has no providers: %v", rendered)
+	}
+
+	keys := make(map[string]string, len(providers))
+	for provider, value := range providers {
+		entry, ok := value.(map[string]any)
+		if !ok {
+			t.Fatalf("provider %q entry = %T, want an object", provider, value)
+		}
+		settings, ok := entry["settings"].(map[string]any)
+		if !ok {
+			t.Fatalf("provider %q has no settings: %v", provider, entry)
+		}
+		key, ok := settings["apiKey"].(string)
+		if !ok {
+			t.Fatalf("provider %q has no apiKey: %v", provider, settings)
+		}
+		keys[provider] = key
+	}
+	return keys
+}
+
 func TestApplyConfigSetRequiresOpenCodeKey(t *testing.T) {
 	cfg := renderTestConfig(t, "orders", `
 namespace: orders

@@ -9,6 +9,7 @@ import (
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/repository"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 const (
@@ -127,6 +128,45 @@ func RenderOpenCodeSecretName(identifier, configName string) string {
 	return repositoryResourceName(identifier, configName, openCodePurpose)
 }
 
+// RenderOpenCodeSecret renders the OpenCode config for the given provider keys.
+// It returns no Secret when there are no keys.
+func RenderOpenCodeSecret(
+	cfg *config.Config,
+	identity repository.Identity,
+	keys map[string][]byte,
+) (*corev1.Secret, error) {
+	if cfg == nil {
+		return nil, fmt.Errorf("render OpenCode Secret: config is nil")
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+
+	providers := make(map[string]openCodeProvider, len(keys))
+	for provider, key := range keys {
+		providers[provider] = openCodeProvider{
+			Settings: openCodeSettings{APIKey: string(key)},
+		}
+	}
+	data, err := json.Marshal(openCodeConfig{Providers: providers})
+	if err != nil {
+		return nil, fmt.Errorf("render OpenCode Secret: marshal %q: %w", OpenCodeConfigKey, err)
+	}
+
+	labels := ResourceLabels(identity, cfg.Name)
+	labels[ComponentLabel] = OpenCodeComponent
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        RenderOpenCodeSecretName(identity.Identifier, cfg.Name),
+			Namespace:   cfg.Namespace,
+			Labels:      labels,
+			Annotations: ResourceAnnotations(identity),
+		},
+		Type: corev1.SecretTypeOpaque,
+		Data: map[string][]byte{OpenCodeConfigKey: data},
+	}, nil
+}
+
 func resolveOpenCodeKeys(
 	rendered []*ConfigResources,
 	identity repository.Identity,
@@ -145,7 +185,12 @@ func resolveOpenCodeKeys(
 		if err != nil {
 			return fmt.Errorf("%s: %w", item.Config.File, err)
 		}
+		renderedSecret, err := RenderOpenCodeSecret(item.Config, identity, keys)
+		if err != nil {
+			return fmt.Errorf("%s: %w", item.Config.File, err)
+		}
 		item.OpenCodeKeys = keys
+		item.OpenCodeSecret = renderedSecret
 	}
 	return nil
 }
