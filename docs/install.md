@@ -89,7 +89,7 @@ Set `nats.auth` and `nats.tls` from the Secret. List every repository namespace 
 Install the chart in the Octoba namespace:
 
 ```sh
-helm install octoba oci://ghcr.io/zon/octoba/charts/octoba \
+helm install octoba oci://ghcr.io/zon/charts/octoba \
   --version 1.2.3 \
   --namespace octoba \
   --values values.yaml
@@ -152,7 +152,7 @@ The chart creates a `Certificate` and cert-manager writes the TLS Secret. Wait f
 Upgrade the chart to deploy the gateway:
 
 ```sh
-helm upgrade octoba oci://ghcr.io/zon/octoba/charts/octoba \
+helm upgrade octoba oci://ghcr.io/zon/charts/octoba \
   --version 1.2.3 \
   --namespace octoba \
   --values values.yaml

@@ -223,13 +223,13 @@ jobs:
           podman push "$IMAGE_REPOSITORY:$CHANNEL_TAG"
       - name: Push chart
         if: needs.version.outputs.publish == 'true'
-        run: helm push "$OCTOBA_E2E_CHART" oci://ghcr.io/zon/octoba/charts
+        run: helm push "$OCTOBA_E2E_CHART" oci://ghcr.io/zon/charts
       - name: Create GitHub release
         if: needs.version.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ghcr.io/zon/octoba:${{ needs.version.outputs.image-tag }}
-          CHART: ghcr.io/zon/octoba/charts/octoba:${{ needs.version.outputs.image-tag }}
+          CHART: ghcr.io/zon/charts/octoba:${{ needs.version.outputs.image-tag }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
           SHA: ${{ github.sha }}

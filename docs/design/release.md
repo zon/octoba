@@ -24,7 +24,7 @@ A work image should use a binary from the same major version as the cluster. It 
 
 ## Chart
 
-The release publishes the `octoba` Helm chart as an OCI artifact at `ghcr.io/zon/octoba/charts/octoba`. The chart version is the release version without the `v`. The chart and the image share the version, so the dispatcher and webhook gateway stay on the same build. See [Helm](helm.md).
+The release publishes the `octoba` Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version is the release version without the `v`. The chart and the image share the version, so the dispatcher and webhook gateway stay on the same build. See [Helm](helm.md).
 
 ## Branches
 

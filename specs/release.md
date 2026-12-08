@@ -37,7 +37,7 @@ A work image SHALL include the `octoba` binary from a release image, `git`, and 
 
 ### Requirement: Chart
 
-Octoba SHALL publish the Helm chart as an OCI artifact at `ghcr.io/zon/octoba/charts/octoba`. The chart version MUST be the release version without `v`. The chart and the image SHALL share the version.
+Octoba SHALL publish the Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version MUST be the release version without `v`. The chart and the image SHALL share the version.
 
 The chart SHALL install the shared resources described in [Cluster Config](cluster-config.md#requirement-shared-resources). It SHALL NOT create a namespace.
 

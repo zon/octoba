@@ -22,7 +22,7 @@ octoba apply
 Upgrade the [Helm chart](design/helm.md) with the new release version:
 
 ```sh
-helm upgrade octoba oci://ghcr.io/zon/octoba/charts/octoba \
+helm upgrade octoba oci://ghcr.io/zon/charts/octoba \
   --version 1.2.3 \
   --namespace octoba \
   --values values.yaml
