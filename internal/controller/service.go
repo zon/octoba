@@ -1,0 +1,257 @@
+package controller
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zon/octoba/internal/apply"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/dynamic/dynamicinformer"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/cache"
+)
+
+const (
+	// DefaultResyncPeriod is how often the controller reconciles every config.
+	DefaultResyncPeriod = time.Minute
+	// EnvNamespace names the namespace the controller process runs in.
+	EnvNamespace = "POD_NAMESPACE"
+)
+
+var (
+	octobaConfigResource = schema.GroupVersionResource{
+		Group:    "octoba.io",
+		Version:  "v1alpha1",
+		Resource: "octobaconfigs",
+	}
+	namespaceFile = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
+)
+
+// Controller watches OctobaConfig resources and reconciles them.
+type Controller struct {
+	Kubernetes   kubernetes.Interface
+	Dynamic      dynamic.Interface
+	Namespace    string
+	ResyncPeriod time.Duration
+	Logger       *log.Logger
+}
+
+// Run reconciles every config and then follows watch events and periodic
+// resyncs until the context is cancelled.
+func (c *Controller) Run(ctx context.Context) error {
+	if c.Kubernetes == nil {
+		return fmt.Errorf("run controller: Kubernetes client is nil")
+	}
+	if c.Dynamic == nil {
+		return fmt.Errorf("run controller: dynamic client is nil")
+	}
+	if c.Namespace == "" {
+		return fmt.Errorf("run controller: namespace is required")
+	}
+
+	cluster, err := c.loadCluster(ctx)
+	if err != nil {
+		return err
+	}
+	reconciler := &Reconciler{
+		Resources: apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
+		Cluster:   cluster,
+	}
+	events := make(chan *apply.OctobaConfig, 128)
+
+	factories := make([]dynamicinformer.DynamicSharedInformerFactory, 0, len(cluster.RepoNamespaces))
+	for _, namespace := range uniqueNamespaces(cluster.RepoNamespaces) {
+		factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(
+			c.Dynamic,
+			c.resyncPeriod(),
+			namespace,
+			nil,
+		)
+		informer := factory.ForResource(octobaConfigResource).Informer()
+		_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+			AddFunc: func(object interface{}) {
+				c.enqueue(events, object)
+			},
+			UpdateFunc: func(_, object interface{}) {
+				c.enqueue(events, object)
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("watch OctobaConfig resources in namespace %q: %w", namespace, err)
+		}
+		factories = append(factories, factory)
+	}
+
+	for _, factory := range factories {
+		factory.Start(ctx.Done())
+	}
+	for _, factory := range factories {
+		factory.WaitForCacheSync(ctx.Done())
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case cfg := <-events:
+			if cfg == nil {
+				continue
+			}
+			if err := reconciler.Reconcile(ctx, cfg); err != nil {
+				c.logf("controller: reconcile %s/%s: %v", cfg.Namespace, cfg.Name, err)
+			}
+		}
+	}
+}
+
+// Reconcile lists every config once and reconciles it. When configs are given,
+// it reconciles only those.
+func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConfig) error {
+	if c.Kubernetes == nil {
+		return fmt.Errorf("reconcile controller: Kubernetes client is nil")
+	}
+	if c.Dynamic == nil {
+		return fmt.Errorf("reconcile controller: dynamic client is nil")
+	}
+	if c.Namespace == "" {
+		return fmt.Errorf("reconcile controller: namespace is required")
+	}
+
+	cluster, err := c.loadCluster(ctx)
+	if err != nil {
+		return err
+	}
+	if len(configs) == 0 {
+		configs, err = c.listConfigs(ctx, cluster.RepoNamespaces)
+		if err != nil {
+			return err
+		}
+	}
+	reconciler := &Reconciler{
+		Resources: apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
+		Cluster:   cluster,
+	}
+	return reconciler.ReconcileAll(ctx, configs)
+}
+
+func (c *Controller) loadCluster(ctx context.Context) (*apply.ClusterConfig, error) {
+	return apply.LoadClusterConfig(
+		ctx,
+		c.Kubernetes.CoreV1().ConfigMaps(c.Namespace),
+		c.Namespace,
+	)
+}
+
+func (c *Controller) listConfigs(ctx context.Context, namespaces []string) ([]*apply.OctobaConfig, error) {
+	var configs []*apply.OctobaConfig
+	for _, namespace := range uniqueNamespaces(namespaces) {
+		list, err := c.Dynamic.Resource(octobaConfigResource).Namespace(namespace).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("list OctobaConfig resources in namespace %q: %w", namespace, err)
+		}
+		for index := range list.Items {
+			cfg, err := octobaConfigFromObject(&list.Items[index])
+			if err != nil {
+				return nil, err
+			}
+			configs = append(configs, cfg)
+		}
+	}
+	return configs, nil
+}
+
+func (c *Controller) enqueue(events chan<- *apply.OctobaConfig, object interface{}) {
+	unstructuredObject, ok := object.(*unstructured.Unstructured)
+	if !ok {
+		return
+	}
+	cfg, err := octobaConfigFromObject(unstructuredObject)
+	if err != nil {
+		c.logf("controller: read OctobaConfig: %v", err)
+		return
+	}
+	events <- cfg
+}
+
+func (c *Controller) logf(format string, values ...interface{}) {
+	if c.Logger != nil {
+		c.Logger.Printf(format, values...)
+	}
+}
+
+func (c *Controller) resyncPeriod() time.Duration {
+	if c.ResyncPeriod > 0 {
+		return c.ResyncPeriod
+	}
+	return DefaultResyncPeriod
+}
+
+func octobaConfigFromObject(object *unstructured.Unstructured) (*apply.OctobaConfig, error) {
+	if object == nil {
+		return nil, fmt.Errorf("read OctobaConfig: object is nil")
+	}
+
+	data, err := json.Marshal(object.Object)
+	if err != nil {
+		return nil, fmt.Errorf("read OctobaConfig %q: %w", object.GetName(), err)
+	}
+	cfg := &apply.OctobaConfig{}
+	if err := json.Unmarshal(data, cfg); err != nil {
+		return nil, fmt.Errorf("read OctobaConfig %q: %w", object.GetName(), err)
+	}
+	if cfg.APIVersion == "" {
+		cfg.APIVersion = apply.OctobaConfigAPIVersion
+	}
+	if cfg.Kind == "" {
+		cfg.Kind = apply.OctobaConfigKind
+	}
+	return cfg, nil
+}
+
+func uniqueNamespaces(namespaces []string) []string {
+	seen := make(map[string]struct{}, len(namespaces))
+	unique := make([]string, 0, len(namespaces))
+	for _, namespace := range namespaces {
+		namespace = strings.TrimSpace(namespace)
+		if namespace == "" {
+			continue
+		}
+		if _, ok := seen[namespace]; ok {
+			continue
+		}
+		seen[namespace] = struct{}{}
+		unique = append(unique, namespace)
+	}
+	sort.Strings(unique)
+	return unique
+}
+
+// NamespaceFromEnvironment returns the controller namespace from POD_NAMESPACE,
+// falling back to the mounted ServiceAccount namespace file.
+func NamespaceFromEnvironment(getenv func(string) string) (string, error) {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if value := strings.TrimSpace(getenv(EnvNamespace)); value != "" {
+		return value, nil
+	}
+
+	data, err := os.ReadFile(namespaceFile)
+	if err != nil {
+		return "", fmt.Errorf("%s: cannot determine namespace: %w", EnvNamespace, err)
+	}
+	namespace := strings.TrimSpace(string(data))
+	if namespace == "" {
+		return "", fmt.Errorf("%s: cannot determine namespace", EnvNamespace)
+	}
+	return namespace, nil
+}
