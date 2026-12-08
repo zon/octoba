@@ -126,14 +126,14 @@ func TestApplyIntegration(t *testing.T) {
 			"create/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-removed",
 			"create/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
 			"create/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-removed-work",
-			"create/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
+			"create/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
 		})
 
 		existing := env.existing(t)
-		assertApplyIntegrationLabels(t, existing, env.identity, "orders")
+		assertApplyIntegrationLabels(t, existing, env.identity, "config")
 		assertApplyIntegrationWorkflowTemplate(t, existing, "orders-created")
 		assertApplyIntegrationKeys(t, existing, []string{
-			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
+			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
 			"ConfigMap/" + env.workflowNamespace + "/orders-removed-work",
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-created",
@@ -161,15 +161,15 @@ func TestApplyIntegration(t *testing.T) {
 		assertApplyIntegrationEvents(t, secondEvents, []string{
 			"update/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-created",
 			"update/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
-			"update/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
+			"update/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
 			"delete/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-removed",
 			"delete/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-removed-work",
 		})
 
 		existing = env.existing(t)
-		assertApplyIntegrationLabels(t, existing, env.identity, "orders")
+		assertApplyIntegrationLabels(t, existing, env.identity, "config")
 		assertApplyIntegrationKeys(t, existing, []string{
-			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
+			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-created",
 		})
@@ -196,9 +196,9 @@ func TestApplyIntegration(t *testing.T) {
 
 		deleteEvents := env.events.snapshot()
 		assertApplyIntegrationEvents(t, deleteEvents, []string{
-			"delete/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
-			"delete/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderStateConfigMapName(env.identity.Identifier, "orders"),
-			"consumer/delete/" + RenderConsumerName(env.identity.Identifier, "orders"),
+			"delete/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
+			"delete/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderStateConfigMapName(env.identity.Identifier, "config"),
+			"consumer/delete/" + RenderConsumerName(env.identity.Identifier, "config"),
 			"delete/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-created",
 			"delete/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
 		})
@@ -612,7 +612,7 @@ func createApplyIntegrationAccess(t *testing.T, namespace string) {
 func writeApplyIntegrationConfig(t *testing.T, root, octobaNamespace, workflowNamespace, workflows string) {
 	t.Helper()
 
-	path := filepath.Join(root, ".octoba", "orders.yaml")
+	path := filepath.Join(root, ".octoba", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("MkdirAll(%q) error = %v", filepath.Dir(path), err)
 	}

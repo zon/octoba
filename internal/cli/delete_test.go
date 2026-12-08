@@ -86,8 +86,7 @@ func TestDeleteHelpShowsFlags(t *testing.T) {
 
 func TestDeleteRemovesRepositoryResources(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
-	writeApplyFile(t, root, ".octoba/billing.yaml", "namespace: billing\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  billing.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
 
 	identity, identityErr := repository.Resolve(".", "github.com/zon/orders")
 	if identityErr != nil {
@@ -109,7 +108,7 @@ func TestDeleteRemovesRepositoryResources(t *testing.T) {
 		t.Fatalf("second deleteRepositoryAtWith() error = %v", err)
 	}
 
-	for _, namespace := range []string{"octoba", "orders", "billing"} {
+	for _, namespace := range []string{"octoba", "orders"} {
 		assertDeleteConfigMaps(t, client, namespace, identity, "")
 	}
 	if _, err := client.CoreV1().ConfigMaps("octoba").Get(context.Background(), "shared", metav1.GetOptions{}); err != nil {
@@ -127,17 +126,15 @@ func TestDeleteRemovesRepositoryResources(t *testing.T) {
 	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.NATSSecretName, metav1.GetOptions{}); err != nil {
 		t.Errorf("repo NATS Secret was deleted: %v", err)
 	}
-	for _, namespace := range []string{"orders", "billing"} {
-		if _, err := client.CoreV1().Secrets(namespace).Get(context.Background(), apply.GitSecretName, metav1.GetOptions{}); err != nil {
-			t.Errorf("git Secret in %q was deleted: %v", namespace, err)
-		}
-		templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace(namespace).List(context.Background(), metav1.ListOptions{})
-		if err != nil {
-			t.Fatalf("list WorkflowTemplates in %q: %v", namespace, err)
-		}
-		if len(templates.Items) != 0 {
-			t.Errorf("WorkflowTemplates in %q = %d, want 0", namespace, len(templates.Items))
-		}
+	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.GitSecretName, metav1.GetOptions{}); err != nil {
+		t.Errorf("git Secret was deleted: %v", err)
+	}
+	templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace("orders").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list WorkflowTemplates: %v", err)
+	}
+	if len(templates.Items) != 0 {
+		t.Errorf("WorkflowTemplates = %d, want 0", len(templates.Items))
 	}
 	if len(stream.updates) != 0 {
 		t.Errorf("delete updated the stream: %v", stream.updates)
@@ -145,14 +142,14 @@ func TestDeleteRemovesRepositoryResources(t *testing.T) {
 	if !equalStrings(stream.config.Subjects, []string{"orders.created"}) {
 		t.Errorf("stream subjects = %v, want unchanged", stream.config.Subjects)
 	}
-	if len(stream.deleted) != 4 {
-		t.Errorf("deleted consumers = %v, want one per config and run", stream.deleted)
+	if len(stream.deleted) != 2 {
+		t.Errorf("deleted consumers = %v, want one per run", stream.deleted)
 	}
 }
 
 func TestDeleteNATSURLOverridesConnection(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"), applyNATSSecret("octoba"))
 	dynamicClient := fakeApplyDynamicClient()
@@ -169,68 +166,6 @@ func TestDeleteNATSURLOverridesConnection(t *testing.T) {
 	}
 	if connected != options.NATSURL {
 		t.Errorf("connected to %q, want %q", connected, options.NATSURL)
-	}
-}
-
-func TestDeleteOneConfigKeepsTheOther(t *testing.T) {
-	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
-	writeApplyFile(t, root, ".octoba/billing.yaml", "namespace: billing\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  billing.created:\n    command: [run]\n")
-
-	identity, identityErr := repository.Resolve(".", "github.com/zon/orders")
-	if identityErr != nil {
-		t.Fatalf("resolve repository identity: %v", identityErr)
-	}
-	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"), applyNATSSecret("octoba"))
-	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeDeleteStream{config: nats.StreamConfig{Name: "octoba"}}
-	seedDeleteResources(t, client, dynamicClient, identity)
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
-
-	err := deleteRepositoryAtWith(
-		context.Background(),
-		client,
-		dynamicClient,
-		connect,
-		root,
-		deleteOptions{Repo: "github.com/zon/orders", Config: "orders"},
-	)
-	if err != nil {
-		t.Fatalf("deleteRepositoryAtWith() error = %v", err)
-	}
-
-	if _, err := client.CoreV1().ConfigMaps("octoba").Get(context.Background(), apply.RenderDispatcherConfigMapName(identity.Identifier, "orders"), metav1.GetOptions{}); err == nil {
-		t.Error("orders dispatcher ConfigMap still exists")
-	}
-	if _, err := client.CoreV1().ConfigMaps("octoba").Get(context.Background(), apply.RenderDispatcherConfigMapName(identity.Identifier, "billing"), metav1.GetOptions{}); err != nil {
-		t.Errorf("billing dispatcher ConfigMap was deleted: %v", err)
-	}
-	if _, err := client.CoreV1().ConfigMaps("billing").Get(context.Background(), "billing-created-work", metav1.GetOptions{}); err != nil {
-		t.Errorf("billing work ConfigMap was deleted: %v", err)
-	}
-	if _, err := client.CoreV1().ConfigMaps("orders").Get(context.Background(), "orders-created-work", metav1.GetOptions{}); err == nil {
-		t.Error("orders work ConfigMap still exists")
-	}
-	if _, err := client.RbacV1().RoleBindings("orders").Get(context.Background(), bootstrap.RoleBindingName, metav1.GetOptions{}); err != nil {
-		t.Errorf("orders dispatcher RoleBinding was deleted: %v", err)
-	}
-	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.NATSSecretName, metav1.GetOptions{}); err != nil {
-		t.Errorf("orders repo NATS Secret was deleted: %v", err)
-	}
-	if _, err := client.CoreV1().Secrets("orders").Get(context.Background(), apply.GitSecretName, metav1.GetOptions{}); err != nil {
-		t.Errorf("orders git Secret was deleted: %v", err)
-	}
-	templates, err := dynamicClient.Resource(applyWorkflowTemplateResource).Namespace("billing").List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		t.Fatalf("list billing WorkflowTemplates: %v", err)
-	}
-	if len(templates.Items) != 1 {
-		t.Errorf("billing WorkflowTemplates = %d, want 1", len(templates.Items))
-	}
-	if len(stream.deleted) != 1 || !strings.Contains(stream.deleted[0], apply.RenderConsumerName(identity.Identifier, "orders")) {
-		t.Errorf("deleted consumers = %v, want only the orders consumer", stream.deleted)
 	}
 }
 
@@ -251,8 +186,7 @@ func seedDeleteResources(t *testing.T, client *fake.Clientset, dynamicClient dyn
 		name      string
 		namespace string
 	}{
-		{name: "orders", namespace: "orders"},
-		{name: "billing", namespace: "billing"},
+		{name: "config", namespace: "orders"},
 	} {
 		labels := apply.ResourceLabels(identity, cfg.name)
 		dispatcherLabels := copyLabels(labels)
@@ -365,8 +299,7 @@ func assertDeleteConfigMaps(t *testing.T, client *fake.Clientset, namespace stri
 		t.Errorf("managed ConfigMap %q still exists in namespace %q", configMap.Name, namespace)
 	}
 	for _, name := range []string{
-		apply.RenderStateConfigMapName(identity.Identifier, "orders"),
-		apply.RenderStateConfigMapName(identity.Identifier, "billing"),
+		apply.RenderStateConfigMapName(identity.Identifier, "config"),
 	} {
 		if _, err := client.CoreV1().ConfigMaps(namespace).Get(context.Background(), name, metav1.GetOptions{}); err == nil {
 			t.Errorf("state ConfigMap %q still exists in namespace %q", name, namespace)

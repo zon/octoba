@@ -92,7 +92,7 @@ workflows:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\n"+tt.config)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\n"+tt.config)
 
 			set, err := Load(root)
 			if err != nil {
@@ -241,12 +241,12 @@ workflows:
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\n"+tt.config)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\n"+tt.config)
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)
-			if configErr.File != ".octoba/orders.yaml" {
-				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			if configErr.File != ".octoba/config.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 			}
 			if configErr.Field != tt.wantField {
 				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)

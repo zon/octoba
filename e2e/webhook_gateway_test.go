@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	webhookGatewayE2EConfig     = "webhook-gateway"
+	webhookGatewayE2EConfig     = "config"
 	webhookGatewayE2EName       = "webhook-gateway-push"
 	webhookGatewayE2ESubject    = "github.zon/octoba-e2e.push"
 	webhookGatewayE2EOutput     = "github.zon/octoba-e2e.processed"

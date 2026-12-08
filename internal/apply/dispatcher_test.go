@@ -140,8 +140,8 @@ func TestRenderDispatcherConfigMapRejectsOversizedConfig(t *testing.T) {
 		patterns[pattern] = uint64(index + 1)
 	}
 	cfg := &config.Config{
-		File:            ".octoba/orders.yaml",
-		Name:            "orders",
+		File:            config.ConfigFile,
+		Name:            "config",
 		Namespace:       "orders",
 		OctobaNamespace: "octoba",
 		Workflows:       map[string]*config.Workflow{"orders.created": workflow},
@@ -158,7 +158,7 @@ func TestRenderDispatcherConfigMapRejectsOversizedConfig(t *testing.T) {
 	if configMap != nil {
 		t.Errorf("RenderDispatcherConfigMap() = %+v, want nil", configMap)
 	}
-	for _, part := range []string{cfg.File, "split", ".octoba/*.yaml"} {
+	for _, part := range []string{cfg.File, "larger than", "limit"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error = %q, want it to contain %q", err, part)
 		}

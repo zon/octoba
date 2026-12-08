@@ -9,7 +9,7 @@ import (
 
 func TestLoadResolvesRepos(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: github.com/zon/octoba
   - uri: github.com/zon/service.git
@@ -48,7 +48,7 @@ workflows:
 
 func TestLoadSharesReposWithEveryWorkflow(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: github.com/zon/octoba
 workflows:
@@ -73,7 +73,7 @@ workflows:
 
 func TestLoadAcceptsConfigWithoutRepos(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -107,7 +107,7 @@ func TestLoadRejectsInvalidRepoDir(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: `+tt.uri+`
     `+tt.dirLine+`
@@ -170,7 +170,7 @@ func TestLoadRejectsDuplicateRepoDir(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
 `+tt.repos+`
 workflows:
@@ -196,7 +196,7 @@ func TestLoadRejectsSeveralWorkingDirs(t *testing.T) {
 	second := "gitlab.com/group/project"
 
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: `+first+`
     workingDir: true
@@ -233,8 +233,8 @@ func loadRepoError(t *testing.T, root string) *Error {
 	if !errors.As(err, &configErr) {
 		t.Fatalf("Load() error = %T %v, want *Error", err, err)
 	}
-	if configErr.File != ".octoba/orders.yaml" {
-		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+	if configErr.File != ".octoba/config.yaml" {
+		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 	}
 	return configErr
 }
@@ -255,7 +255,7 @@ func TestLoadRejectsInvalidRepoURI(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: "`+tt.uri+`"
 workflows:
@@ -272,8 +272,8 @@ workflows:
 			if !errors.As(err, &configErr) {
 				t.Fatalf("Load() error = %T %v, want *Error", err, err)
 			}
-			if configErr.File != ".octoba/orders.yaml" {
-				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			if configErr.File != ".octoba/config.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 			}
 			if configErr.Field != "repos[0].uri" {
 				t.Errorf("error field = %q, want %q", configErr.Field, "repos[0].uri")

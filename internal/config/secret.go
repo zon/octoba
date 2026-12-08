@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"path"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -25,6 +27,29 @@ type Secret struct {
 	Name     string `yaml:"name"`
 	DestFile string `yaml:"destFile"`
 	DestDir  string `yaml:"destDir"`
+}
+
+// UnmarshalYAML accepts a Secret name string or a Secret object.
+func (s *Secret) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		var name string
+		if err := value.Decode(&name); err != nil {
+			return err
+		}
+		s.Name = name
+		return nil
+	case yaml.MappingNode:
+		type secret Secret
+		var parsed secret
+		if err := value.Decode(&parsed); err != nil {
+			return err
+		}
+		*s = Secret(parsed)
+		return nil
+	default:
+		return fmt.Errorf("secret must be a name string or an object")
+	}
 }
 
 // Destination returns the resolved mount path.

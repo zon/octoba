@@ -29,7 +29,7 @@ func TestLoadDerivesOutputNames(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -54,7 +54,7 @@ workflows:
 
 func TestLoadOutputObjectOverridesNames(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -103,7 +103,7 @@ func TestLoadRejectsOutputWithoutSubject(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -112,8 +112,8 @@ workflows:
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)
-			if configErr.File != ".octoba/orders.yaml" {
-				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			if configErr.File != ".octoba/config.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 			}
 			if configErr.Field != tt.wantField {
 				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
@@ -170,7 +170,7 @@ func TestLoadRejectsDuplicateOutputs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -179,8 +179,8 @@ workflows:
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)
-			if configErr.File != ".octoba/orders.yaml" {
-				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			if configErr.File != ".octoba/config.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 			}
 			if configErr.Field != tt.wantField {
 				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
@@ -220,7 +220,7 @@ func TestLoadRejectsOutputMatchingWorkflowTrigger(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -229,8 +229,8 @@ workflows:
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)
-			if configErr.File != ".octoba/orders.yaml" {
-				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			if configErr.File != ".octoba/config.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 			}
 			if configErr.Field != tt.wantField {
 				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
@@ -244,7 +244,7 @@ workflows:
 
 func TestLoadValidatesAllOutputsTogether(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -256,8 +256,8 @@ workflows:
 
 	_, err := Load(root)
 	configErr := requireConfigError(t, err)
-	if configErr.File != ".octoba/orders.yaml" {
-		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+	if configErr.File != ".octoba/config.yaml" {
+		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 	}
 	if configErr.Field != "workflows.orders.created.out[1].subject" {
 		t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.out[1].subject")
@@ -266,7 +266,7 @@ workflows:
 
 func TestLoadAcceptsOutputOutsideWorkflowTriggers(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]

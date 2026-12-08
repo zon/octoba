@@ -854,7 +854,7 @@ func renderTestConfig(t *testing.T, name, contents string) *config.Config {
 	t.Helper()
 
 	root := t.TempDir()
-	path := filepath.Join(root, ".octoba", name+".yaml")
+	path := filepath.Join(root, ".octoba", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("MkdirAll(%q): %v", filepath.Dir(path), err)
 	}
@@ -869,7 +869,9 @@ func renderTestConfig(t *testing.T, name, contents string) *config.Config {
 	if len(set.Configs) != 1 {
 		t.Fatalf("got %d configs, want 1", len(set.Configs))
 	}
-	return set.Configs[0]
+	config := set.Configs[0]
+	config.Name = name
+	return config
 }
 
 func renderTestIdentity() repository.Identity {

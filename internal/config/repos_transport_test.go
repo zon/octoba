@@ -23,7 +23,7 @@ func TestLoadResolvesRepoTransportAndDirectory(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: `+tt.uri+`
 workflows:
@@ -59,7 +59,7 @@ func TestLoadAcceptsHTTPSRepoWithInstallationID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: https://github.com/zon/octoba.git
     githubInstallationId: `+tt.value+`
@@ -102,7 +102,7 @@ func TestLoadRejectsUnsupportedRepoURIScheme(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: `+tt.uri+`
 workflows:
@@ -135,7 +135,7 @@ func TestLoadRejectsInvalidGitHubInstallationID(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: https://github.com/zon/octoba
     githubInstallationId: `+tt.value+`
@@ -165,7 +165,7 @@ func TestLoadRejectsGitHubInstallationIDOnSSHRepo(t *testing.T) {
 	for _, uri := range uris {
 		t.Run(uri, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: `+uri+`
     githubInstallationId: "7890"

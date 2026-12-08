@@ -164,7 +164,7 @@ func deadLetterSubject(deadLetter *config.DeadLetter) string {
 
 func dispatcherSizeError(file string, size int) error {
 	return fmt.Errorf(
-		"%s: dispatcher ConfigMap is %d bytes, larger than the %d byte limit; split it into multiple .octoba/*.yaml files",
+		"%s: dispatcher ConfigMap is %d bytes, larger than the %d byte limit; reduce the config size",
 		file,
 		size,
 		maxDispatcherConfigMapBytes,
