@@ -27,7 +27,7 @@ The `octoba-git` Secret in the repo namespace holds credentials for both transpo
 | `github-app-id` | GitHub App ID |
 | `github-app-private-key` | GitHub App PEM private key |
 
-Octoba requires `ssh-privatekey` when a config has an SSH repo. It requires `github-app-id` and `github-app-private-key` when a config has an HTTPS repo.
+Octoba requires `ssh-privatekey` when a config has an SSH repo. It requires `github-app-id` and `github-app-private-key` when a config has an HTTPS repo. The GitHub App credentials authenticate the HTTPS clones and the `gh` commands in the workflow command. See [Commands](#commands).
 
 An SSH-only Secret may use type `kubernetes.io/ssh-auth`. A Secret with GitHub App keys uses type `Opaque`.
 
@@ -86,9 +86,15 @@ The GitHub App installation must access the repository and grant Contents read p
 5. Configure the `gh` CLI as Git's credential helper for the host.
 6. Run `git clone` with the installation token in `GH_TOKEN`.
 
-The token stays in the process environment. It never goes into a clone URL, the work ConfigMap, or the repository config. The work step uses a temporary `GH_CONFIG_DIR`, so it keeps no login after the step. A retry mints a new token. The token lasts one hour.
+The clone token stays in the clone environment. It never goes into a clone URL, the work ConfigMap, or the repository config. The clone uses a temporary `GH_CONFIG_DIR`, so it keeps no login after the clone. A retry mints a new token. The token lasts one hour.
 
 The work step groups repos by installation, so it mints one token per installation. It sets `GIT_TERMINAL_PROMPT=0` for every clone.
+
+### Commands
+
+`octoba work` gives the workflow command an installation token, so the command can run `gh`. It uses the HTTPS repo that sets `workingDir`. When no HTTPS repo sets it, it uses the first HTTPS repo. It sets `GH_TOKEN` for `github.com`. For a GitHub Enterprise Server host, it sets `GH_HOST` and `GH_ENTERPRISE_TOKEN`.
+
+The token stays in the command environment. Octoba never writes it to a file, an argument, the work ConfigMap, or output. The command can use it until it expires. Only that installation is available to the command.
 
 The work image includes `git` and `gh` on `PATH`. See [Work Image](release.md#work-image).
 

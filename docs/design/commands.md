@@ -125,7 +125,7 @@ Users do not normally run it by hand.
 
 ## `octoba work`
 
-Runs one work step. [`octoba apply`](#octoba-apply) generates the WorkflowTemplate and work ConfigMap that run it. See [Work](work.md) and [Dead Letter](dead-letter.md).
+Runs one work step. [`octoba apply`](#octoba-apply) generates the WorkflowTemplate and work ConfigMap that run it. It gives the workflow command an installation token for authenticated `gh` commands. See [Work](work.md), [Git Auth](git-auth.md#commands), and [Dead Letter](dead-letter.md).
 
 Users do not normally run it by hand.
 

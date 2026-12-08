@@ -65,7 +65,7 @@ The repository goes into the work directory under its base name. The base name i
 
 Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. The Secret holds credentials for every transport the config uses. One Secret serves every repository and config in the namespace.
 
-SSH needs `ssh-privatekey` and may use `ssh-knownhosts`. HTTPS needs `github-app-id` and `github-app-private-key`.
+SSH needs `ssh-privatekey` and may use `ssh-knownhosts`. HTTPS needs `github-app-id` and `github-app-private-key`. An HTTPS repo gives the workflow command an authenticated `gh` for that installation. See [Git Auth](git-auth.md#commands).
 
 ```yaml
 apiVersion: v1

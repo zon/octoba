@@ -18,7 +18,7 @@ A work image includes `octoba`, `git`, and `gh`. Copy the binary from the releas
 COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 ```
 
-Install `git` and the [gh](https://cli.github.com/) CLI with the image's package manager. The work step uses `gh` for HTTPS Git auth. See [Git Auth](git-auth.md#https).
+Install `git` and the [gh](https://cli.github.com/) CLI with the image's package manager. The work step uses `gh` for HTTPS Git auth and gives the workflow command an installation token for `gh`. See [Git Auth](git-auth.md#https) and [Commands](git-auth.md#commands).
 
 A work image should use a binary from the same major version as the cluster. It keeps its own base and tools. Octoba does not check the image for the binary or tools. A workflow without them fails when it uses them. See [Work](work.md#step).
 

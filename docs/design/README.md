@@ -1,7 +1,7 @@
 # Design
 
 - [Config](config.md) — the `.octoba/*.yaml` repository config schema
-- [Git Auth](git-auth.md) — how `octoba work` authenticates repository clones
+- [Git Auth](git-auth.md) — how `octoba work` authenticates repository clones and `gh` commands
 - [Dead Letter](dead-letter.md) — how Octoba handles messages a workflow cannot process
 - [Cluster Config](cluster-config.md) — cluster-wide settings, including NATS
 - [Helm](helm.md) — the chart that installs the shared resources and repo namespace access

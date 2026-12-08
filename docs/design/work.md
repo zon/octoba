@@ -20,7 +20,9 @@ The Workflow passes the stream name, stream epoch, message sequence, source subj
 
 The work ConfigMap holds the `repos` list from the [repository config](config.md#repos). `octoba work` clones each repository into the `/workspace` work directory before it runs the command. The clone uses the configured `dir` or the repository base name. It chooses SSH or HTTPS from the `uri`. See [Git Auth](git-auth.md).
 
-It reads credentials from the `octoba-git` Secret at `/etc/octoba/git`. For SSH it uses the private key and optional known hosts. For HTTPS it uses the GitHub App key and the repo's optional `githubInstallationId`, or resolves the installation when it is absent, to mint an installation token. It uses `gh` as the Git credential helper. It does not print or store the token. It does not prompt.
+It reads credentials from the `octoba-git` Secret at `/etc/octoba/git`. For SSH it uses the private key and optional known hosts. For HTTPS it uses the GitHub App key and the repo's optional `githubInstallationId`, or resolves the installation when it is absent, to mint an installation token. It uses `gh` as the Git credential helper. It does not print the token or write it to disk. It does not prompt.
+
+The workflow command gets the installation token for the HTTPS repo that sets `workingDir`, or the first HTTPS repo when none does, so its `gh` commands authenticate. See [Git Auth](git-auth.md#commands).
 
 A clone failure fails the step. It follows the [Failure](#failure) rules.
 
