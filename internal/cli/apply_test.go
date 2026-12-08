@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
-	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
 	corev1 "k8s.io/api/core/v1"
@@ -65,7 +64,6 @@ func TestApplyFlags(t *testing.T) {
 				"--github-app-private-key", "app.pem",
 				"--model-api-key", "anthropic=anthropic.key",
 				"--model-api-key", "openai=openai.key",
-				"--nats-url", "nats://127.0.0.1:14222",
 				"--timeout", "30s",
 			},
 			want: applyOptions{
@@ -79,7 +77,6 @@ func TestApplyFlags(t *testing.T) {
 					"anthropic": "anthropic.key",
 					"openai":    "openai.key",
 				},
-				NATSURL: "nats://127.0.0.1:14222",
 				Timeout: 30 * time.Second,
 			},
 		},
@@ -122,7 +119,6 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 		"--github-app-id",
 		"--github-app-private-key",
 		"--model-api-key",
-		"--nats-url",
 		"--timeout",
 	} {
 		if !strings.Contains(stdout.String(), flag) {
@@ -132,6 +128,7 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 	for _, flag := range []string{
 		"--image-repository",
 		"--image-tag",
+		"--nats-url",
 	} {
 		if strings.Contains(stdout.String(), flag) {
 			t.Errorf("apply help lists removed flag %q:\n%s", flag, stdout.String())
@@ -142,7 +139,7 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 	}
 }
 
-func TestApplyRejectsRemovedImageFlags(t *testing.T) {
+func TestApplyRejectsRemovedFlags(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
@@ -157,6 +154,11 @@ func TestApplyRejectsRemovedImageFlags(t *testing.T) {
 			name: "image tag",
 			args: []string{"--image-tag", "1.0.0"},
 			flag: "--image-tag",
+		},
+		{
+			name: "NATS URL",
+			args: []string{"--nats-url", "nats://127.0.0.1:14222"},
+			flag: "--nats-url",
 		},
 	}
 
@@ -186,12 +188,9 @@ func TestApplyWritesOctobaConfigWithoutGeneratedResources(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return nil, os.ErrInvalid
-	}
 	options := applyOptions{Repo: "github.com/zon/orders"}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 	if err != nil {
 		t.Fatalf("applyRepositoryAtWith() error = %v", err)
 	}
@@ -237,55 +236,14 @@ func TestApplyWritesOctobaConfigWithoutGeneratedResources(t *testing.T) {
 	}
 }
 
-func TestApplyDoesNotConnectToNATS(t *testing.T) {
-	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
-
-	client := fake.NewSimpleClientset(
-		applyClusterConfigMap("octoba"),
-		applyNATSSecret("octoba"),
-		applyRepoNATSSecret("orders"),
-	)
-	dynamicClient := fakeApplyDynamicClient()
-	connected := false
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		connected = true
-		return nil, os.ErrInvalid
-	}
-	options := applyOptions{
-		Repo:    "github.com/zon/orders",
-		NATSURL: "nats://127.0.0.1:14222",
-	}
-
-	if err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options); err != nil {
-		t.Fatalf("applyRepositoryAtWith() error = %v", err)
-	}
-	if connected {
-		t.Error("apply connected to NATS, want no connection")
-	}
-}
-
-func hasEnv(container *corev1.Container, name, value string) bool {
-	for _, env := range container.Env {
-		if env.Name == name {
-			return env.Value == value
-		}
-	}
-	return false
-}
-
 func TestApplyFailsWhenRepoNamespaceLacksNATSSecret(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"), applyNATSSecret("octoba"))
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, applyOptions{Repo: "github.com/zon/orders"})
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, applyOptions{Repo: "github.com/zon/orders"})
 
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing Secret error")
@@ -308,12 +266,8 @@ func TestApplyFailsWhenRepoNamespaceLacksGitSecret(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, applyOptions{Repo: "github.com/zon/orders"})
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, applyOptions{Repo: "github.com/zon/orders"})
 
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing git Secret error")
@@ -338,17 +292,13 @@ func TestApplyCreatesGitSecretFromFiles(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 	options := applyOptions{
 		Repo:          "github.com/zon/orders",
 		GitPrivateKey: filepath.Join(root, "id_ed25519"),
 		GitKnownHosts: filepath.Join(root, "known_hosts"),
 	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 	if err != nil {
 		t.Fatalf("applyRepositoryAtWith() error = %v", err)
 	}
@@ -383,16 +333,12 @@ func TestApplyFillsGitSecretFromPrivateKey(t *testing.T) {
 		},
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 	options := applyOptions{
 		Repo:          "github.com/zon/orders",
 		GitPrivateKey: filepath.Join(root, "id_ed25519"),
 	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 	if err != nil {
 		t.Fatalf("applyRepositoryAtWith() error = %v", err)
 	}
@@ -423,17 +369,13 @@ func TestApplyCreatesGitHubAppSecretFromFiles(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 	options := applyOptions{
 		Repo:                "github.com/zon/orders",
 		GitHubAppID:         "123456",
 		GitHubAppPrivateKey: filepath.Join(root, "app.pem"),
 	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 	if err != nil {
 		t.Fatalf("applyRepositoryAtWith() error = %v", err)
 	}
@@ -463,12 +405,8 @@ func TestApplyFailsWhenGitHubAppCredentialsAreMissing(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, applyOptions{Repo: "github.com/zon/orders"})
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, applyOptions{Repo: "github.com/zon/orders"})
 
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want missing GitHub App credentials")
@@ -491,10 +429,6 @@ func TestApplyRejectsUnreadableGitHubAppPrivateKey(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 	keyPath := filepath.Join(root, "missing-app.pem")
 	options := applyOptions{
 		Repo:                "github.com/zon/orders",
@@ -502,7 +436,7 @@ func TestApplyRejectsUnreadableGitHubAppPrivateKey(t *testing.T) {
 		GitHubAppPrivateKey: keyPath,
 	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing private key file error")
@@ -531,16 +465,12 @@ func TestApplyKeepsCompleteGitSecret(t *testing.T) {
 		},
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 	options := applyOptions{
 		Repo:          "github.com/zon/orders",
 		GitPrivateKey: filepath.Join(root, "id_ed25519"),
 	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 	if err != nil {
 		t.Fatalf("applyRepositoryAtWith() error = %v", err)
 	}
@@ -567,14 +497,10 @@ func TestApplyRejectsUnreadableGitPrivateKey(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 	keyPath := filepath.Join(root, "missing-key")
 	options := applyOptions{Repo: "github.com/zon/orders", GitPrivateKey: keyPath}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing private key file error")
@@ -598,10 +524,6 @@ func TestApplyReadsModelAPIKeyFromFile(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 	options := applyOptions{
 		Repo: "github.com/zon/orders",
 		ModelAPIKeys: map[string]string{
@@ -609,7 +531,7 @@ func TestApplyReadsModelAPIKeyFromFile(t *testing.T) {
 		},
 	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 	if err != nil {
 		t.Fatalf("applyRepositoryAtWith() error = %v", err)
 	}
@@ -625,12 +547,8 @@ func TestApplyFailsWithoutModelAPIKey(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, applyOptions{Repo: "github.com/zon/orders"})
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, applyOptions{Repo: "github.com/zon/orders"})
 
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing key error")
@@ -653,10 +571,6 @@ func TestApplyRejectsUnreadableModelAPIKey(t *testing.T) {
 		applyRepoNATSSecret("orders"),
 	)
 	dynamicClient := fakeApplyDynamicClient()
-	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		return stream, nil
-	}
 	keyPath := filepath.Join(root, "missing.key")
 	options := applyOptions{
 		Repo: "github.com/zon/orders",
@@ -665,7 +579,7 @@ func TestApplyRejectsUnreadableModelAPIKey(t *testing.T) {
 		},
 	}
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing key file error")
@@ -755,7 +669,7 @@ func TestApplyRejectsNamespaceOutsideRepoNamespaces(t *testing.T) {
 	client := fake.NewSimpleClientset(cluster)
 	dynamicClient := fakeApplyDynamicClient()
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, bootstrap.Connect, root, applyOptions{Repo: "github.com/zon/orders"})
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, applyOptions{Repo: "github.com/zon/orders"})
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a disallowed namespace error")
 	}
@@ -779,7 +693,7 @@ func TestApplyRejectsMissingOctobaConfigCRD(t *testing.T) {
 	)
 	dynamicClient := fakeApplyDynamicClientWithoutCRD()
 
-	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, bootstrap.Connect, root, applyOptions{Repo: "github.com/zon/orders"})
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, applyOptions{Repo: "github.com/zon/orders"})
 	if err == nil {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing CRD error")
 	}
@@ -903,35 +817,6 @@ func markApplyConfigReady(action ktesting.Action) (bool, runtime.Object, error) 
 	}
 	return false, nil, nil
 }
-
-type fakeApplyStream struct {
-	config  nats.StreamConfig
-	created time.Time
-	lastSeq uint64
-}
-
-func (f *fakeApplyStream) ServerVersion() string {
-	return "2.10.0"
-}
-
-func (f *fakeApplyStream) StreamInfo(name string) (*nats.StreamInfo, error) {
-	created := f.created
-	if created.IsZero() {
-		created = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	}
-	return &nats.StreamInfo{
-		Config:  f.config,
-		Created: created,
-		State:   nats.StreamState{LastSeq: f.lastSeq},
-	}, nil
-}
-
-func (f *fakeApplyStream) UpdateStream(config *nats.StreamConfig, options ...nats.JSOpt) (*nats.StreamInfo, error) {
-	f.config = *config
-	return f.StreamInfo(config.Name)
-}
-
-func (f *fakeApplyStream) Close() {}
 
 func writeApplyFile(t *testing.T, root, name, contents string) {
 	t.Helper()

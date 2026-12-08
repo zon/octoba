@@ -15,7 +15,6 @@ import (
 type DeleteCmd struct {
 	Repo    string        `help:"Repository host and path. Defaults to the Git origin."`
 	Config  string        `help:"Delete only this config file. Defaults to every config file."`
-	NATSURL string        `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
 	Timeout time.Duration `help:"How long to wait for the OctobaConfig finalizer." default:"2m"`
 }
 
@@ -43,7 +42,6 @@ type deleteOptions struct {
 	Context string
 	Repo    string
 	Config  string
-	NATSURL string
 	Timeout time.Duration
 }
 
@@ -56,7 +54,6 @@ func (c *DeleteCmd) options(contextName string) deleteOptions {
 		Context: contextName,
 		Repo:    c.Repo,
 		Config:  c.Config,
-		NATSURL: c.NATSURL,
 		Timeout: timeout,
 	}
 }

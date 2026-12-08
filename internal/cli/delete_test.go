@@ -36,14 +36,12 @@ func TestDeleteFlags(t *testing.T) {
 				"--context", "kind-test",
 				"--repo", "github.com/zon/octoba",
 				"--config", "orders",
-				"--nats-url", "nats://127.0.0.1:14222",
 				"--timeout", "30s",
 			},
 			want: deleteOptions{
 				Context: "kind-test",
 				Repo:    "github.com/zon/octoba",
 				Config:  "orders",
-				NATSURL: "nats://127.0.0.1:14222",
 				Timeout: 30 * time.Second,
 			},
 		},
@@ -76,10 +74,28 @@ func TestDeleteHelpShowsFlags(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("Run() = %d, want 0; stderr: %s", code, stderr.String())
 	}
-	for _, flag := range []string{"--context", "--repo", "--config", "--nats-url", "--timeout"} {
+	for _, flag := range []string{"--context", "--repo", "--config", "--timeout"} {
 		if !strings.Contains(stdout.String(), flag) {
 			t.Errorf("delete help does not list %q:\n%s", flag, stdout.String())
 		}
+	}
+	for _, flag := range []string{"--nats-url"} {
+		if strings.Contains(stdout.String(), flag) {
+			t.Errorf("delete help lists removed flag %q:\n%s", flag, stdout.String())
+		}
+	}
+}
+
+func TestDeleteRejectsNATSURL(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	code := Run([]string{"delete", "--nats-url", "nats://127.0.0.1:14222"}, &stdout, &stderr)
+
+	if code == 0 {
+		t.Fatalf("Run() = 0, want non-zero; stdout: %s", stdout.String())
+	}
+	if !strings.Contains(stderr.String(), "--nats-url") {
+		t.Errorf("error does not name --nats-url:\n%s", stderr.String())
 	}
 }
 
@@ -107,21 +123,13 @@ func TestDeleteRemovesOctobaConfigAndOpenCodeSecret(t *testing.T) {
 	createDeleteOctobaConfig(t, dynamicClient, identity.Identifier)
 	workflow := createDeleteWorkflow(t, dynamicClient, identity.Identifier)
 
-	connected := false
-	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-		connected = true
-		return nil, nil
-	}
 	options := deleteOptions{Repo: "github.com/zon/orders", Timeout: time.Second}
 
-	if err := deleteRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options); err != nil {
+	if err := deleteRepositoryAtWith(context.Background(), client, dynamicClient, root, options); err != nil {
 		t.Fatalf("deleteRepositoryAtWith() error = %v", err)
 	}
-	if err := deleteRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options); err != nil {
+	if err := deleteRepositoryAtWith(context.Background(), client, dynamicClient, root, options); err != nil {
 		t.Fatalf("second deleteRepositoryAtWith() error = %v", err)
-	}
-	if connected {
-		t.Error("delete connected to NATS")
 	}
 
 	if _, err := dynamicClient.Resource(applyOctobaConfigResource).Namespace("orders").Get(

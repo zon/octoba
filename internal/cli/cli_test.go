@@ -30,13 +30,35 @@ func TestHelpShowsCommandUsage(t *testing.T) {
 			if !strings.Contains(stdout.String(), "Usage: octoba") {
 				t.Errorf("help output does not print command usage:\n%s", stdout.String())
 			}
-			for _, command := range []string{"apply", "delete", "bootstrap", "validate", "controller", "dispatcher", "work", "webhooks", "gateway"} {
+			for _, command := range []string{"apply", "delete", "bootstrap", "validate", "controller", "work", "gateway"} {
 				if !strings.Contains(stdout.String(), command) {
 					t.Errorf("help output does not list %q:\n%s", command, stdout.String())
 				}
 			}
+			for _, command := range []string{"dispatcher", "webhooks"} {
+				if strings.Contains(stdout.String(), command) {
+					t.Errorf("help output lists removed command %q:\n%s", command, stdout.String())
+				}
+			}
 			if stderr.Len() != 0 {
 				t.Errorf("help wrote to stderr:\n%s", stderr.String())
+			}
+		})
+	}
+}
+
+func TestRemovedCommandsAreRejected(t *testing.T) {
+	for _, command := range []string{"dispatcher", "webhooks"} {
+		t.Run(command, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+
+			code := Run([]string{command}, &stdout, &stderr)
+
+			if code == 0 {
+				t.Fatalf("Run() = 0, want non-zero; stdout: %s", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), command) {
+				t.Errorf("error does not name %q:\n%s", command, stderr.String())
 			}
 		})
 	}
