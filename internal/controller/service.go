@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -78,6 +80,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	reconciler.Stream = stream
 	reconciler.Consumers = consumers
 	events := make(chan *apply.OctobaConfig, 128)
+	webhookEvents := make(chan *corev1.ConfigMap, 16)
 
 	factories := make([]dynamicinformer.DynamicSharedInformerFactory, 0, len(cluster.RepoNamespaces))
 	for _, namespace := range uniqueNamespaces(cluster.RepoNamespaces) {
@@ -108,11 +111,21 @@ func (c *Controller) Run(ctx context.Context) error {
 	for _, factory := range factories {
 		factory.WaitForCacheSync(ctx.Done())
 	}
+	if err := c.watchWebhooks(ctx, webhookEvents); err != nil {
+		return err
+	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case configMap := <-webhookEvents:
+			if configMap == nil {
+				continue
+			}
+			if err := c.reconcileWebhooks(ctx, cluster, stream); err != nil {
+				c.logf("controller: reconcile webhooks: %v", err)
+			}
 		case cfg := <-events:
 			if cfg == nil {
 				continue
@@ -141,13 +154,21 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 	if err != nil {
 		return err
 	}
+	var failures []error
+	if err := c.reconcileWebhooks(ctx, cluster, c.Stream); err != nil {
+		failures = append(failures, err)
+	}
 	if len(configs) == 0 {
 		configs, err = c.listConfigs(ctx, cluster.RepoNamespaces)
 		if err != nil {
-			return err
+			failures = append(failures, err)
+			return errors.Join(failures...)
 		}
 	}
-	return c.newReconciler(cluster).ReconcileAll(ctx, configs)
+	if err := c.newReconciler(cluster).ReconcileAll(ctx, configs); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
 }
 
 func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
