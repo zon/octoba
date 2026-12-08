@@ -15,12 +15,13 @@ import (
 
 // ApplyCmd creates or updates a repository's resources.
 type ApplyCmd struct {
-	Repo                string `help:"Repository host and path. Defaults to the Git origin."`
-	GitPrivateKey       string `help:"Path to the SSH private key for a missing octoba-git Secret."`
-	GitKnownHosts       string `help:"Path to the known hosts file for a missing octoba-git Secret."`
-	GitHubAppID         string `name:"github-app-id" help:"GitHub App ID for a missing octoba-git Secret."`
-	GitHubAppPrivateKey string `name:"github-app-private-key" help:"Path to the GitHub App private key for a missing octoba-git Secret."`
-	NATSURL             string `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
+	Repo                string            `help:"Repository host and path. Defaults to the Git origin."`
+	GitPrivateKey       string            `help:"Path to the SSH private key for a missing octoba-git Secret."`
+	GitKnownHosts       string            `help:"Path to the known hosts file for a missing octoba-git Secret."`
+	GitHubAppID         string            `name:"github-app-id" help:"GitHub App ID for a missing octoba-git Secret."`
+	GitHubAppPrivateKey string            `name:"github-app-private-key" help:"Path to the GitHub App private key for a missing octoba-git Secret."`
+	ModelAPIKey         map[string]string `name:"model-api-key" help:"API key file for an OpenCode provider as <provider>=<path>. May be repeated."`
+	NATSURL             string            `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
 }
 
 func (c *ApplyCmd) Run(app *App) error {
@@ -50,6 +51,7 @@ type applyOptions struct {
 	GitKnownHosts       string
 	GitHubAppID         string
 	GitHubAppPrivateKey string
+	ModelAPIKeys        map[string]string
 	NATSURL             string
 }
 
@@ -61,6 +63,7 @@ func (c *ApplyCmd) options(contextName string) applyOptions {
 		GitKnownHosts:       c.GitKnownHosts,
 		GitHubAppID:         c.GitHubAppID,
 		GitHubAppPrivateKey: c.GitHubAppPrivateKey,
+		ModelAPIKeys:        c.ModelAPIKey,
 		NATSURL:             c.NATSURL,
 	}
 }
@@ -124,6 +127,10 @@ func applyConfigSetWith(
 	if err != nil {
 		return err
 	}
+	modelAPIKeys, err := readModelAPIKeys(options)
+	if err != nil {
+		return err
+	}
 
 	connection, secret, err := bootstrap.Load(
 		ctx,
@@ -152,6 +159,7 @@ func applyConfigSetWith(
 			GitKnownHosts:       gitCredentials.KnownHosts,
 			GitHubAppID:         gitCredentials.GitHubAppID,
 			GitHubAppPrivateKey: gitCredentials.GitHubAppPrivateKey,
+			ModelAPIKeys:        modelAPIKeys,
 		},
 		apply.ApplyRuntime{
 			Resources:    apply.NewKubernetesResourceStore(client, dynamicClient),
@@ -201,6 +209,28 @@ func readGitCredentials(options applyOptions) (apply.GitCredentials, error) {
 		credentials.GitHubAppPrivateKey = data
 	}
 	return credentials, nil
+}
+
+func readModelAPIKeys(options applyOptions) (map[string][]byte, error) {
+	if len(options.ModelAPIKeys) == 0 {
+		return nil, nil
+	}
+
+	keys := make(map[string][]byte, len(options.ModelAPIKeys))
+	for provider, path := range options.ModelAPIKeys {
+		if provider == "" {
+			return nil, fmt.Errorf("--model-api-key: provider is empty")
+		}
+		if path == "" {
+			return nil, fmt.Errorf("--model-api-key %s: path is empty", provider)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read --model-api-key %s=%q: %w", provider, path, err)
+		}
+		keys[provider] = data
+	}
+	return keys, nil
 }
 
 func applyLeaseHolder() string {

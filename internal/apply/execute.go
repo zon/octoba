@@ -79,6 +79,7 @@ type ApplyInputs struct {
 	GitKnownHosts       []byte
 	GitHubAppID         []byte
 	GitHubAppPrivateKey []byte
+	ModelAPIKeys        map[string][]byte
 }
 
 // GitCredentials are the credential values apply writes to a missing git Secret.
@@ -125,6 +126,9 @@ func ApplyConfigSet(ctx context.Context, inputs ApplyInputs, runtime ApplyRuntim
 		return err
 	}
 	if err := requireMountedSecrets(inputs.Set, existing); err != nil {
+		return err
+	}
+	if err := resolveOpenCodeKeys(rendered, inputs.Identity, existing, inputs.ModelAPIKeys); err != nil {
 		return err
 	}
 	credentials := GitCredentials{

@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,8 @@ func TestApplyFlags(t *testing.T) {
 				"--git-known-hosts", "known_hosts",
 				"--github-app-id", "123456",
 				"--github-app-private-key", "app.pem",
+				"--model-api-key", "anthropic=anthropic.key",
+				"--model-api-key", "openai=openai.key",
 				"--nats-url", "nats://127.0.0.1:14222",
 			},
 			want: applyOptions{
@@ -56,7 +59,11 @@ func TestApplyFlags(t *testing.T) {
 				GitKnownHosts:       "known_hosts",
 				GitHubAppID:         "123456",
 				GitHubAppPrivateKey: "app.pem",
-				NATSURL:             "nats://127.0.0.1:14222",
+				ModelAPIKeys: map[string]string{
+					"anthropic": "anthropic.key",
+					"openai":    "openai.key",
+				},
+				NATSURL: "nats://127.0.0.1:14222",
 			},
 		},
 	}
@@ -75,7 +82,7 @@ func TestApplyFlags(t *testing.T) {
 			}
 
 			got := app.Apply.options(app.Context)
-			if got != tt.want {
+			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("options() = %+v, want %+v", got, tt.want)
 			}
 		})
@@ -97,6 +104,7 @@ func TestApplyHelpShowsFlags(t *testing.T) {
 		"--git-known-hosts",
 		"--github-app-id",
 		"--github-app-private-key",
+		"--model-api-key",
 		"--nats-url",
 	} {
 		if !strings.Contains(stdout.String(), flag) {
@@ -591,6 +599,97 @@ func TestApplyRejectsUnreadableGitPrivateKey(t *testing.T) {
 		t.Fatal("applyRepositoryAtWith() error = nil, want a missing private key file error")
 	}
 	for _, part := range []string{"--git-private-key", keyPath} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
+}
+
+func TestApplyReadsModelAPIKeyFromFile(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\nworkflows:\n  orders.created:\n    prompt: review the order\n")
+	writeApplyFile(t, root, "anthropic.key", "key-from-file")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+	options := applyOptions{
+		Repo: "github.com/zon/orders",
+		ModelAPIKeys: map[string]string{
+			"anthropic": filepath.Join(root, "anthropic.key"),
+		},
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+	if err != nil {
+		t.Fatalf("applyRepositoryAtWith() error = %v", err)
+	}
+}
+
+func TestApplyFailsWithoutModelAPIKey(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\nworkflows:\n  orders.created:\n    prompt: review the order\n")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, applyOptions{Repo: "github.com/zon/orders"})
+
+	if err == nil {
+		t.Fatal("applyRepositoryAtWith() error = nil, want a missing key error")
+	}
+	for _, part := range []string{"anthropic", "--model-api-key"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
+}
+
+func TestApplyRejectsUnreadableModelAPIKey(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/orders.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\nworkflows:\n  orders.created:\n    prompt: review the order\n")
+
+	client := fake.NewSimpleClientset(
+		applyClusterConfigMap("octoba"),
+		applyNATSSecret("octoba"),
+		applyRepoNATSSecret("orders"),
+	)
+	dynamicClient := fakeApplyDynamicClient()
+	stream := &fakeApplyStream{config: nats.StreamConfig{Name: "octoba"}}
+	connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
+		return stream, nil
+	}
+	keyPath := filepath.Join(root, "missing.key")
+	options := applyOptions{
+		Repo: "github.com/zon/orders",
+		ModelAPIKeys: map[string]string{
+			"anthropic": keyPath,
+		},
+	}
+
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, connect, root, options)
+
+	if err == nil {
+		t.Fatal("applyRepositoryAtWith() error = nil, want a missing key file error")
+	}
+	for _, part := range []string{"--model-api-key", "anthropic", keyPath} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error = %q, want it to contain %q", err, part)
 		}
