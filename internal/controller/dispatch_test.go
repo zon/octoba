@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -269,6 +270,361 @@ func TestDispatchMessageRedeliveryReusesExistingWorkflow(t *testing.T) {
 	}
 	if len(workflows.Items) != 1 {
 		t.Errorf("Workflows = %d, want one", len(workflows.Items))
+	}
+}
+
+func TestDispatchMessageRetriesUntilWorkflowIsCreated(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  workflows,
+		Attempts:   3,
+		Timeout:    time.Hour,
+		Clock:      dispatchTestClock{now: now},
+	}
+	message := dispatcher.Message{
+		Subject:   "orders.created",
+		Sequence:  42,
+		Timestamp: now.Add(-time.Minute),
+		Delivery:  1,
+	}
+
+	first, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err == nil {
+		t.Fatal("first dispatchMessage() error = nil, want the create failure")
+	}
+	if first.Acknowledged {
+		t.Error("message was acknowledged before the retry")
+	}
+
+	delete(workflows.failures, "orders-created")
+	message.Delivery = 2
+	second, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err != nil {
+		t.Fatalf("second dispatchMessage() error = %v", err)
+	}
+	if !second.Acknowledged {
+		t.Error("message was not acknowledged after the retry succeeded")
+	}
+	if creates := workflows.createCount("orders-created"); creates != 2 {
+		t.Errorf("Workflow create calls = %d, want one failure and one retry", creates)
+	}
+}
+
+func TestDispatchServiceRetriesUntilAttemptsRunOut(t *testing.T) {
+	server := startControllerNATS(t)
+	conn, err := nats.Connect(server.ClientURL())
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(conn.Close)
+	jetstream, err := conn.JetStream()
+	if err != nil {
+		t.Fatalf("create JetStream client: %v", err)
+	}
+
+	stream, err := jetstream.AddStream(&nats.StreamConfig{
+		Name:     "octoba",
+		Subjects: []string{"orders.>"},
+	})
+	if err != nil {
+		t.Fatalf("add stream: %v", err)
+	}
+	consumer := ConsumerName(testConfig())
+	if _, err := jetstream.AddConsumer("octoba", &nats.ConsumerConfig{
+		Durable:        consumer,
+		Name:           consumer,
+		AckPolicy:      nats.AckExplicitPolicy,
+		MaxAckPending:  1,
+		FilterSubjects: []string{"orders.created", "orders.manual"},
+	}); err != nil {
+		t.Fatalf("add consumer: %v", err)
+	}
+
+	cfg := testConfig()
+	cfg.Status.Consumer = consumer
+	cfg.Status.Epoch = stream.Created.UTC().Format(time.RFC3339)
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 1},
+		"orders-manual":  {"orders.manual": 1},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	deadLetters := &dispatchTestDeadLetters{}
+	service := &DispatchService{
+		Messages:    &natsStream{conn: conn, jetstream: jetstream},
+		StreamName:  "octoba",
+		Workflows:   workflows,
+		DeadLetters: deadLetters,
+		Attempts:    2,
+		Timeout:     time.Hour,
+		Logger:      log.New(io.Discard, "", 0),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	defer service.StopAll()
+
+	published, err := jetstream.Publish("orders.created", []byte(`{"order":123}`))
+	if err != nil {
+		t.Fatalf("publish message: %v", err)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		info, err := jetstream.ConsumerInfo("octoba", consumer)
+		if err != nil {
+			t.Fatalf("read consumer: %v", err)
+		}
+		if info.AckFloor.Stream >= published.Sequence {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("message was not acknowledged after the attempts ran out")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if creates := workflows.createCount("orders-created"); creates != 2 {
+		t.Errorf("Workflow create calls = %d, want one per allowed attempt", creates)
+	}
+	if len(deadLetters.published) != 1 {
+		t.Errorf("published %d dead letters, want 1", len(deadLetters.published))
+	}
+}
+
+func TestDispatchMessageAttemptsExhaustedPublishesDeadLetter(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	deadLetters := &dispatchTestDeadLetters{}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service := &DispatchService{
+		StreamName:  "octoba",
+		Workflows:   workflows,
+		DeadLetters: deadLetters,
+		Attempts:    2,
+		Timeout:     time.Hour,
+		Clock:       dispatchTestClock{now: now},
+	}
+
+	result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), dispatcher.Message{
+		Subject:   "orders.created",
+		Sequence:  42,
+		Timestamp: now.Add(-time.Minute),
+		Delivery:  2,
+	})
+	if err != nil {
+		t.Fatalf("dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("message was not acknowledged after the attempts ran out")
+	}
+	if len(deadLetters.published) != 1 {
+		t.Fatalf("published %d dead letters, want 1", len(deadLetters.published))
+	}
+	deadLetter := deadLetters.published[0]
+	if deadLetter.Workflow != "orders-created" || deadLetter.Attempt != 2 {
+		t.Errorf("dead letter = %+v, want orders-created at attempt 2", deadLetter)
+	}
+	if creates := workflows.createCount("orders-created"); creates != 1 {
+		t.Errorf("Workflow create calls = %d, want only the last allowed attempt", creates)
+	}
+}
+
+func TestDispatchMessageAttemptsExhaustedAbandonsWorkflowWithoutDeadLetter(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Workflows[0].DeadLetter = nil
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	metrics := &dispatchTestMetrics{}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  workflows,
+		Metrics:    metrics,
+		Attempts:   2,
+		Timeout:    time.Hour,
+		Clock:      dispatchTestClock{now: now},
+	}
+
+	result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), dispatcher.Message{
+		Subject:   "orders.created",
+		Sequence:  42,
+		Timestamp: now.Add(-time.Minute),
+		Delivery:  2,
+	})
+	if err != nil {
+		t.Fatalf("dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("message was not acknowledged after the workflow was abandoned")
+	}
+	if !reflect.DeepEqual(metrics.abandoned, []string{"orders-created"}) {
+		t.Errorf("abandoned = %v, want [orders-created]", metrics.abandoned)
+	}
+	if !reflect.DeepEqual(result.Abandoned, []string{"orders-created"}) {
+		t.Errorf("result abandoned = %v, want [orders-created]", result.Abandoned)
+	}
+}
+
+func TestDispatchMessageTimeoutStopsCreatingWorkflows(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	deadLetters := &dispatchTestDeadLetters{}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service := &DispatchService{
+		StreamName:  "octoba",
+		Workflows:   workflows,
+		DeadLetters: deadLetters,
+		Attempts:    5,
+		Timeout:     time.Hour,
+		Clock:       dispatchTestClock{now: now},
+	}
+
+	result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), dispatcher.Message{
+		Subject:   "orders.created",
+		Sequence:  42,
+		Timestamp: now.Add(-2 * time.Hour),
+		Delivery:  1,
+	})
+	if err != nil {
+		t.Fatalf("dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("timed-out message was not acknowledged")
+	}
+	if creates := workflows.createCount("orders-created"); creates != 0 {
+		t.Errorf("Workflow create calls = %d, want none after the deadline", creates)
+	}
+	if len(deadLetters.published) != 1 {
+		t.Errorf("published %d dead letters, want 1", len(deadLetters.published))
+	}
+}
+
+func TestDispatchRestartKeepsDeliveryCount(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	deadLetters := &dispatchTestDeadLetters{}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	message := dispatcher.Message{
+		Subject:   "orders.created",
+		Sequence:  42,
+		Timestamp: now.Add(-time.Minute),
+		Delivery:  2,
+	}
+	restarted := func() *DispatchService {
+		return &DispatchService{
+			StreamName:  "octoba",
+			Workflows:   workflows,
+			DeadLetters: deadLetters,
+			Attempts:    3,
+			Timeout:     time.Hour,
+			Clock:       dispatchTestClock{now: now},
+		}
+	}
+
+	first, err := restarted().dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err == nil {
+		t.Fatal("first dispatchMessage() error = nil, want the create failure")
+	}
+	if first.Acknowledged {
+		t.Error("delivery below the attempt limit was acknowledged")
+	}
+
+	// The restarted service sees the delivery count NATS kept.
+	message.Delivery = 3
+	result, err := restarted().dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err != nil {
+		t.Fatalf("restarted dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("message at the kept delivery count was not acknowledged")
+	}
+	if len(deadLetters.published) != 1 {
+		t.Errorf("published %d dead letters, want the kept count to reach the limit", len(deadLetters.published))
+	}
+	if creates := workflows.createCount("orders-created"); creates != 2 {
+		t.Errorf("Workflow create calls = %d, want the failure and the last attempt", creates)
+	}
+}
+
+func TestDispatchRestartKeepsDeadlineFromSourceTimestamp(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	deadLetters := &dispatchTestDeadLetters{}
+	start := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	message := dispatcher.Message{
+		Subject:   "orders.created",
+		Sequence:  42,
+		Timestamp: start,
+		Delivery:  1,
+	}
+	restarted := func(now time.Time) *DispatchService {
+		return &DispatchService{
+			StreamName:  "octoba",
+			Workflows:   workflows,
+			DeadLetters: deadLetters,
+			Attempts:    5,
+			Timeout:     time.Hour,
+			Clock:       dispatchTestClock{now: now},
+		}
+	}
+
+	if _, err := restarted(start).dispatchMessage(context.Background(), DispatchConfig(cfg), message); err == nil {
+		t.Fatal("first dispatchMessage() error = nil, want the create failure")
+	}
+
+	// A restart measures the timeout from the source timestamp, not the restart time.
+	message.Delivery = 2
+	result, err := restarted(start.Add(2*time.Hour)).dispatchMessage(context.Background(), DispatchConfig(cfg), message)
+	if err != nil {
+		t.Fatalf("restarted dispatchMessage() error = %v", err)
+	}
+	if !result.Acknowledged {
+		t.Error("timed-out message was not acknowledged")
+	}
+	if creates := workflows.createCount("orders-created"); creates != 1 {
+		t.Errorf("Workflow create calls = %d, want no create after the source deadline", creates)
+	}
+	if len(deadLetters.published) != 1 {
+		t.Errorf("published %d dead letters, want 1", len(deadLetters.published))
 	}
 }
 
@@ -624,13 +980,23 @@ func startControllerNATS(t *testing.T) *natsserver.Server {
 
 type recordingWorkflowCreator struct {
 	workflows map[string]dispatcher.Workflow
+	failures  map[string]error
+	creates   map[string]int
 }
 
 func newRecordingWorkflowCreator() *recordingWorkflowCreator {
-	return &recordingWorkflowCreator{workflows: make(map[string]dispatcher.Workflow)}
+	return &recordingWorkflowCreator{
+		workflows: make(map[string]dispatcher.Workflow),
+		failures:  make(map[string]error),
+		creates:   make(map[string]int),
+	}
 }
 
 func (c *recordingWorkflowCreator) CreateWorkflow(_ context.Context, workflow dispatcher.Workflow) error {
+	c.creates[workflow.Template]++
+	if err := c.failures[workflow.Template]; err != nil {
+		return err
+	}
 	c.workflows[workflow.Template] = workflow
 	return nil
 }
@@ -651,4 +1017,41 @@ func (c *recordingWorkflowCreator) has(template string) bool {
 
 func (c *recordingWorkflowCreator) workflow(template string) dispatcher.Workflow {
 	return c.workflows[template]
+}
+
+func (c *recordingWorkflowCreator) createCount(template string) int {
+	return c.creates[template]
+}
+
+type dispatchTestClock struct {
+	now time.Time
+}
+
+func (c dispatchTestClock) Now() time.Time {
+	return c.now
+}
+
+type dispatchTestDeadLetters struct {
+	published []dispatcher.DispatchDeadLetter
+}
+
+func (p *dispatchTestDeadLetters) PublishDispatchDeadLetter(
+	_ context.Context,
+	deadLetter dispatcher.DispatchDeadLetter,
+) error {
+	p.published = append(p.published, deadLetter)
+	return nil
+}
+
+type dispatchTestMetrics struct {
+	abandoned        []string
+	deadLetterFailed []string
+}
+
+func (m *dispatchTestMetrics) IncDispatchAbandoned(workflow string) {
+	m.abandoned = append(m.abandoned, workflow)
+}
+
+func (m *dispatchTestMetrics) IncDeadLetterFailed(workflow string) {
+	m.deadLetterFailed = append(m.deadLetterFailed, workflow)
 }
