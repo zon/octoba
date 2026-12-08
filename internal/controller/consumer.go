@@ -113,7 +113,8 @@ func (r *Reconciler) reconcileConsumer(
 	}
 
 	current := consumerStatusOf(cfg)
-	changed := !sameConsumerStatus(previous, current, name)
+	epochChanged := stream != nil && !apply.SameStreamEpoch(previous.epoch, stream.Created)
+	changed := epochChanged || !sameConsumerStatus(previous, current, name)
 
 	if err == nil && info != nil {
 		if !changed && sameFilters(info, filters) {

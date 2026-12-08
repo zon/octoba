@@ -20,6 +20,7 @@ const (
 	ReasonReconciled          = "Reconciled"
 	ReasonInvalid             = "Invalid"
 	ReasonMissingSecret       = "MissingSecret"
+	ReasonStreamEpochChanged  = "StreamEpochChanged"
 	ReasonNameConflict        = "NameConflict"
 	ReasonNamespaceNotAllowed = "NamespaceNotAllowed"
 )

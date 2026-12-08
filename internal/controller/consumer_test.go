@@ -320,6 +320,117 @@ func TestReconcileReplacesConsumerWhenStreamEpochChanges(t *testing.T) {
 	}
 }
 
+func TestReconcileReplacesConsumerAfterStreamRecreation(t *testing.T) {
+	cfg := testConfig()
+	cfg.Generation = 3
+	cfg.Status = matchingConsumerStatus(cfg, "2026-12-01T12:00:00Z", 100)
+	stream := testConsumerStream(5, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	name := ConsumerName(cfg)
+	consumers.consumers[name] = &nats.ConsumerInfo{
+		Name: name,
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			FilterSubjects: []string{"orders.created", "orders.manual"},
+			OptStartSeq:    100,
+		},
+		AckFloor: nats.SequenceInfo{Stream: 99},
+	}
+	reconciler, _, status := testConsumerReconciler(cfg, stream, consumers)
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	if got := consumers.count("delete " + name); got != 1 {
+		t.Errorf("deletes = %d, want the consumer replaced for the recreated stream", got)
+	}
+	config := consumers.config(name)
+	if config == nil {
+		t.Fatalf("consumer %q was not created", name)
+	}
+	if config.OptStartSeq != 6 {
+		t.Errorf("start sequence = %d, want the recreated stream activation 6", config.OptStartSeq)
+	}
+	if !reflect.DeepEqual(config.FilterSubjects, []string{"orders.created", "orders.manual"}) {
+		t.Errorf("filters = %v, want the unchanged filters", config.FilterSubjects)
+	}
+	if status.last.Status.Epoch != "2026-12-02T12:00:00Z" {
+		t.Errorf("epoch = %q, want the recreated stream epoch", status.last.Status.Epoch)
+	}
+	if status.last.Status.Resume != 6 {
+		t.Errorf("resume = %d, want 6", status.last.Status.Resume)
+	}
+	for _, name := range []string{"orders-created", "orders-manual"} {
+		pattern := "orders.created"
+		if name == "orders-manual" {
+			pattern = "orders.manual"
+		}
+		if got := status.last.Status.Patterns[name][pattern]; got != 6 {
+			t.Errorf("%s activation = %d, want 6", pattern, got)
+		}
+	}
+	if status.last.Generation != 3 || status.last.Status.ObservedGeneration != 3 {
+		t.Errorf(
+			"generation = %d observed %d, want the unchanged generation 3",
+			status.last.Generation,
+			status.last.Status.ObservedGeneration,
+		)
+	}
+	assertReady(t, status.last, "True", ReasonReconciled)
+}
+
+func TestReconcileCreatesMissingConsumerAtRecreatedStreamActivation(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status = matchingConsumerStatus(cfg, "2026-12-01T12:00:00Z", 100)
+	stream := testConsumerStream(5, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	reconciler, _, status := testConsumerReconciler(cfg, stream, consumers)
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	name := ConsumerName(cfg)
+	config := consumers.config(name)
+	if config == nil {
+		t.Fatalf("consumer %q was not created", name)
+	}
+	if config.OptStartSeq != 6 {
+		t.Errorf("start sequence = %d, want the recreated stream activation 6", config.OptStartSeq)
+	}
+	if status.last.Status.Resume != 6 {
+		t.Errorf("resume = %d, want 6", status.last.Status.Resume)
+	}
+}
+
+func TestReconcileReportsStreamEpochChangedWhileReplacingConsumer(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status = matchingConsumerStatus(cfg, "2026-12-01T12:00:00Z", 100)
+	stream := testConsumerStream(5, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	name := ConsumerName(cfg)
+	consumers.consumers[name] = &nats.ConsumerInfo{
+		Name: name,
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			FilterSubjects: []string{"orders.created", "orders.manual"},
+		},
+	}
+	reconciler, _, _ := testConsumerReconciler(cfg, stream, consumers)
+	history := &reasonStatus{}
+	reconciler.Status = history
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	want := []string{ReasonStreamEpochChanged, ReasonReconciled}
+	if !reflect.DeepEqual(history.reasons, want) {
+		t.Errorf("status reasons = %v, want %v", history.reasons, want)
+	}
+}
+
 func TestReconcileReportsConsumerFailure(t *testing.T) {
 	cfg := testConfig()
 	consumers := newFakeConsumerClient()
@@ -629,5 +740,15 @@ type recordingStatus struct {
 
 func (s *recordingStatus) UpdateStatus(_ context.Context, _ *apply.OctobaConfig) error {
 	*s.events = append(*s.events, "status")
+	return nil
+}
+
+type reasonStatus struct {
+	reasons []string
+}
+
+func (s *reasonStatus) UpdateStatus(_ context.Context, cfg *apply.OctobaConfig) error {
+	condition, _ := ReadyCondition(cfg)
+	s.reasons = append(s.reasons, condition.Reason)
 	return nil
 }

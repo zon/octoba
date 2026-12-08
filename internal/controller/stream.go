@@ -67,7 +67,13 @@ func (r *Reconciler) reconcileStream(ctx context.Context, cfg *apply.OctobaConfi
 		)
 	}
 
+	epochChanged := !apply.SameStreamEpoch(cfg.Status.Epoch, info.Created)
 	recordActivation(cfg, info, required)
+	if epochChanged {
+		cfg.Status.Conditions = []apply.OctobaCondition{
+			newReadyCondition(cfg, ReasonStreamEpochChanged, "Stream is new; rebuilding the consumer"),
+		}
+	}
 	return info, nil
 }
 
