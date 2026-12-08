@@ -12,13 +12,15 @@ The image uses a multi-stage build and a minimal base. See [Container Standard](
 
 ### Work image
 
-A work image includes `octoba`, `git`, and `gh`. Copy the binary from the release image in a build stage:
+A work image includes `octoba`, `git`, and `gh`. A workflow that runs `opencode` needs an image that also includes `opencode` on `PATH`. Octoba renders the OpenCode config and mounts it in the work step. See [OpenCode](opencode.md). Copy the binary from the release image in a build stage:
 
 ```dockerfile
 COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 ```
 
 Install `git` and the [gh](https://cli.github.com/) CLI with the image's package manager. The work step uses `gh` for HTTPS Git auth and gives the workflow command an installation token for `gh`. See [Git Auth](git-auth.md#https) and [Commands](git-auth.md#commands).
+
+A work image that runs `opencode` installs it with the OpenCode installer and pins the version.
 
 A work image should use a binary from the same major version as the cluster. It keeps its own base and tools. Octoba does not check the image for the binary or tools. A workflow without them fails when it uses them. See [Work](work.md#step).
 

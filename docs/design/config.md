@@ -6,6 +6,7 @@
 namespace: string       # required
 octobaNamespace: string
 image: <image>
+model: string            # default OpenCode model
 deadLetter: <subject | <dead-letter>> # default for every workflow
 secrets: [<secret>]      # mounts on every workflow
 repos:
@@ -20,6 +21,7 @@ workflows:
 * `namespace` — Sets the namespace the workflows run in. It must be in the [Helm chart](helm.md)'s `repoNamespaces`
 * `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The dispatcher lives here. It is the chart release namespace. Defaults to `octoba`. All config files must use the same value.
 * `<image>` — Defines the default container [image](#image) for each workflow
+* `model` — Sets the default OpenCode model for every workflow. See [Model](#model)
 * `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](dead-letter.md)
 * `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
 * `<repos>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
@@ -35,6 +37,14 @@ tag: string
 ```
 
 See [Work Image](release.md#work-image) for the image convention and build steps.
+
+## Model
+
+`model` sets the default OpenCode model for every workflow. It uses `<provider>/<model>`, for example `anthropic/claude-sonnet-5-5`. A workflow `model` overrides it.
+
+The provider is the part before the first `/`. The effective model sets the `opencode --model` argument for a prompt workflow and signals that the workflow needs OpenCode credentials for its provider.
+
+Apply writes an OpenCode Secret with the provider key and mounts it at `/etc/opencode/opencode.json`. It takes a missing key from `--model-api-key` or the existing Secret. See [OpenCode](opencode.md).
 
 ## Dead Letter
 
@@ -112,14 +122,18 @@ An object defining an Argo Workflow that a message triggers.
 name: string             # defaults to <file-name>-<subject-pattern>
 subjects: [string]       # additional subject patterns
 image: <image>           # overrides the default image
+model: string            # overrides the root model
 deadLetter: <subject | <dead-letter> | null> # overrides the default
 secrets: [<secret>]      # adds to or overrides the top-level mounts
 ttl: string              # overrides the cluster workflow TTL
 mutex: string            # serializes workflows that share this name
-command: [string]        # workflow command, required
-args: [string]           # workflow args
+prompt: string           # OpenCode message. Required when command is absent
+command: [string]        # workflow command. Required when prompt is absent
+args: [string]           # command args. Cannot be set with prompt
 out: [string | <output>] # output subjects or objects
 ```
+
+A workflow sets exactly one of `prompt` and `command`. See [Prompt](#prompt).
 
 `name` is the workflow name. Octoba normalizes it to a DNS label. It lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`. An explicit name must be at most 63 characters after normalization.
 
@@ -137,11 +151,17 @@ A subject pattern may use `*` to match one token or `>` to match the rest.
 
 Octoba records an activation sequence for each subject pattern when it first applies the pattern. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position) for how a message matches a pattern.
 
+### Prompt
+
+A workflow that sets `prompt` runs `opencode run` with the prompt as the message. It renders command `opencode run` and argument `--model <model> <prompt>` when it has an effective model. Without an effective model, it renders `opencode run <prompt>`.
+
+The prompt is one argument and may use input mapping. `args` cannot be set with `prompt`. See [OpenCode](opencode.md#prompt).
+
 ### Input Mapping
 
-The workflow `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
+The workflow `prompt`, `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
 
-`octoba work` resolves the mapping at runtime. The `name`, `subjects`, `image`, `deadLetter`, `secrets`, and `repos` fields cannot use input mapping.
+`octoba work` resolves the mapping at runtime. The `name`, `subjects`, `image`, `model`, `deadLetter`, `secrets`, and `repos` fields cannot use input mapping.
 
 ### Output
 

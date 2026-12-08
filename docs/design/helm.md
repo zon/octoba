@@ -102,12 +102,13 @@ The chart does not create or change:
 * The source NATS Secret, the stream, the cert-manager-owned webhook TLS Secret, or the repo Secrets
 * The `octoba-git` Secrets
 * The Secrets a repository config mounts
+* The OpenCode Secrets
 * The webhook subjects
 * The per-repo dispatcher ConfigMaps and state ConfigMaps
 * The WorkflowTemplates and work ConfigMaps
 * The stream update lease
 
-`octoba apply` creates the per-repo dispatcher ConfigMaps in the Octoba namespace and the WorkflowTemplates and work ConfigMaps in the repo namespaces. It fails when a repository targets a namespace outside `repoNamespaces`. See [Commands](commands.md#octoba-apply) for the Secrets it requires.
+`octoba apply` creates the per-repo dispatcher ConfigMaps in the Octoba namespace and the WorkflowTemplates and work ConfigMaps in the repo namespaces. It creates the per-config OpenCode Secret when any workflow has an effective model. It fails when a repository targets a namespace outside `repoNamespaces`. See [Commands](commands.md#octoba-apply) for the Secrets it requires.
 
 `octoba webhooks` adds the webhook subjects to the stream. See [Commands](commands.md#octoba-webhooks).
 

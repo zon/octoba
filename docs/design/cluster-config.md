@@ -115,6 +115,6 @@ The credential can read every message in the stream with `GetMsg`. It can publis
 
 ## Components
 
-The chart copies the Secret values into each repo namespace. Other resources reference the copy by name. `octoba apply` does not write NATS secret values. It writes the `octoba-git` Secret only when it fills missing git credentials. See [Repos](config.md#repos).
+The chart copies the Secret values into each repo namespace. Other resources reference the copy by name. `octoba apply` does not write NATS secret values. It writes the `octoba-git` Secret only when it fills missing git credentials. It writes the OpenCode Secret when any workflow has an effective model. See [Repos](config.md#repos) and [OpenCode](opencode.md).
 
 The [Helm chart](helm.md) renders the connection and limits into the dispatcher Deployment. When `webhooks.enabled` is true, it renders the connection into the webhook gateway Deployment. `octoba apply` renders the connection and limits into the work step environment and the WorkflowTemplate. The components do not read the cluster config at runtime. Rerun `helm upgrade` or `octoba apply` after changing it.

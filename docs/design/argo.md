@@ -24,7 +24,7 @@ The chart also creates the `workflow` ClusterRole. It lets Argo's executor creat
 
 `octoba apply` creates one WorkflowTemplate per workflow in the namespace from the repository config. Its name is the workflow name. See [Config](config.md#workflows) for the default and length rules. It also creates one work ConfigMap per workflow. Its name is `<workflow-name>-work`. It carries `app.kubernetes.io/component: work`.
 
-The template mounts the resources in [Work](work.md#step). `octoba apply` gives each Secret volume a unique name derived from the Secret name.
+The template mounts the resources in [Work](work.md#step). `octoba apply` gives each Secret volume a unique name derived from the Secret name. When any workflow has an effective model, the template mounts the rendered OpenCode Secret key at `/etc/opencode/opencode.json`. See [OpenCode](opencode.md).
 
 The template sets its retry limit from the dead-letter work `attempts` when the workflow has a dead letter. It sets `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`. See [Dead Letter](dead-letter.md#work) for the exit codes.
 
