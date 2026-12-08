@@ -100,7 +100,7 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 	if err := waitForConsumerMissing(ctx, jetstream, stream, consumerName, repositoryApplyTimeout); err != nil {
 		t.Fatalf("wait for consumer deletion: %v", err)
 	}
-	assertOctobaConfigMissing(t, ctx, octobaNamespace, identity.Identifier)
+	assertOctobaConfigMissing(t, ctx, workflowNamespace, identity.Identifier)
 
 	sourceSubject := stream + dispatchE2ESourceSuffix
 	unmatched, err := jetstream.PublishMsg(&nats.Msg{
@@ -169,7 +169,7 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 	if err := jetstream.DeleteConsumer(stream, reappliedStatus.Consumer); err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {
 		t.Fatalf("delete consumer %q: %v", reappliedStatus.Consumer, err)
 	}
-	touchOctobaConfig(t, ctx, octobaNamespace, identity.Identifier)
+	touchOctobaConfig(t, ctx, workflowNamespace, identity.Identifier)
 
 	earliest := earliestActivation(reappliedStatus.Patterns)
 	if reappliedStatus.Resume != earliest {
