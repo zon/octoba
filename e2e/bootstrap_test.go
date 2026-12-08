@@ -595,7 +595,7 @@ func assertControllerDeployment(t *testing.T, ctx context.Context, expectation e
 	if err != nil {
 		t.Fatalf("get controller Deployment: %v", err)
 	}
-	assertLabels(t, deployment.Labels)
+	assertControllerLabels(t, deployment.Labels)
 	if deployment.Spec.Template.Spec.ServiceAccountName != chartControllerName {
 		t.Errorf("Deployment service account = %q, want %q", deployment.Spec.Template.Spec.ServiceAccountName, chartControllerName)
 	}
@@ -625,6 +625,7 @@ func assertControllerAccess(t *testing.T, ctx context.Context, expectation expec
 	assertRule(t, clusterRole.Rules, "argoproj.io", "workflowtemplates", []string{"create", "update", "delete"})
 	assertRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
 	assertRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
+	assertRule(t, clusterRole.Rules, "rbac.authorization.k8s.io", "rolebindings", []string{"get", "list", "watch"})
 }
 
 func assertClusterConfigMap(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
@@ -692,6 +693,17 @@ func assertUnmanagedConfigMap(t *testing.T, ctx context.Context, configMap *core
 	}
 	if current.ResourceVersion != configMap.ResourceVersion {
 		t.Errorf("unmanaged ConfigMap resource version = %q, want unchanged %q", current.ResourceVersion, configMap.ResourceVersion)
+	}
+}
+
+func assertControllerLabels(t *testing.T, labels map[string]string) {
+	t.Helper()
+
+	if got := labels["app.kubernetes.io/managed-by"]; got != "Helm" {
+		t.Errorf("managed-by label = %q, want Helm", got)
+	}
+	if got := labels["app.kubernetes.io/component"]; got != "controller" {
+		t.Errorf("component label = %q, want controller", got)
 	}
 }
 

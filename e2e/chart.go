@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 )
 
@@ -35,7 +37,7 @@ const (
 	chartPathEnvironment    = "OCTOBA_E2E_CHART"
 )
 
-var crdResource = schema.GroupVersionResource{
+var configCRDResource = schema.GroupVersionResource{
 	Group:    "apiextensions.k8s.io",
 	Version:  "v1",
 	Resource: "customresourcedefinitions",
@@ -237,12 +239,12 @@ func installChart(t *testing.T, ctx context.Context, options chartOptions) {
 		"--timeout", chartInstallTimeout.String(),
 	}
 	args = append(args, helmClusterArgs()...)
+	adoptConfigCRD(t, options.namespace)
 	if output, err := run("helm", args...); err != nil {
 		t.Fatalf("install chart in namespace %q: %v\n%s", options.namespace, err, output)
 	}
 	t.Cleanup(func() {
 		uninstallChart(t, options.namespace)
-		deleteConfigCRD(t)
 	})
 
 	waitForDeployment(t, ctx, options.namespace, chartControllerName)
@@ -279,15 +281,26 @@ func uninstallChart(t *testing.T, namespace string) {
 	}
 }
 
-// The chart keeps the cluster-scoped CRD on uninstall, so the next release in a
-// different namespace could not adopt it.
-func deleteConfigCRD(t *testing.T) {
+// The chart keeps the cluster-scoped CRD on uninstall, so Helm rejects the next
+// release in another namespace until the CRD names that release as its owner.
+func adoptConfigCRD(t *testing.T, namespace string) {
 	t.Helper()
 
 	ctx := context.Background()
-	err := e2eCluster.dynamic.Resource(crdResource).Delete(ctx, chartConfigCRDName, metav1.DeleteOptions{})
+	patch := fmt.Sprintf(
+		`{"metadata":{"annotations":{"meta.helm.sh/release-name":%q,"meta.helm.sh/release-namespace":%q}}}`,
+		chartReleaseName,
+		namespace,
+	)
+	_, err := e2eCluster.dynamic.Resource(configCRDResource).Patch(
+		ctx,
+		chartConfigCRDName,
+		types.MergePatchType,
+		[]byte(patch),
+		metav1.PatchOptions{},
+	)
 	if err != nil && !apierrors.IsNotFound(err) {
-		t.Logf("delete CRD %q: %v", chartConfigCRDName, err)
+		t.Fatalf("adopt CRD %q: %v", chartConfigCRDName, err)
 	}
 }
 

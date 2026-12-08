@@ -160,6 +160,7 @@ func TestRenderControllerResources(t *testing.T) {
 		{"argoproj.io", "workflowtemplates", []string{"create", "get", "update", "delete"}},
 		{"argoproj.io", "workflows", []string{"create", "get"}},
 		{"", "configmaps", []string{"get", "list", "watch", "create", "update", "delete"}},
+		{"rbac.authorization.k8s.io", "rolebindings", []string{"get", "list", "watch"}},
 		{"", "secrets", []string{"get", "list", "watch", "create", "update", "delete"}},
 		{"coordination.k8s.io", "leases", []string{"get", "create", "update", "delete"}},
 	} {

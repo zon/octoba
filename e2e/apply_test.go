@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/zon/octoba/internal/apply"
-	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/repository"
 	"go.yaml.in/yaml/v3"
 	corev1 "k8s.io/api/core/v1"
@@ -21,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 const (
@@ -34,6 +34,11 @@ const (
 )
 
 var (
+	octobaConfigResource = schema.GroupVersionResource{
+		Group:    "octoba.io",
+		Version:  "v1alpha1",
+		Resource: "octobaconfigs",
+	}
 	workflowTemplateResource = schema.GroupVersionResource{
 		Group:    "argoproj.io",
 		Version:  "v1alpha1",
@@ -87,11 +92,17 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 		"--model-api-key", repositoryApplyProvider+"="+keyPath,
 	)...)
 
-	dispatcherName := apply.RenderDispatcherConfigMapName(identity.Identifier, repositoryApplyConfig)
 	openCodeSecretName := apply.RenderOpenCodeSecretName(identity.Identifier, repositoryApplyConfig)
 	workflowNames := []string{"orders-created", "orders-prompted", "orders-reviewed"}
 
-	assertRepositoryApplyDispatcher(t, ctx, octobaNamespace, workflowNamespace, dispatcherName, identity)
+	assertRepositoryApplyConfig(
+		t,
+		ctx,
+		octobaNamespace,
+		identity,
+		openCodeSecretName,
+		[]string{"orders.created", "orders.prompted", "orders.reviewed"},
+	)
 	for _, name := range workflowNames {
 		template := getWorkflowTemplate(t, ctx, workflowNamespace, name)
 		assertRepositoryApplyIdentity(
@@ -137,10 +148,12 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 		"--repo", repositoryApplyRepo,
 	)...)
 
-	assertRepositoryApplyDeleted(t, ctx, octobaNamespace, workflowNamespace, dispatcherName, openCodeSecretName)
+	assertRepositoryApplyDeleted(t, ctx, octobaNamespace, workflowNamespace, identity, openCodeSecretName)
 	for _, name := range workflowNames {
-		_, err := e2eCluster.dynamic.Resource(workflowTemplateResource).Namespace(workflowNamespace).Get(ctx, name, metav1.GetOptions{})
-		assertRepositoryApplyNotFound(t, "WorkflowTemplate", name, err)
+		assertRepositoryApplyEventuallyNotFound(t, ctx, "WorkflowTemplate "+name, func() error {
+			_, err := e2eCluster.dynamic.Resource(workflowTemplateResource).Namespace(workflowNamespace).Get(ctx, name, metav1.GetOptions{})
+			return err
+		})
 	}
 	if _, err := e2eCluster.client.CoreV1().Secrets(octobaNamespace).Get(ctx, "nats", metav1.GetOptions{}); err != nil {
 		t.Errorf("source Secret was deleted: %v", err)
@@ -148,7 +161,7 @@ func TestRepositoryApplyOnKind(t *testing.T) {
 	if _, err := e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, apply.NATSSecretName, metav1.GetOptions{}); err != nil {
 		t.Errorf("chart NATS Secret copy was deleted: %v", err)
 	}
-	for _, name := range []string{bootstrap.RoleBindingName, chartWorkflowBinding} {
+	for _, name := range []string{chartControllerName, chartWorkflowBinding} {
 		if _, err := e2eCluster.client.RbacV1().RoleBindings(workflowNamespace).Get(ctx, name, metav1.GetOptions{}); err != nil {
 			t.Errorf("chart RoleBinding %q was deleted: %v", name, err)
 		}
@@ -186,55 +199,84 @@ workflows:
 	}
 }
 
-func assertRepositoryApplyDispatcher(
+func assertRepositoryApplyConfig(
 	t *testing.T,
 	ctx context.Context,
-	octobaNamespace, workflowNamespace, name string,
+	namespace string,
 	identity repository.Identity,
+	openCodeSecret string,
+	subjects []string,
 ) {
 	t.Helper()
 
-	dispatcher, err := e2eCluster.client.CoreV1().ConfigMaps(octobaNamespace).Get(ctx, name, metav1.GetOptions{})
+	name := identity.Identifier
+	config, err := e2eCluster.dynamic.Resource(octobaConfigResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
-		t.Fatalf("get dispatcher ConfigMap %q: %v", name, err)
+		t.Fatalf("get OctobaConfig %q: %v", name, err)
 	}
 	assertRepositoryApplyIdentity(
 		t,
-		dispatcher.Labels,
-		dispatcher.Annotations,
+		config.GetLabels(),
+		config.GetAnnotations(),
 		identity,
 		repositoryApplyConfig,
-		"ConfigMap "+dispatcher.Name,
+		"OctobaConfig "+name,
 	)
+	if got, _, _ := unstructured.NestedString(config.Object, "spec", "octobaNamespace"); got != namespace {
+		t.Errorf("OctobaConfig %q octobaNamespace = %q, want %q", name, got, namespace)
+	}
+	if got, _, _ := unstructured.NestedString(config.Object, "spec", "openCodeSecret"); got != openCodeSecret {
+		t.Errorf("OctobaConfig %q openCodeSecret = %q, want %q", name, got, openCodeSecret)
+	}
+	assertRepositoryApplyWorkflowSubjects(t, config, subjects)
+	assertRepositoryApplyReady(t, config)
+}
 
-	data, ok := dispatcher.Data[apply.DispatcherConfigMapKey]
-	if !ok {
-		t.Fatalf("dispatcher ConfigMap missing key %q", apply.DispatcherConfigMapKey)
+func assertRepositoryApplyWorkflowSubjects(t *testing.T, config *unstructured.Unstructured, want []string) {
+	t.Helper()
+
+	workflows, found, err := unstructured.NestedSlice(config.Object, "spec", "workflows")
+	if err != nil || !found {
+		t.Fatalf("OctobaConfig %q has no workflows", config.GetName())
 	}
-	var rendered apply.DispatcherConfig
-	if err := yaml.Unmarshal([]byte(data), &rendered); err != nil {
-		t.Fatalf("decode dispatcher ConfigMap: %v", err)
-	}
-	if rendered.Epoch == "" {
-		t.Error("dispatcher ConfigMap stream epoch is empty")
-	}
-	for name, pattern := range map[string]string{
-		"orders-created":  "orders.created",
-		"orders-prompted": "orders.prompted",
-		"orders-reviewed": "orders.reviewed",
-	} {
-		workflow, ok := rendered.Workflows[name]
+	got := make([]string, 0, len(want))
+	for _, raw := range workflows {
+		workflow, ok := raw.(map[string]interface{})
 		if !ok {
-			t.Errorf("dispatcher ConfigMap missing workflow %q", name)
+			t.Fatalf("OctobaConfig %q workflow is not an object", config.GetName())
+		}
+		entry, _ := workflow["subjects"].([]interface{})
+		if len(entry) != 1 {
+			t.Errorf("OctobaConfig %q workflow %v has subjects %v, want one", config.GetName(), workflow["name"], workflow["subjects"])
 			continue
 		}
-		if workflow.Namespace != workflowNamespace {
-			t.Errorf("workflow %q namespace = %q, want %q", name, workflow.Namespace, workflowNamespace)
-		}
-		if sequence := workflow.Patterns[pattern]; sequence == 0 {
-			t.Errorf("workflow %q pattern %q activation sequence = %d, want a positive sequence", name, pattern, sequence)
-		}
+		subject, _ := entry[0].(string)
+		got = append(got, subject)
 	}
+	if !slices.Equal(got, want) {
+		t.Errorf("OctobaConfig %q workflow subjects = %v, want %v", config.GetName(), got, want)
+	}
+}
+
+func assertRepositoryApplyReady(t *testing.T, config *unstructured.Unstructured) {
+	t.Helper()
+
+	conditions, found, err := unstructured.NestedSlice(config.Object, "status", "conditions")
+	if err != nil || !found {
+		t.Errorf("OctobaConfig %q has no status conditions", config.GetName())
+		return
+	}
+	for _, raw := range conditions {
+		condition, ok := raw.(map[string]interface{})
+		if !ok || condition["type"] != "Ready" {
+			continue
+		}
+		if condition["status"] != "True" {
+			t.Errorf("OctobaConfig %q Ready status = %v, want True", config.GetName(), condition["status"])
+		}
+		return
+	}
+	t.Errorf("OctobaConfig %q has no Ready condition", config.GetName())
 }
 
 func assertRepositoryApplyWorkflowTemplate(t *testing.T, template *unstructured.Unstructured) {
@@ -447,29 +489,40 @@ func assertRepositoryApplyIdentity(
 func assertRepositoryApplyDeleted(
 	t *testing.T,
 	ctx context.Context,
-	octobaNamespace, workflowNamespace, dispatcherName, openCodeSecretName string,
+	octobaNamespace, workflowNamespace string,
+	identity repository.Identity,
+	openCodeSecretName string,
 ) {
 	t.Helper()
 
-	_, err := e2eCluster.client.CoreV1().ConfigMaps(octobaNamespace).Get(ctx, dispatcherName, metav1.GetOptions{})
-	assertRepositoryApplyNotFound(t, "ConfigMap", dispatcherName, err)
-
-	_, err = e2eCluster.client.CoreV1().ConfigMaps(workflowNamespace).Get(ctx, "orders-created-work", metav1.GetOptions{})
-	assertRepositoryApplyNotFound(t, "ConfigMap", "orders-created-work", err)
-
-	_, err = e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, openCodeSecretName, metav1.GetOptions{})
-	assertRepositoryApplyNotFound(t, "Secret", openCodeSecretName, err)
+	assertRepositoryApplyEventuallyNotFound(t, ctx, "OctobaConfig "+identity.Identifier, func() error {
+		_, err := e2eCluster.dynamic.Resource(octobaConfigResource).Namespace(octobaNamespace).Get(ctx, identity.Identifier, metav1.GetOptions{})
+		return err
+	})
+	assertRepositoryApplyEventuallyNotFound(t, ctx, "ConfigMap orders-created-work", func() error {
+		_, err := e2eCluster.client.CoreV1().ConfigMaps(workflowNamespace).Get(ctx, "orders-created-work", metav1.GetOptions{})
+		return err
+	})
+	assertRepositoryApplyEventuallyNotFound(t, ctx, "Secret "+openCodeSecretName, func() error {
+		_, err := e2eCluster.client.CoreV1().Secrets(workflowNamespace).Get(ctx, openCodeSecretName, metav1.GetOptions{})
+		return err
+	})
 }
 
-func assertRepositoryApplyNotFound(t *testing.T, kind, name string, err error) {
+// Kubernetes garbage collects the generated resources after the OctobaConfig
+// leaves the cluster, so absence can lag the delete command.
+func assertRepositoryApplyEventuallyNotFound(t *testing.T, ctx context.Context, name string, get func() error) {
 	t.Helper()
 
-	if err == nil {
-		t.Errorf("%s %q still exists after delete", kind, name)
-		return
-	}
-	if !apierrors.IsNotFound(err) {
-		t.Errorf("get %s %q after delete: %v", kind, name, err)
+	err := wait.PollUntilContextTimeout(ctx, dispatchPollInterval, 30*time.Second, true, func(context.Context) (bool, error) {
+		err := get()
+		if apierrors.IsNotFound(err) {
+			return true, nil
+		}
+		return false, err
+	})
+	if err != nil {
+		t.Errorf("%s still exists after delete: %v", name, err)
 	}
 }
 
