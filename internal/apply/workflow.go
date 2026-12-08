@@ -238,9 +238,10 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 	if workflow.DeadLetter != nil {
 		attempts = workflow.DeadLetter.Attempts
 	}
+	command, args := workCommand(workflow)
 	data, _ := yaml.Marshal(WorkConfig{
-		Command:    workflow.Command,
-		Args:       workflow.Args,
+		Command:    command,
+		Args:       args,
 		Repos:      workflow.Repos,
 		Out:        workflow.Out,
 		DeadLetter: workflow.DeadLetter,
@@ -256,6 +257,18 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 		},
 		Data: map[string]string{WorkConfigMapKey: string(data)},
 	}
+}
+
+func workCommand(workflow *config.Workflow) ([]string, []string) {
+	if workflow.Prompt == "" {
+		return workflow.Command, workflow.Args
+	}
+
+	command := []string{"opencode", "run"}
+	if workflow.EffectiveModel == "" {
+		return command, []string{workflow.Prompt}
+	}
+	return command, []string{"--model", workflow.EffectiveModel, workflow.Prompt}
 }
 
 // RenderRoleBinding renders the dispatcher RoleBinding for a workflow namespace.

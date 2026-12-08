@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -458,6 +459,94 @@ workflows:
 	}
 	if work.Out[0].Subject != "review.created" || work.Out[0].Env != "REVIEW_PATH" || work.Out[0].File != "/tmp/review.json" || work.Out[0].Default != "{{body.review}}" {
 		t.Errorf("output = %+v", work.Out[0])
+	}
+}
+
+func TestRenderWorkConfigMapCommand(t *testing.T) {
+	tests := []struct {
+		name        string
+		contents    string
+		wantCommand []string
+		wantArgs    []string
+	}{
+		{
+			name: "root model",
+			contents: `
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`,
+			wantCommand: []string{"opencode", "run"},
+			wantArgs:    []string{"--model", "anthropic/claude-sonnet-5-5", "review the order"},
+		},
+		{
+			name: "workflow model overrides the root model",
+			contents: `
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    model: openai/gpt-5
+    prompt: review the order
+`,
+			wantCommand: []string{"opencode", "run"},
+			wantArgs:    []string{"--model", "openai/gpt-5", "review the order"},
+		},
+		{
+			name: "no model",
+			contents: `
+workflows:
+  orders.created:
+    prompt: review the order
+`,
+			wantCommand: []string{"opencode", "run"},
+			wantArgs:    []string{"review the order"},
+		},
+		{
+			name: "prompt keeps input mapping",
+			contents: `
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review order {{body.order.id}}
+`,
+			wantCommand: []string{"opencode", "run"},
+			wantArgs:    []string{"--model", "anthropic/claude-sonnet-5-5", "review order {{body.order.id}}"},
+		},
+		{
+			name: "command workflow is unchanged",
+			contents: `
+workflows:
+  orders.created:
+    command: [run, --mode, fast]
+    args: ["{{body.order}}"]
+`,
+			wantCommand: []string{"run", "--mode", "fast"},
+			wantArgs:    []string{"{{body.order}}"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+`+tt.contents)
+
+			configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Workflows["orders.created"], renderTestIdentity(), cfg.Name)
+			var work WorkConfig
+			if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
+				t.Fatalf("decode work ConfigMap: %v", err)
+			}
+
+			if !slices.Equal(work.Command, tt.wantCommand) {
+				t.Errorf("command = %v, want %v", work.Command, tt.wantCommand)
+			}
+			if !slices.Equal(work.Args, tt.wantArgs) {
+				t.Errorf("args = %v, want %v", work.Args, tt.wantArgs)
+			}
+		})
 	}
 }
 
