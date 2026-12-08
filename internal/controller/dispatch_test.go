@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -718,6 +719,298 @@ func TestDispatchRestartKeepsDeadlineFromSourceTimestamp(t *testing.T) {
 	}
 }
 
+func TestDispatchServiceNaksUnresolvedMessageWithBoundedBackoff(t *testing.T) {
+	server := startControllerNATS(t)
+	conn, err := nats.Connect(server.ClientURL())
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(conn.Close)
+
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  workflows,
+		Timeout:    time.Hour,
+		Clock:      dispatchTestClock{now: now},
+	}
+
+	for _, delivery := range []int{1, 2, 3, 5, 100} {
+		t.Run(strconv.Itoa(delivery), func(t *testing.T) {
+			message, replies := newDispatchReplyMessage(
+				t,
+				conn,
+				"orders.created",
+				42,
+				delivery,
+				now.Add(-time.Minute),
+			)
+			service.handleMessage(context.Background(), DispatchConfig(cfg), message)
+
+			response := nextDispatchReply(t, replies)
+			delay, err := dispatchNakDelay(response)
+			if err != nil {
+				t.Fatalf("reply %q: %v", response, err)
+			}
+			if want := dispatcher.NakDelay(delivery); delay != want {
+				t.Errorf("NAK delay = %s, want %s for delivery %d", delay, want, delivery)
+			}
+			if delay <= 0 || delay > time.Minute {
+				t.Errorf("NAK delay = %s, want a positive delay of at most one minute", delay)
+			}
+		})
+	}
+}
+
+func TestDispatchServiceAcknowledgesMessageAfterEveryWorkflowResolves(t *testing.T) {
+	server := startControllerNATS(t)
+	conn, err := nats.Connect(server.ClientURL())
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(conn.Close)
+
+	cfg := testConfig()
+	cfg.Spec.Workflows[1].Subjects = []string{"orders.created"}
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.created": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-manual"] = errors.New("create failed")
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service := &DispatchService{
+		StreamName: "octoba",
+		Workflows:  workflows,
+		Attempts:   5,
+		Timeout:    time.Hour,
+		Clock:      dispatchTestClock{now: now},
+	}
+
+	first, firstReplies := newDispatchReplyMessage(
+		t,
+		conn,
+		"orders.created",
+		42,
+		1,
+		now.Add(-time.Minute),
+	)
+	service.handleMessage(context.Background(), DispatchConfig(cfg), first)
+	firstResponse := nextDispatchReply(t, firstReplies)
+	if _, err := dispatchNakDelay(firstResponse); err != nil {
+		t.Fatalf("first reply = %q, want a NAK while a workflow is unresolved", firstResponse)
+	}
+
+	delete(workflows.failures, "orders-manual")
+	second, secondReplies := newDispatchReplyMessage(
+		t,
+		conn,
+		"orders.created",
+		42,
+		2,
+		now.Add(-time.Minute),
+	)
+	service.handleMessage(context.Background(), DispatchConfig(cfg), second)
+	if response := nextDispatchReply(t, secondReplies); response != "+ACK" {
+		t.Errorf("second reply = %q, want an acknowledgment after every workflow resolved", response)
+	}
+	if creates := workflows.createCount("orders-created"); creates != 1 {
+		t.Errorf("Workflow create calls = %d, want the resolved workflow to stay untouched", creates)
+	}
+	if creates := workflows.createCount("orders-manual"); creates != 2 {
+		t.Errorf("Workflow create calls = %d, want one failure and one retry", creates)
+	}
+}
+
+func TestDispatchServiceDoesNotAcknowledgeFailedDeadLetterBeforeDeadline(t *testing.T) {
+	server := startControllerNATS(t)
+	conn, err := nats.Connect(server.ClientURL())
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(conn.Close)
+
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	deadLetters := &dispatchTestDeadLetters{err: errors.New("publish failed")}
+	metrics := &dispatchTestMetrics{}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service := &DispatchService{
+		StreamName:  "octoba",
+		Workflows:   workflows,
+		DeadLetters: deadLetters,
+		Metrics:     metrics,
+		Attempts:    2,
+		Timeout:     time.Hour,
+		Clock:       dispatchTestClock{now: now},
+	}
+
+	first, firstReplies := newDispatchReplyMessage(
+		t,
+		conn,
+		"orders.created",
+		42,
+		2,
+		now.Add(-time.Minute),
+	)
+	service.handleMessage(context.Background(), DispatchConfig(cfg), first)
+	firstResponse := nextDispatchReply(t, firstReplies)
+	if _, err := dispatchNakDelay(firstResponse); err != nil {
+		t.Fatalf("first reply = %q, want a NAK after the dead-letter publish failed", firstResponse)
+	}
+	if len(deadLetters.published) != 0 {
+		t.Errorf("published %d dead letters after the failure, want none", len(deadLetters.published))
+	}
+	if len(metrics.deadLetterFailed) != 0 {
+		t.Errorf("dead-letter failed metrics = %v, want none before the deadline", metrics.deadLetterFailed)
+	}
+
+	deadLetters.err = nil
+	second, secondReplies := newDispatchReplyMessage(
+		t,
+		conn,
+		"orders.created",
+		42,
+		3,
+		now.Add(-time.Minute),
+	)
+	service.handleMessage(context.Background(), DispatchConfig(cfg), second)
+	if response := nextDispatchReply(t, secondReplies); response != "+ACK" {
+		t.Errorf("second reply = %q, want an acknowledgment after the publish retry", response)
+	}
+	if len(deadLetters.published) != 1 {
+		t.Errorf("published %d dead letters, want 1", len(deadLetters.published))
+	}
+	if creates := workflows.createCount("orders-created"); creates != 1 {
+		t.Errorf("Workflow create calls = %d, want none after the attempts ran out", creates)
+	}
+}
+
+func TestDispatchServiceAcknowledgesFailedDeadLetterAfterDeadline(t *testing.T) {
+	server := startControllerNATS(t)
+	conn, err := nats.Connect(server.ClientURL())
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(conn.Close)
+
+	cfg := testConfig()
+	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	workflows := newRecordingWorkflowCreator()
+	workflows.failures["orders-created"] = errors.New("create failed")
+	deadLetters := &dispatchTestDeadLetters{err: errors.New("publish failed")}
+	metrics := &dispatchTestMetrics{}
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	service := &DispatchService{
+		StreamName:  "octoba",
+		Workflows:   workflows,
+		DeadLetters: deadLetters,
+		Metrics:     metrics,
+		Attempts:    5,
+		Timeout:     time.Hour,
+		Clock:       dispatchTestClock{now: now},
+	}
+
+	message, replies := newDispatchReplyMessage(
+		t,
+		conn,
+		"orders.created",
+		42,
+		1,
+		now.Add(-2*time.Hour),
+	)
+	service.handleMessage(context.Background(), DispatchConfig(cfg), message)
+	if response := nextDispatchReply(t, replies); response != "+ACK" {
+		t.Errorf("reply = %q, want an acknowledgment at the deadline", response)
+	}
+	if len(deadLetters.published) != 0 {
+		t.Errorf("published %d dead letters, want the failed publish", len(deadLetters.published))
+	}
+	if !reflect.DeepEqual(metrics.deadLetterFailed, []string{"orders-created"}) {
+		t.Errorf("dead-letter failed metrics = %v, want [orders-created]", metrics.deadLetterFailed)
+	}
+}
+
+func newDispatchReplyMessage(
+	t *testing.T,
+	conn *nats.Conn,
+	subject string,
+	sequence uint64,
+	delivery int,
+	timestamp time.Time,
+) (*nats.Msg, *nats.Subscription) {
+	t.Helper()
+
+	reply := fmt.Sprintf(
+		"$JS.ACK.octoba.consumer.%d.%d.%d.%d.0",
+		delivery,
+		sequence,
+		delivery,
+		timestamp.UnixNano(),
+	)
+	subscription, err := conn.SubscribeSync(reply)
+	if err != nil {
+		t.Fatalf("subscribe to acknowledgment reply: %v", err)
+	}
+	if err := conn.Flush(); err != nil {
+		t.Fatalf("flush acknowledgment subscription: %v", err)
+	}
+	t.Cleanup(func() {
+		_ = subscription.Unsubscribe()
+	})
+
+	return &nats.Msg{
+		Subject: subject,
+		Reply:   reply,
+		Sub:     subscription,
+		Data:    []byte(`{"order":123}`),
+	}, subscription
+}
+
+func nextDispatchReply(t *testing.T, subscription *nats.Subscription) string {
+	t.Helper()
+
+	message, err := subscription.NextMsg(time.Second)
+	if err != nil {
+		t.Fatalf("read acknowledgment reply: %v", err)
+	}
+	return string(message.Data)
+}
+
+func dispatchNakDelay(response string) (time.Duration, error) {
+	const prefix = "-NAK "
+	if !strings.HasPrefix(response, prefix) {
+		return 0, fmt.Errorf("response %q is not a NAK", response)
+	}
+
+	var payload struct {
+		Delay int64 `json:"delay"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(response, prefix)), &payload); err != nil {
+		return 0, fmt.Errorf("decode NAK delay: %w", err)
+	}
+	return time.Duration(payload.Delay), nil
+}
+
 func countWorkflowCreates(client *dynamicfake.FakeDynamicClient) int {
 	creates := 0
 	for _, action := range client.Actions() {
@@ -1123,12 +1416,16 @@ func (c dispatchTestClock) Now() time.Time {
 
 type dispatchTestDeadLetters struct {
 	published []dispatcher.DispatchDeadLetter
+	err       error
 }
 
 func (p *dispatchTestDeadLetters) PublishDispatchDeadLetter(
 	_ context.Context,
 	deadLetter dispatcher.DispatchDeadLetter,
 ) error {
+	if p.err != nil {
+		return p.err
+	}
 	p.published = append(p.published, deadLetter)
 	return nil
 }
