@@ -486,6 +486,96 @@ func TestDispatchMessageAttemptsExhaustedAbandonsWorkflowWithoutDeadLetter(t *te
 	}
 }
 
+func TestDispatchMessageTerminalResolutionHandlesEveryUnresolvedWorkflow(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name        string
+		delivery    int
+		timestamp   time.Time
+		wantAttempt int
+	}{
+		{
+			name:        "attempts exhausted",
+			delivery:    3,
+			timestamp:   now.Add(-time.Minute),
+			wantAttempt: 2,
+		},
+		{
+			name:        "deadline passed",
+			delivery:    1,
+			timestamp:   now.Add(-2 * time.Hour),
+			wantAttempt: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Spec.Workflows[1].Subjects = []string{"orders.created"}
+			cfg.Spec.Workflows[1].DeadLetter = nil
+			cfg.Status.Patterns = subjects.Sequences{
+				"orders-created": {"orders.created": 10},
+				"orders-manual":  {"orders.created": 10},
+			}
+			workflows := newRecordingWorkflowCreator()
+			workflows.failures["orders-created"] = errors.New("create failed")
+			workflows.failures["orders-manual"] = errors.New("create failed")
+			deadLetters := &dispatchTestDeadLetters{}
+			metrics := &dispatchTestMetrics{}
+			service := &DispatchService{
+				StreamName:  "octoba",
+				Workflows:   workflows,
+				DeadLetters: deadLetters,
+				Metrics:     metrics,
+				Attempts:    2,
+				Timeout:     time.Hour,
+				Clock:       dispatchTestClock{now: now},
+			}
+
+			result, err := service.dispatchMessage(context.Background(), DispatchConfig(cfg), dispatcher.Message{
+				Subject:   "orders.created",
+				Sequence:  42,
+				Timestamp: tc.timestamp,
+				Delivery:  tc.delivery,
+			})
+			if err != nil {
+				t.Fatalf("dispatchMessage() error = %v", err)
+			}
+			if !result.Acknowledged {
+				t.Error("message was not acknowledged after every workflow resolved")
+			}
+			if !reflect.DeepEqual(result.Matched, []string{"orders-created", "orders-manual"}) {
+				t.Errorf("matched = %v, want both workflows", result.Matched)
+			}
+			if !reflect.DeepEqual(result.DeadLettered, []string{"orders-created"}) {
+				t.Errorf("dead-lettered = %v, want [orders-created]", result.DeadLettered)
+			}
+			if !reflect.DeepEqual(result.Abandoned, []string{"orders-manual"}) {
+				t.Errorf("abandoned = %v, want [orders-manual]", result.Abandoned)
+			}
+			if !reflect.DeepEqual(result.Resolved, []string{"orders-created", "orders-manual"}) {
+				t.Errorf("resolved = %v, want both workflows", result.Resolved)
+			}
+			if len(deadLetters.published) != 1 {
+				t.Fatalf("published %d dead letters, want 1", len(deadLetters.published))
+			}
+			deadLetter := deadLetters.published[0]
+			if deadLetter.Workflow != "orders-created" || deadLetter.Attempt != tc.wantAttempt {
+				t.Errorf("dead letter = %+v, want orders-created at attempt %d", deadLetter, tc.wantAttempt)
+			}
+			if !reflect.DeepEqual(metrics.abandoned, []string{"orders-manual"}) {
+				t.Errorf("abandoned metrics = %v, want [orders-manual]", metrics.abandoned)
+			}
+			if len(metrics.deadLetterFailed) != 0 {
+				t.Errorf("dead-letter failed metrics = %v, want none", metrics.deadLetterFailed)
+			}
+			if creates := workflows.createCount("orders-created") + workflows.createCount("orders-manual"); creates != 0 {
+				t.Errorf("Workflow create calls = %d, want none after terminal resolution", creates)
+			}
+		})
+	}
+}
+
 func TestDispatchMessageTimeoutStopsCreatingWorkflows(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
