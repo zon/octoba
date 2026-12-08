@@ -19,7 +19,6 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/bootstrap"
 	"go.yaml.in/yaml/v3"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -189,6 +188,7 @@ func newTestNamespace(t *testing.T, ctx context.Context) string {
 		_ = e2eCluster.client.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{})
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, bootstrap.ClusterRoleName, metav1.DeleteOptions{})
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, bootstrap.WorkflowClusterRoleName, metav1.DeleteOptions{})
+		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, chartControllerName, metav1.DeleteOptions{})
 	})
 	return namespace
 }
@@ -579,15 +579,52 @@ func createUnmanagedConfigMap(t *testing.T, ctx context.Context, namespace strin
 	return created
 }
 
-func assertSharedResources(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
+func assertControllerResources(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
 	t.Helper()
 
 	assertClusterConfigMap(t, ctx, expectation)
-	assertDeployment(t, ctx, expectation)
-	assertServiceAccount(t, ctx, expectation)
-	assertClusterRole(t, ctx)
+	assertControllerDeployment(t, ctx, expectation)
+	assertControllerAccess(t, ctx, expectation)
 	assertWorkflowClusterRole(t, ctx)
-	assertRoleBinding(t, ctx, expectation)
+}
+
+func assertControllerDeployment(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
+	t.Helper()
+
+	deployment, err := e2eCluster.client.AppsV1().Deployments(expectation.namespace).Get(ctx, chartControllerName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get controller Deployment: %v", err)
+	}
+	assertLabels(t, deployment.Labels)
+	if deployment.Spec.Template.Spec.ServiceAccountName != chartControllerName {
+		t.Errorf("Deployment service account = %q, want %q", deployment.Spec.Template.Spec.ServiceAccountName, chartControllerName)
+	}
+	if len(deployment.Spec.Template.Spec.Containers) != 1 {
+		t.Fatalf("got %d containers, want 1", len(deployment.Spec.Template.Spec.Containers))
+	}
+	container := deployment.Spec.Template.Spec.Containers[0]
+	if container.Image != expectation.image {
+		t.Errorf("container image = %q, want %q", container.Image, expectation.image)
+	}
+	if strings.Join(container.Command, " ") != "octoba controller" {
+		t.Errorf("container command = %v, want [octoba controller]", container.Command)
+	}
+}
+
+func assertControllerAccess(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
+	t.Helper()
+
+	if _, err := e2eCluster.client.CoreV1().ServiceAccounts(expectation.namespace).Get(ctx, chartControllerName, metav1.GetOptions{}); err != nil {
+		t.Fatalf("get controller ServiceAccount: %v", err)
+	}
+	clusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, chartControllerName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get controller ClusterRole: %v", err)
+	}
+	assertRule(t, clusterRole.Rules, "octoba.io", "octobaconfigs", []string{"get", "list", "watch", "update", "patch"})
+	assertRule(t, clusterRole.Rules, "argoproj.io", "workflowtemplates", []string{"create", "update", "delete"})
+	assertRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
+	assertRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
 }
 
 func assertClusterConfigMap(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
@@ -632,78 +669,6 @@ func assertClusterConfigMap(t *testing.T, ctx context.Context, expectation expec
 	}
 }
 
-func assertDeployment(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
-	t.Helper()
-
-	deployment, err := e2eCluster.client.AppsV1().Deployments(expectation.namespace).Get(ctx, bootstrap.DeploymentName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher Deployment: %v", err)
-	}
-	assertLabels(t, deployment.Labels)
-	if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 1 {
-		t.Errorf("Deployment replicas = %v, want 1", deployment.Spec.Replicas)
-	}
-	if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
-		t.Errorf("Deployment strategy = %q, want %q", deployment.Spec.Strategy.Type, appsv1.RecreateDeploymentStrategyType)
-	}
-	if deployment.Spec.Template.Spec.ServiceAccountName != bootstrap.ServiceAccountName {
-		t.Errorf("Deployment service account = %q, want %q", deployment.Spec.Template.Spec.ServiceAccountName, bootstrap.ServiceAccountName)
-	}
-	if len(deployment.Spec.Template.Spec.Containers) != 1 {
-		t.Fatalf("got %d containers, want 1", len(deployment.Spec.Template.Spec.Containers))
-	}
-
-	container := deployment.Spec.Template.Spec.Containers[0]
-	if container.Image != expectation.image {
-		t.Errorf("container image = %q, want %q", container.Image, expectation.image)
-	}
-	if strings.Join(container.Command, " ") != "octoba dispatcher" {
-		t.Errorf("container command = %v, want [octoba dispatcher]", container.Command)
-	}
-
-	environment := make(map[string]string, len(container.Env))
-	for _, value := range container.Env {
-		environment[value.Name] = value.Value
-	}
-	for name, want := range map[string]string{
-		bootstrap.EnvNATSURL:          expectation.natsURL,
-		bootstrap.EnvNATSSecret:       expectation.natsSecret,
-		bootstrap.EnvNATSAuth:         expectation.auth,
-		bootstrap.EnvNATSTLS:          "false",
-		bootstrap.EnvNATSStream:       expectation.stream,
-		bootstrap.EnvNATSMaxPayload:   expectation.payload,
-		bootstrap.EnvDispatchAttempts: fmt.Sprint(expectation.attempts),
-		bootstrap.EnvDispatchTimeout:  expectation.dispatchTimeout,
-		bootstrap.EnvWorkflowTTL:      expectation.workflowTTL,
-	} {
-		if got := environment[name]; got != want {
-			t.Errorf("%s = %q, want %q", name, got, want)
-		}
-	}
-}
-
-func assertServiceAccount(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
-	t.Helper()
-
-	serviceAccount, err := e2eCluster.client.CoreV1().ServiceAccounts(expectation.namespace).Get(ctx, bootstrap.ServiceAccountName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher ServiceAccount: %v", err)
-	}
-	assertLabels(t, serviceAccount.Labels)
-}
-
-func assertClusterRole(t *testing.T, ctx context.Context) {
-	t.Helper()
-
-	clusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, bootstrap.ClusterRoleName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher ClusterRole: %v", err)
-	}
-	assertLabels(t, clusterRole.Labels)
-	assertRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
-	assertRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
-}
-
 func assertWorkflowClusterRole(t *testing.T, ctx context.Context) {
 	t.Helper()
 
@@ -713,26 +678,6 @@ func assertWorkflowClusterRole(t *testing.T, ctx context.Context) {
 	}
 	assertLabels(t, clusterRole.Labels)
 	assertRule(t, clusterRole.Rules, "argoproj.io", "workflowtaskresults", []string{"create", "patch"})
-}
-
-func assertRoleBinding(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
-	t.Helper()
-
-	roleBinding, err := e2eCluster.client.RbacV1().RoleBindings(expectation.namespace).Get(ctx, bootstrap.RoleBindingName, metav1.GetOptions{})
-	if err != nil {
-		t.Fatalf("get dispatcher RoleBinding: %v", err)
-	}
-	assertLabels(t, roleBinding.Labels)
-	if roleBinding.RoleRef.Kind != "ClusterRole" || roleBinding.RoleRef.Name != bootstrap.ClusterRoleName {
-		t.Errorf("RoleRef = %+v, want ClusterRole %q", roleBinding.RoleRef, bootstrap.ClusterRoleName)
-	}
-	if len(roleBinding.Subjects) != 1 {
-		t.Fatalf("RoleBinding subjects = %+v, want one dispatcher ServiceAccount", roleBinding.Subjects)
-	}
-	subject := roleBinding.Subjects[0]
-	if subject.Kind != rbacv1.ServiceAccountKind || subject.Name != bootstrap.ServiceAccountName || subject.Namespace != expectation.namespace {
-		t.Errorf("RoleBinding subject = %+v, want %s/%s", subject, expectation.namespace, bootstrap.ServiceAccountName)
-	}
 }
 
 func assertUnmanagedConfigMap(t *testing.T, ctx context.Context, configMap *corev1.ConfigMap) {
