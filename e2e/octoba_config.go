@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zon/octoba/internal/apply"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -27,6 +28,7 @@ func waitForOctobaConfigStatus(
 	timeout time.Duration,
 ) (apply.OctobaConfigStatus, error) {
 	var status apply.OctobaConfigStatus
+	var last error
 	err := wait.PollUntilContextTimeout(ctx, dispatchPollInterval, timeout, true, func(ctx context.Context) (bool, error) {
 		config, err := client.Resource(octobaConfigResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
@@ -37,20 +39,58 @@ func waitForOctobaConfigStatus(
 		}
 		current, err := octobaConfigStatus(config)
 		if err != nil {
-			return false, err
+			last = err
+			return false, nil
 		}
 		status = current
 		return status.Consumer != "" && status.Epoch != "" && status.Resume > 0 && len(status.Patterns) > 0, nil
 	})
 	if err != nil {
+		if last != nil {
+			return apply.OctobaConfigStatus{}, fmt.Errorf(
+				"wait for OctobaConfig %q status in namespace %q: %w (last decode error: %v)",
+				name,
+				namespace,
+				err,
+				last,
+			)
+		}
 		return apply.OctobaConfigStatus{}, fmt.Errorf(
-			"wait for OctobaConfig %q status in namespace %q: %w",
+			"wait for OctobaConfig %q status in namespace %q: %w (last status: consumer %q, epoch %q, resume %d, patterns %v)",
 			name,
 			namespace,
 			err,
+			status.Consumer,
+			status.Epoch,
+			status.Resume,
+			status.Patterns,
 		)
 	}
 	return status, nil
+}
+
+// dumpControllerLogs writes the controller pod logs so a failed wait shows why
+// the controller did not finish reconciling.
+func dumpControllerLogs(t *testing.T, ctx context.Context, namespace string) {
+	t.Helper()
+
+	pods, err := e2eCluster.client.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: "app.kubernetes.io/component=controller",
+	})
+	if err != nil {
+		t.Logf("list controller pods in namespace %q: %v", namespace, err)
+		return
+	}
+	for _, pod := range pods.Items {
+		logs, err := e2eCluster.client.CoreV1().Pods(namespace).
+			GetLogs(pod.Name, &corev1.PodLogOptions{}).
+			DoRaw(ctx)
+		if err != nil {
+			t.Logf("read logs of controller pod %q: %v", pod.Name, err)
+			continue
+		}
+		t.Logf("controller pod %q logs:\n%s", pod.Name, logs)
+	}
 }
 
 func octobaConfigStatus(config *unstructured.Unstructured) (apply.OctobaConfigStatus, error) {

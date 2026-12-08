@@ -73,11 +73,12 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 	initialStatus, err := waitForOctobaConfigStatus(
 		ctx,
 		e2eCluster.dynamic,
-		octobaNamespace,
+		workflowNamespace,
 		identity.Identifier,
 		dispatchWorkflowTimeout,
 	)
 	if err != nil {
+		dumpControllerLogs(t, ctx, octobaNamespace)
 		t.Fatalf("wait for initial OctobaConfig status: %v", err)
 	}
 	consumerName := initialStatus.Consumer
@@ -124,11 +125,12 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 	reappliedStatus, err := waitForOctobaConfigStatus(
 		ctx,
 		e2eCluster.dynamic,
-		octobaNamespace,
+		workflowNamespace,
 		identity.Identifier,
 		dispatchWorkflowTimeout,
 	)
 	if err != nil {
+		dumpControllerLogs(t, ctx, octobaNamespace)
 		t.Fatalf("wait for re-applied OctobaConfig status: %v", err)
 	}
 	if _, err := waitForConsumer(ctx, jetstream, stream, reappliedStatus.Consumer, dispatchWorkflowTimeout); err != nil {
@@ -190,7 +192,7 @@ func TestDeleteAndReplayOnKind(t *testing.T) {
 	recreatedStatus, err := waitForOctobaConfigStatus(
 		ctx,
 		e2eCluster.dynamic,
-		octobaNamespace,
+		workflowNamespace,
 		identity.Identifier,
 		dispatchWorkflowTimeout,
 	)
