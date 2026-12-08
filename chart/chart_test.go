@@ -153,6 +153,93 @@ func TestRenderSharedResources(t *testing.T) {
 	assertChartLabels(t, resources)
 }
 
+func TestRenderControllerResources(t *testing.T) {
+	resources := render(t, baseValues("shop", "billing", "shop"))
+
+	deployment := deployment(t, resources, releaseNamespace, "controller")
+	if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 1 {
+		t.Errorf("controller replicas = %v, want 1", deployment.Spec.Replicas)
+	}
+	if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
+		t.Errorf("controller strategy = %q, want Recreate", deployment.Spec.Strategy.Type)
+	}
+	if deployment.Spec.Template.Spec.ServiceAccountName != "controller" {
+		t.Errorf("serviceAccountName = %q, want controller", deployment.Spec.Template.Spec.ServiceAccountName)
+	}
+	container := deployment.Spec.Template.Spec.Containers[0]
+	if got := container.Image; got != "ghcr.io/zon/octoba:1.2.3" {
+		t.Errorf("image = %q, want ghcr.io/zon/octoba:1.2.3", got)
+	}
+	if len(container.Command) != 2 || container.Command[0] != "octoba" || container.Command[1] != "controller" {
+		t.Errorf("command = %v, want [octoba controller]", container.Command)
+	}
+	wantEnv := map[string]string{
+		"NATS_URL":          "nats://nats.octoba.svc:4222",
+		"NATS_SECRET":       "nats",
+		"NATS_AUTH":         "basic",
+		"NATS_TLS":          "false",
+		"NATS_STREAM":       "octoba",
+		"NATS_MAX_PAYLOAD":  "1M",
+		"DISPATCH_ATTEMPTS": "5",
+		"DISPATCH_TIMEOUT":  "1h",
+		"WORKFLOW_TTL":      "168h",
+	}
+	if got := envMap(container.Env); !equalStringMap(got, wantEnv) {
+		t.Errorf("environment = %v, want %v", got, wantEnv)
+	}
+	if !hasVolumeMount(container.VolumeMounts, "nats", "/etc/octoba/nats") {
+		t.Errorf("missing NATS Secret mount: %v", container.VolumeMounts)
+	}
+	if !hasVolume(deployment.Spec.Template.Spec.Volumes, "nats", "nats") {
+		t.Errorf("missing NATS Secret volume: %v", deployment.Spec.Template.Spec.Volumes)
+	}
+
+	serviceAccount := serviceAccount(t, resources, releaseNamespace, "controller")
+	if serviceAccount.Name != "controller" {
+		t.Errorf("service account = %q, want controller", serviceAccount.Name)
+	}
+
+	binding := roleBinding(t, resources, releaseNamespace, "controller")
+	if binding.RoleRef.Name != "controller" || binding.RoleRef.Kind != "ClusterRole" {
+		t.Errorf("roleRef = %+v, want controller ClusterRole", binding.RoleRef)
+	}
+	if len(binding.Subjects) != 1 || binding.Subjects[0].Name != "controller" || binding.Subjects[0].Namespace != releaseNamespace {
+		t.Errorf("subjects = %+v, want controller in %s", binding.Subjects, releaseNamespace)
+	}
+
+	controllerRole := clusterRole(t, resources, "controller")
+	for _, rule := range []struct {
+		apiGroup string
+		resource string
+		verbs    []string
+	}{
+		{"octoba.io", "octobaconfigs", []string{"get", "list", "watch"}},
+		{"octoba.io", "octobaconfigs/status", []string{"update"}},
+		{"argoproj.io", "workflowtemplates", []string{"create", "get", "update", "delete"}},
+		{"argoproj.io", "workflows", []string{"create", "get"}},
+		{"", "configmaps", []string{"get", "list", "watch", "create", "update", "delete"}},
+		{"", "secrets", []string{"get", "list", "watch", "create", "update", "delete"}},
+		{"coordination.k8s.io", "leases", []string{"get", "create", "update", "delete"}},
+	} {
+		if !hasPolicyRule(controllerRole.Rules, rule.apiGroup, rule.resource, rule.verbs) {
+			t.Errorf("controller ClusterRole missing %s %s %v: %+v", rule.apiGroup, rule.resource, rule.verbs, controllerRole.Rules)
+		}
+	}
+
+	for _, namespace := range []string{"shop", "billing"} {
+		binding := roleBinding(t, resources, namespace, "controller")
+		if binding.RoleRef.Name != "controller" || binding.RoleRef.Kind != "ClusterRole" || binding.RoleRef.APIGroup != rbacv1.GroupName {
+			t.Errorf("%s controller roleRef = %+v", namespace, binding.RoleRef)
+		}
+		if len(binding.Subjects) != 1 || binding.Subjects[0].Kind != rbacv1.ServiceAccountKind || binding.Subjects[0].Name != "controller" || binding.Subjects[0].Namespace != releaseNamespace {
+			t.Errorf("%s controller subjects = %+v, want controller in %s", namespace, binding.Subjects, releaseNamespace)
+		}
+	}
+	if got := count(resources, "RoleBinding", "controller"); got != 3 {
+		t.Errorf("controller RoleBindings = %d, want 3 (release and two unique repo namespaces)", got)
+	}
+}
+
 func TestRenderRepoResources(t *testing.T) {
 	resources := render(t, baseValues("shop", "billing", "shop"))
 
