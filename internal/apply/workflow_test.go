@@ -41,6 +41,7 @@ workflows:
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
+		false,
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
@@ -148,6 +149,7 @@ workflows:
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
+		false,
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
@@ -194,6 +196,7 @@ workflows:
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
+		false,
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
@@ -205,6 +208,85 @@ workflows:
 	}
 	if !hasMount(step.Container, "git", "/etc/octoba/git") {
 		t.Errorf("work container mounts = %v, want the git Secret at /etc/octoba/git", step.Container.VolumeMounts)
+	}
+}
+
+func TestRenderWorkflowResourcesMountsOpenCode(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+  orders.shipped:
+    command: [ship]
+`)
+
+	resources, err := RenderWorkflowResources(
+		cfg,
+		renderTestIdentity(),
+		renderTestClusterConfig(),
+	)
+	if err != nil {
+		t.Fatalf("RenderWorkflowResources() error = %v", err)
+	}
+
+	secretName := RenderOpenCodeSecretName(renderTestIdentity().Identifier, cfg.Name)
+	for _, template := range resources.WorkflowTemplates {
+		step := template.Spec.Templates[0]
+		volume := findSecretVolume(step.Volumes, secretName)
+		if volume == nil {
+			t.Fatalf("WorkflowTemplate %q volumes = %v, want the OpenCode Secret %q", template.Name, step.Volumes, secretName)
+		}
+
+		mount := findMount(step.Container, "/etc/opencode/opencode.json")
+		if mount == nil {
+			t.Fatalf("WorkflowTemplate %q mounts = %v, want the OpenCode Secret", template.Name, step.Container.VolumeMounts)
+		}
+		if mount.Name != volume.Name {
+			t.Errorf("mount name = %q, want the OpenCode volume name %q", mount.Name, volume.Name)
+		}
+		if mount.SubPath != OpenCodeConfigKey {
+			t.Errorf("mount subPath = %q, want %q", mount.SubPath, OpenCodeConfigKey)
+		}
+		if !mount.ReadOnly {
+			t.Errorf("mount %+v is not read-only", mount)
+		}
+	}
+}
+
+func TestRenderWorkflowResourcesOmitsOpenCodeWithoutModel(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+workflows:
+  orders.created:
+    prompt: review the order
+  orders.shipped:
+    command: [ship]
+`)
+
+	resources, err := RenderWorkflowResources(
+		cfg,
+		renderTestIdentity(),
+		renderTestClusterConfig(),
+	)
+	if err != nil {
+		t.Fatalf("RenderWorkflowResources() error = %v", err)
+	}
+
+	secretName := RenderOpenCodeSecretName(renderTestIdentity().Identifier, cfg.Name)
+	for _, template := range resources.WorkflowTemplates {
+		step := template.Spec.Templates[0]
+		if findSecretVolume(step.Volumes, secretName) != nil {
+			t.Errorf("WorkflowTemplate %q volumes = %v, want no OpenCode Secret", template.Name, step.Volumes)
+		}
+		if findMount(step.Container, "/etc/opencode/opencode.json") != nil {
+			t.Errorf("WorkflowTemplate %q mounts = %v, want no OpenCode mount", template.Name, step.Container.VolumeMounts)
+		}
 	}
 }
 
@@ -231,6 +313,7 @@ workflows:
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
+		false,
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
@@ -286,10 +369,12 @@ func TestRenderWorkflowTemplateUsesUniqueSecretVolumeNames(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
+model: anthropic/claude-sonnet-5-5
 secrets:
   - name: work
   - name: nats
   - name: git
+  - name: opencode
   - name: orders.token
   - name: orders-token
   - name: `+longPrefix+`x
@@ -305,6 +390,7 @@ workflows:
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
+		true,
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowTemplate() error = %v", err)
@@ -312,7 +398,7 @@ workflows:
 
 	step := template.Spec.Templates[0]
 	builtin := map[string]bool{
-		"work": true, "nats": true, "git": true,
+		"work": true, "nats": true, "git": true, "opencode": true,
 		"inputs": true, "outputs": true, "workspace": true,
 	}
 	names := make(map[string]string)
@@ -351,6 +437,7 @@ workflows:
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
+		false,
 	)
 	if err != nil {
 		t.Fatalf("RenderWorkflowTemplate() error = %v", err)

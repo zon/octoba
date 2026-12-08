@@ -35,6 +35,9 @@ const (
 	// WorkConfigMapKey holds the work settings in a work ConfigMap.
 	WorkConfigMapKey = "work.yaml"
 
+	openCodeVolumeName = "opencode"
+	openCodeMountPath  = "/etc/opencode/opencode.json"
+
 	// WorkflowTemplateAPIVersion is the Argo Workflows API version.
 	WorkflowTemplateAPIVersion = "argoproj.io/v1alpha1"
 	// WorkflowTemplateKind is the Argo Workflows template kind.
@@ -160,9 +163,10 @@ func RenderWorkflowResources(
 	}
 
 	resources := &WorkflowResources{}
+	openCode := hasEffectiveModel(cfg)
 
 	for _, workflow := range sortedWorkflows(cfg) {
-		template, err := RenderWorkflowTemplate(cfg.Namespace, workflow, identity, cfg.Name, cluster)
+		template, err := RenderWorkflowTemplate(cfg.Namespace, workflow, identity, cfg.Name, cluster, openCode)
 		if err != nil {
 			return nil, fmt.Errorf("%s: workflow %q: %w", cfg.File, workflow.Name, err)
 		}
@@ -180,6 +184,7 @@ func RenderWorkflowTemplate(
 	identity repository.Identity,
 	configName string,
 	cluster *ClusterConfig,
+	openCode ...bool,
 ) (*WorkflowTemplate, error) {
 	if workflow == nil {
 		return nil, fmt.Errorf("workflow is nil")
@@ -194,6 +199,10 @@ func RenderWorkflowTemplate(
 	secretName := NATSSecretName
 	hasRepos := len(workflow.Repos) > 0
 	secrets := workflowSecretMounts(workflow.Secrets)
+	openCodeSecret := ""
+	if len(openCode) > 0 && openCode[0] {
+		openCodeSecret = RenderOpenCodeSecretName(identity.Identifier, configName)
+	}
 
 	template := &WorkflowTemplate{
 		TypeMeta: metav1.TypeMeta{
@@ -221,8 +230,8 @@ func RenderWorkflowTemplate(
 					RetryPolicy: "OnFailure",
 					Expression:  "asInt(lastRetry.exitCode) != 3",
 				},
-				Container: workContainer(workflow, cluster, secretName, hasRepos, secrets),
-				Volumes:   workVolumes(workName, secretName, hasRepos, secrets),
+				Container: workContainer(workflow, cluster, secretName, hasRepos, secrets, openCodeSecret),
+				Volumes:   workVolumes(workName, secretName, hasRepos, secrets, openCodeSecret),
 			}},
 		},
 	}
@@ -401,6 +410,15 @@ func shortNameHash(value string) string {
 	return hex.EncodeToString(sum[:])[:nameHashLength]
 }
 
+func hasEffectiveModel(cfg *config.Config) bool {
+	for _, workflow := range sortedWorkflows(cfg) {
+		if workflow.EffectiveModel != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func sortedWorkflows(cfg *config.Config) []*config.Workflow {
 	names := make([]string, 0, len(cfg.Workflows))
 	for pattern := range cfg.Workflows {
@@ -456,7 +474,7 @@ func retryLimit(deadLetter *config.DeadLetter) *intstr.IntOrString {
 	return &value
 }
 
-func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName string, git bool, secrets []workflowSecretMount) *corev1.Container {
+func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName string, git bool, secrets []workflowSecretMount, openCodeSecret string) *corev1.Container {
 	mounts := []corev1.VolumeMount{
 		{Name: "work", MountPath: "/etc/octoba/work.yaml", SubPath: WorkConfigMapKey, ReadOnly: true},
 		{Name: "nats", MountPath: "/etc/octoba/nats", ReadOnly: true},
@@ -466,6 +484,14 @@ func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName
 	}
 	if git {
 		mounts = append(mounts, corev1.VolumeMount{Name: "git", MountPath: "/etc/octoba/git", ReadOnly: true})
+	}
+	if openCodeSecret != "" {
+		mounts = append(mounts, corev1.VolumeMount{
+			Name:      openCodeVolumeName,
+			MountPath: openCodeMountPath,
+			SubPath:   OpenCodeConfigKey,
+			ReadOnly:  true,
+		})
 	}
 	for _, secret := range secrets {
 		mounts = append(mounts, corev1.VolumeMount{
@@ -486,7 +512,7 @@ func workContainer(workflow *config.Workflow, cluster *ClusterConfig, secretName
 	}
 }
 
-func workVolumes(workName, secretName string, git bool, secrets []workflowSecretMount) []corev1.Volume {
+func workVolumes(workName, secretName string, git bool, secrets []workflowSecretMount, openCodeSecret string) []corev1.Volume {
 	volumes := []corev1.Volume{
 		{
 			Name: "work",
@@ -529,6 +555,14 @@ func workVolumes(workName, secretName string, git bool, secrets []workflowSecret
 			},
 		})
 	}
+	if openCodeSecret != "" {
+		volumes = append(volumes, corev1.Volume{
+			Name: openCodeVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{SecretName: openCodeSecret},
+			},
+		})
+	}
 	for _, secret := range secrets {
 		volumes = append(volumes, corev1.Volume{
 			Name: secret.volumeName,
@@ -547,7 +581,7 @@ type workflowSecretMount struct {
 	key         string
 }
 
-var workVolumeNames = []string{"work", "nats", "git", "inputs", "outputs", "workspace"}
+var workVolumeNames = []string{"work", "nats", "git", openCodeVolumeName, "inputs", "outputs", "workspace"}
 
 func workflowSecretMounts(secrets []config.Secret) []workflowSecretMount {
 	used := make(map[string]struct{}, len(workVolumeNames)+len(secrets))
