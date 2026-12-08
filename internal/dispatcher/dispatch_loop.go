@@ -66,7 +66,7 @@ func (r *Reconciler) dispatchLoop(
 			if ctx.Err() != nil {
 				return
 			}
-			if errors.Is(err, nats.ErrTimeout) {
+			if errors.Is(err, nats.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) {
 				continue
 			}
 			r.logf("dispatcher: consumer %q: fetch: %v", consumer, err)
