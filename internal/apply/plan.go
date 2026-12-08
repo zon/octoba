@@ -37,9 +37,11 @@ const (
 
 // ConfigResources are the rendered resources for one config file.
 type ConfigResources struct {
-	Config     *config.Config
-	Workflows  *WorkflowResources
-	Dispatcher *corev1.ConfigMap
+	Config         *config.Config
+	Workflows      *WorkflowResources
+	Dispatcher     *corev1.ConfigMap
+	OpenCodeSecret *corev1.Secret
+	OpenCodeKeys   map[string][]byte
 }
 
 // ExistingResources are the cluster resources apply found for the repository.
@@ -91,6 +93,7 @@ func BuildPlan(identity repository.Identity, rendered []*ConfigResources, existi
 	generated := make(map[resourceKey]struct{})
 	configNames := make(map[string]struct{}, len(rendered))
 	configs := make([]*config.Config, 0, len(rendered))
+	var secretOperations []Operation
 	var workflowOperations []Operation
 	var dispatcherOperations []Operation
 
@@ -101,6 +104,14 @@ func BuildPlan(identity repository.Identity, rendered []*ConfigResources, existi
 		cfg := item.Config
 		configNames[cfg.Name] = struct{}{}
 		configs = append(configs, cfg)
+
+		if item.OpenCodeSecret != nil {
+			operation, err := planResource(secretResource(item.OpenCodeSecret), index, identity, cfg.Name, generated)
+			if err != nil {
+				return nil, err
+			}
+			secretOperations = append(secretOperations, operation)
+		}
 
 		workflowResources, err := plannedWorkflowResources(item.Workflows)
 		if err != nil {
@@ -127,7 +138,7 @@ func BuildPlan(identity repository.Identity, rendered []*ConfigResources, existi
 
 	deleteOperations := planDeletions(index, identity, configNames, generated)
 
-	operations := make([]Operation, 0, 1+len(workflowOperations)+len(dispatcherOperations)+len(deleteOperations))
+	operations := make([]Operation, 0, 1+len(secretOperations)+len(workflowOperations)+len(dispatcherOperations)+len(deleteOperations))
 	if required := StreamSubjects(&config.Set{Configs: configs}); len(required) > 0 {
 		operations = append(operations, Operation{
 			Action:   ActionAddStreamSubjects,
@@ -135,6 +146,7 @@ func BuildPlan(identity repository.Identity, rendered []*ConfigResources, existi
 			Subjects: required,
 		})
 	}
+	operations = append(operations, sortedOperations(secretOperations)...)
 	operations = append(operations, sortedOperations(workflowOperations)...)
 	operations = append(operations, sortedOperations(dispatcherOperations)...)
 	operations = append(operations, sortedOperations(deleteOperations)...)

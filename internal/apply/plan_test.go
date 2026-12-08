@@ -338,6 +338,26 @@ func renderApplyConfigResources(t *testing.T, cfg *config.Config) *ConfigResourc
 	return &ConfigResources{Config: cfg, Workflows: workflows, Dispatcher: dispatcher}
 }
 
+func renderApplyConfigResourcesWithOpenCode(t *testing.T, cfg *config.Config, keys map[string][]byte) *ConfigResources {
+	t.Helper()
+
+	rendered := renderApplyConfigResources(t, cfg)
+	providers := OpenCodeProviders(cfg)
+	if len(providers) == 0 {
+		return rendered
+	}
+	resolved, err := ResolveOpenCodeKeys(providers, nil, keys)
+	if err != nil {
+		t.Fatalf("ResolveOpenCodeKeys() error = %v", err)
+	}
+	secret, err := RenderOpenCodeSecret(cfg, renderTestIdentity(), resolved)
+	if err != nil {
+		t.Fatalf("RenderOpenCodeSecret() error = %v", err)
+	}
+	rendered.OpenCodeSecret = secret
+	return rendered
+}
+
 func existingApplyResources(rendered ...*ConfigResources) ExistingResources {
 	var existing ExistingResources
 	for _, item := range rendered {
@@ -346,6 +366,9 @@ func existingApplyResources(rendered ...*ConfigResources) ExistingResources {
 		existing.ConfigMaps = append(existing.ConfigMaps, item.Dispatcher)
 		existing.RoleBindings = append(existing.RoleBindings, item.Workflows.RoleBindings...)
 		existing.Secrets = append(existing.Secrets, item.Workflows.Secrets...)
+		if item.OpenCodeSecret != nil {
+			existing.Secrets = append(existing.Secrets, item.OpenCodeSecret)
+		}
 	}
 	return existing
 }

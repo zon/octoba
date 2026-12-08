@@ -5,6 +5,7 @@ package e2e
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -111,6 +112,29 @@ func TestWorkImageHasCloneTools(t *testing.T) {
 		if !packages[want] {
 			t.Errorf("work image Containerfile %s does not install %q", path, want)
 		}
+	}
+}
+
+func TestWorkImageHasOpenCode(t *testing.T) {
+	root, err := repositoryRoot()
+	if err != nil {
+		t.Fatalf("find repository root: %v", err)
+	}
+	path := filepath.Join(root, "e2e", workContainerfile)
+	contents, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read work image Containerfile: %v", err)
+	}
+
+	text := string(contents)
+	if !strings.Contains(text, "https://opencode.ai/install") {
+		t.Errorf("work image Containerfile %s does not install opencode", path)
+	}
+	if !regexp.MustCompile(`OPENCODE_VERSION=\d+\.\d+\.\d+`).MatchString(text) {
+		t.Errorf("work image Containerfile %s does not pin the opencode version", path)
+	}
+	if !strings.Contains(text, "/root/.opencode/bin") {
+		t.Errorf("work image Containerfile %s does not add opencode to PATH", path)
 	}
 }
 

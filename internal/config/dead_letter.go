@@ -39,7 +39,8 @@ func (d *DeadLetter) UnmarshalYAML(value *yaml.Node) error {
 }
 
 // UnmarshalYAML records whether a workflow sets deadLetter, so an explicit null
-// can disable the top-level default while an omitted value inherits it.
+// can disable the top-level default while an omitted value inherits it. It also
+// records whether the workflow sets prompt, so an empty prompt is rejected.
 func (w *Workflow) UnmarshalYAML(value *yaml.Node) error {
 	type workflow Workflow
 	var parsed workflow
@@ -48,6 +49,7 @@ func (w *Workflow) UnmarshalYAML(value *yaml.Node) error {
 	}
 	*w = Workflow(parsed)
 	w.deadLetterSet = hasMappingKey(value, "deadLetter")
+	w.promptSet = hasMappingKey(value, "prompt")
 	return nil
 }
 

@@ -34,6 +34,7 @@ type Config struct {
 	Namespace       string               `yaml:"namespace"`
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
+	Model           string               `yaml:"model"`
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
@@ -48,20 +49,24 @@ type Image struct {
 
 // Workflow is one subject pattern mapped to a workflow.
 type Workflow struct {
-	Name         string        `yaml:"name"`
-	Subjects     []string      `yaml:"subjects"`
-	Command      []string      `yaml:"command"`
-	Args         []string      `yaml:"args"`
-	Image        *Image        `yaml:"image"`
-	DeadLetter   *DeadLetter   `yaml:"deadLetter"`
-	TTL          string        `yaml:"ttl"`
-	Mutex        *string       `yaml:"mutex"`
-	EffectiveTTL time.Duration `yaml:"-"`
-	Out          []Output      `yaml:"out"`
-	Secrets      []Secret      `yaml:"secrets"`
-	Repos        []Repo        `yaml:"-"`
+	Name           string        `yaml:"name"`
+	Subjects       []string      `yaml:"subjects"`
+	Prompt         string        `yaml:"prompt"`
+	Command        []string      `yaml:"command"`
+	Args           []string      `yaml:"args"`
+	Image          *Image        `yaml:"image"`
+	Model          string        `yaml:"model"`
+	DeadLetter     *DeadLetter   `yaml:"deadLetter"`
+	TTL            string        `yaml:"ttl"`
+	Mutex          *string       `yaml:"mutex"`
+	EffectiveTTL   time.Duration `yaml:"-"`
+	EffectiveModel string        `yaml:"-"`
+	Out            []Output      `yaml:"out"`
+	Secrets        []Secret      `yaml:"secrets"`
+	Repos          []Repo        `yaml:"-"`
 
 	deadLetterSet bool
+	promptSet     bool
 }
 
 // Set holds every config file found under .octoba.
@@ -193,6 +198,9 @@ func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) 
 	if err := config.resolveWorkflowNames(); err != nil {
 		return nil, err
 	}
+	if err := config.resolveModels(); err != nil {
+		return nil, err
+	}
 	if err := config.resolveSecrets(); err != nil {
 		return nil, err
 	}
@@ -254,7 +262,26 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 	workflow.Subjects = subjects.AddPattern(workflow.Subjects, pattern)
 	workflow.Repos = c.Repos
 
-	if len(workflow.Command) == 0 || strings.TrimSpace(workflow.Command[0]) == "" {
+	commandSet := len(workflow.Command) > 0
+	if commandSet && workflow.promptSet {
+		return &Error{
+			File:    c.File,
+			Field:   field("prompt"),
+			Message: "prompt and command are mutually exclusive",
+		}
+	}
+	if workflow.promptSet {
+		if strings.TrimSpace(workflow.Prompt) == "" {
+			return &Error{File: c.File, Field: field("prompt"), Message: "required"}
+		}
+		if len(workflow.Args) > 0 {
+			return &Error{
+				File:    c.File,
+				Field:   field("args"),
+				Message: "must not be set with prompt",
+			}
+		}
+	} else if !commandSet || strings.TrimSpace(workflow.Command[0]) == "" {
 		return &Error{File: c.File, Field: field("command"), Message: "required"}
 	}
 

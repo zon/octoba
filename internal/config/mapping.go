@@ -9,6 +9,9 @@ func (c *Config) validateInputMappings() error {
 	if err := validateImageMappings(c.Image, c.File, "image"); err != nil {
 		return err
 	}
+	if err := validateDisallowedInputMapping(c.File, "model", c.Model); err != nil {
+		return err
+	}
 	if err := validateDeadLetterMappings(c.DeadLetter, c.File, "deadLetter"); err != nil {
 		return err
 	}
@@ -51,6 +54,9 @@ func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) err
 	if err := validateImageMappings(workflow.Image, file, field("image")); err != nil {
 		return err
 	}
+	if err := validateDisallowedInputMapping(file, field("model"), workflow.Model); err != nil {
+		return err
+	}
 	if err := validateDeadLetterMappings(workflow.DeadLetter, file, field("deadLetter")); err != nil {
 		return err
 	}
@@ -63,6 +69,9 @@ func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) err
 		return err
 	}
 
+	if err := validateAllowedInputMapping(file, field("prompt"), workflow.Prompt); err != nil {
+		return err
+	}
 	for index, value := range workflow.Command {
 		if err := validateAllowedInputMapping(file, fmt.Sprintf("%s[%d]", field("command"), index), value); err != nil {
 			return err
