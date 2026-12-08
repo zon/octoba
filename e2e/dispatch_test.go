@@ -28,7 +28,7 @@ import (
 
 const (
 	dispatchE2ERepo         = "github.com/zon/octoba-dispatch-e2e"
-	dispatchE2EConfig       = "orders"
+	dispatchE2EConfig       = "config"
 	dispatchE2EWorkflow     = "orders-created"
 	dispatchE2ESourceSuffix = ".created"
 	dispatchE2EOutputSuffix = ".processed"

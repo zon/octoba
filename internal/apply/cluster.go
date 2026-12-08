@@ -16,8 +16,9 @@ import (
 
 // ClusterConfig is the shared configuration written by octoba bootstrap.
 type ClusterConfig struct {
-	NATS   NATSConfig   `yaml:"nats"`
-	Limits LimitsConfig `yaml:"limits"`
+	RepoNamespaces []string     `yaml:"repoNamespaces"`
+	NATS           NATSConfig   `yaml:"nats"`
+	Limits         LimitsConfig `yaml:"limits"`
 }
 
 // NATSConfig holds the NATS connection and stream settings.
@@ -85,6 +86,37 @@ func (c *ClusterConfig) validate() error {
 	}
 	if c.NATS.Stream == "" {
 		return fmt.Errorf("nats.stream: required")
+	}
+	return nil
+}
+
+// ValidateConfigNamespaces rejects a config whose namespace is not listed in
+// repoNamespaces.
+func (c *ClusterConfig) ValidateConfigNamespaces(set *config.Set) error {
+	if c == nil {
+		return fmt.Errorf("apply: cluster config is nil")
+	}
+	if set == nil {
+		return nil
+	}
+	for _, cfg := range set.Configs {
+		if cfg == nil {
+			continue
+		}
+		allowed := false
+		for _, namespace := range c.RepoNamespaces {
+			if namespace == cfg.Namespace {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return fmt.Errorf(
+				"apply: config namespace %q is not in repoNamespaces %v",
+				cfg.Namespace,
+				c.RepoNamespaces,
+			)
+		}
 	}
 	return nil
 }

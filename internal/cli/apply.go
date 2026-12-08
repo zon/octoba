@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/zon/octoba/internal/apply"
-	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/repository"
 	"k8s.io/client-go/dynamic"
@@ -21,7 +21,7 @@ type ApplyCmd struct {
 	GitHubAppID         string            `name:"github-app-id" help:"GitHub App ID for a missing octoba-git Secret."`
 	GitHubAppPrivateKey string            `name:"github-app-private-key" help:"Path to the GitHub App private key for a missing octoba-git Secret."`
 	ModelAPIKey         map[string]string `name:"model-api-key" help:"API key file for an OpenCode provider as <provider>=<path>. May be repeated."`
-	NATSURL             string            `name:"nats-url" help:"NATS URL for this command's connection. Defaults to the cluster config."`
+	Timeout             time.Duration     `help:"How long to wait for the OctobaConfig to become ready." default:"2m"`
 }
 
 func (c *ApplyCmd) Run(app *App) error {
@@ -41,7 +41,7 @@ func (c *ApplyCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	return applyConfigSetWith(context.Background(), client, dynamicClient, bootstrap.Connect, root, set, options)
+	return applyConfigSetWith(context.Background(), client, dynamicClient, root, set, options)
 }
 
 type applyOptions struct {
@@ -52,10 +52,14 @@ type applyOptions struct {
 	GitHubAppID         string
 	GitHubAppPrivateKey string
 	ModelAPIKeys        map[string]string
-	NATSURL             string
+	Timeout             time.Duration
 }
 
 func (c *ApplyCmd) options(contextName string) applyOptions {
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = apply.DefaultApplyTimeout
+	}
 	return applyOptions{
 		Context:             contextName,
 		Repo:                c.Repo,
@@ -64,7 +68,7 @@ func (c *ApplyCmd) options(contextName string) applyOptions {
 		GitHubAppID:         c.GitHubAppID,
 		GitHubAppPrivateKey: c.GitHubAppPrivateKey,
 		ModelAPIKeys:        c.ModelAPIKey,
-		NATSURL:             c.NATSURL,
+		Timeout:             timeout,
 	}
 }
 
@@ -73,14 +77,13 @@ func applyRepository(ctx context.Context, client kubernetes.Interface, options a
 }
 
 func applyRepositoryAt(ctx context.Context, client kubernetes.Interface, root string, options applyOptions) error {
-	return applyRepositoryAtWith(ctx, client, nil, bootstrap.Connect, root, options)
+	return applyRepositoryAtWith(ctx, client, nil, root, options)
 }
 
 func applyRepositoryAtWith(
 	ctx context.Context,
 	client kubernetes.Interface,
 	dynamicClient dynamic.Interface,
-	connect natsConnector,
 	root string,
 	options applyOptions,
 ) error {
@@ -88,18 +91,17 @@ func applyRepositoryAtWith(
 	if err != nil {
 		return err
 	}
-	return applyConfigSetWith(ctx, client, dynamicClient, connect, root, set, options)
+	return applyConfigSetWith(ctx, client, dynamicClient, root, set, options)
 }
 
 func applyConfigSet(ctx context.Context, client kubernetes.Interface, root string, set *config.Set, options applyOptions) error {
-	return applyConfigSetWith(ctx, client, nil, bootstrap.Connect, root, set, options)
+	return applyConfigSetWith(ctx, client, nil, root, set, options)
 }
 
 func applyConfigSetWith(
 	ctx context.Context,
 	client kubernetes.Interface,
 	dynamicClient dynamic.Interface,
-	connect natsConnector,
 	root string,
 	set *config.Set,
 	options applyOptions,
@@ -132,40 +134,22 @@ func applyConfigSetWith(
 		return err
 	}
 
-	connection, secret, err := bootstrap.Load(
+	return apply.ApplyOctobaConfig(
 		ctx,
-		client.CoreV1().Secrets(set.OctobaNamespace),
-		connectionURL(cluster.NATS.URL, options.NATSURL),
-		cluster.NATS.Secret,
-	)
-	if err != nil {
-		return err
-	}
-
-	stream, err := connect(connection, secret)
-	if err != nil {
-		return err
-	}
-	defer stream.Close()
-
-	return apply.ApplyConfigSet(
-		ctx,
-		apply.ApplyInputs{
+		apply.OctobaApplyInputs{
 			Set:                 set,
-			Identity:            identity,
 			Cluster:             cluster,
-			Secret:              secret,
+			Identity:            identity,
 			GitPrivateKey:       gitCredentials.PrivateKey,
 			GitKnownHosts:       gitCredentials.KnownHosts,
 			GitHubAppID:         gitCredentials.GitHubAppID,
 			GitHubAppPrivateKey: gitCredentials.GitHubAppPrivateKey,
 			ModelAPIKeys:        modelAPIKeys,
 		},
-		apply.ApplyRuntime{
-			Resources:    apply.NewKubernetesResourceStore(client, dynamicClient),
-			Stream:       stream,
-			Leases:       client.CoordinationV1().Leases(set.OctobaNamespace),
-			LeaseOptions: apply.StreamLeaseOptions{Holder: applyLeaseHolder()},
+		apply.OctobaApplyRuntime{
+			Client:  client,
+			Configs: apply.NewOctobaConfigStore(dynamicClient),
+			Timeout: options.Timeout,
 		},
 	)
 }
@@ -231,8 +215,4 @@ func readModelAPIKeys(options applyOptions) (map[string][]byte, error) {
 		keys[provider] = data
 	}
 	return keys, nil
-}
-
-func applyLeaseHolder() string {
-	return fmt.Sprintf("octoba-apply-%d", os.Getpid())
 }

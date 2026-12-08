@@ -21,7 +21,9 @@ import (
 	"go.yaml.in/yaml/v3"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
@@ -126,14 +128,14 @@ func TestApplyIntegration(t *testing.T) {
 			"create/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-removed",
 			"create/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
 			"create/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-removed-work",
-			"create/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
+			"create/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
 		})
 
 		existing := env.existing(t)
-		assertApplyIntegrationLabels(t, existing, env.identity, "orders")
+		assertApplyIntegrationLabels(t, existing, env.identity, "config")
 		assertApplyIntegrationWorkflowTemplate(t, existing, "orders-created")
 		assertApplyIntegrationKeys(t, existing, []string{
-			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
+			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
 			"ConfigMap/" + env.workflowNamespace + "/orders-removed-work",
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-created",
@@ -161,15 +163,15 @@ func TestApplyIntegration(t *testing.T) {
 		assertApplyIntegrationEvents(t, secondEvents, []string{
 			"update/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-created",
 			"update/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
-			"update/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
+			"update/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
 			"delete/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-removed",
 			"delete/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-removed-work",
 		})
 
 		existing = env.existing(t)
-		assertApplyIntegrationLabels(t, existing, env.identity, "orders")
+		assertApplyIntegrationLabels(t, existing, env.identity, "config")
 		assertApplyIntegrationKeys(t, existing, []string{
-			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
+			"ConfigMap/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "config"),
 			"ConfigMap/" + env.workflowNamespace + "/orders-created-work",
 			"WorkflowTemplate/" + env.workflowNamespace + "/orders-created",
 		})
@@ -182,31 +184,23 @@ func TestApplyIntegration(t *testing.T) {
 
 		subjects := append([]string(nil), env.stream.config.Subjects...)
 		env.events.reset()
+		configs := &applyIntegrationDeleteConfigs{objects: map[string]bool{
+			env.workflowNamespace + "/" + env.identity.Identifier: true,
+		}}
 		if err := DeleteConfigSet(
 			context.Background(),
 			DeleteInputs{Set: set, Identity: env.identity},
-			DeleteRuntime{
-				Resources: env.store,
-				Consumers: &applyIntegrationConsumers{events: env.events},
-				Stream:    env.cluster.NATS.Stream,
-			},
+			DeleteRuntime{Configs: configs},
 		); err != nil {
 			t.Fatalf("DeleteConfigSet() error = %v", err)
 		}
 
 		deleteEvents := env.events.snapshot()
-		assertApplyIntegrationEvents(t, deleteEvents, []string{
-			"delete/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderDispatcherConfigMapName(env.identity.Identifier, "orders"),
-			"delete/" + ConfigMapKind + "/" + env.octobaNamespace + "/" + RenderStateConfigMapName(env.identity.Identifier, "orders"),
-			"consumer/delete/" + RenderConsumerName(env.identity.Identifier, "orders"),
-			"delete/" + WorkflowTemplateKind + "/" + env.workflowNamespace + "/orders-created",
-			"delete/" + ConfigMapKind + "/" + env.workflowNamespace + "/orders-created-work",
-		})
+		if len(configs.deleted) != 1 || configs.deleted[0] != env.workflowNamespace+"/"+env.identity.Identifier {
+			t.Errorf("deleted configs = %v, want the repository OctobaConfig", configs.deleted)
+		}
 
 		existing = env.existing(t)
-		if keys := applyIntegrationManagedKeys(existing); len(keys) != 0 {
-			t.Errorf("managed resources after delete = %v, want none", keys)
-		}
 		if _, err := applyIntegrationClient.CoreV1().ConfigMaps(env.octobaNamespace).Get(context.Background(), bootstrap.ConfigMapName, metav1.GetOptions{}); err != nil {
 			t.Errorf("cluster ConfigMap was deleted: %v", err)
 		}
@@ -220,6 +214,9 @@ func TestApplyIntegration(t *testing.T) {
 			if _, err := applyIntegrationClient.RbacV1().RoleBindings(env.workflowNamespace).Get(context.Background(), name, metav1.GetOptions{}); err != nil {
 				t.Errorf("chart RoleBinding %q was deleted: %v", name, err)
 			}
+		}
+		if len(existing.WorkflowTemplates) == 0 {
+			t.Error("delete removed generated WorkflowTemplates instead of leaving Kubernetes garbage collection")
 		}
 		if !reflect.DeepEqual(env.stream.config.Subjects, subjects) {
 			t.Errorf("stream subjects after delete = %v, want unchanged %v", env.stream.config.Subjects, subjects)
@@ -612,7 +609,7 @@ func createApplyIntegrationAccess(t *testing.T, namespace string) {
 func writeApplyIntegrationConfig(t *testing.T, root, octobaNamespace, workflowNamespace, workflows string) {
 	t.Helper()
 
-	path := filepath.Join(root, ".octoba", "orders.yaml")
+	path := filepath.Join(root, ".octoba", "config.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatalf("MkdirAll(%q) error = %v", filepath.Dir(path), err)
 	}
@@ -914,4 +911,36 @@ func containsApplyIntegrationEvent(events []string, want string) bool {
 
 func applyIntegrationName(prefix string) string {
 	return fmt.Sprintf("it-%s-%d", prefix, applyIntegrationNames.Add(1))
+}
+
+type applyIntegrationDeleteConfigs struct {
+	objects map[string]bool
+	deleted []string
+}
+
+func (f *applyIntegrationDeleteConfigs) Get(
+	_ context.Context,
+	namespace, name string,
+) (*OctobaConfig, error) {
+	key := namespace + "/" + name
+	if !f.objects[key] {
+		return nil, apierrors.NewNotFound(
+			schema.GroupResource{Group: "octoba.io", Resource: "octobaconfigs"},
+			name,
+		)
+	}
+	return &OctobaConfig{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace}}, nil
+}
+
+func (f *applyIntegrationDeleteConfigs) Delete(_ context.Context, namespace, name string) error {
+	key := namespace + "/" + name
+	if !f.objects[key] {
+		return apierrors.NewNotFound(
+			schema.GroupResource{Group: "octoba.io", Resource: "octobaconfigs"},
+			name,
+		)
+	}
+	delete(f.objects, key)
+	f.deleted = append(f.deleted, key)
+	return nil
 }

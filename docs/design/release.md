@@ -119,7 +119,7 @@ The [Helm chart](helm.md) uses the release image for the controller and, when `w
 
 Upgrade replaces resources in place. It deletes nothing. Existing workflows keep their image, and the new controller processes messages already in the stream. The controller and webhook gateway end on the same version.
 
-The chart updates the `OctobaConfig` CRD. The CRD is alpha and may change fields. Re-run [`octoba apply`](commands.md#octoba-apply) after the upgrade to rewrite each config. See [OctobaConfig](octoba-config.md#alpha).
+Upgrade the chart before you re-apply any repository config. The chart updates the `OctobaConfig` CRD. The CRD is alpha and may change fields. Re-run [`octoba apply`](commands.md#octoba-apply) in every repository after the upgrade to rewrite each config. See [OctobaConfig](octoba-config.md#alpha).
 
 Rebuild work images when moving to a new major version. See [Work image](#work-image).
 

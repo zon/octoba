@@ -13,6 +13,17 @@ app.kubernetes.io/name: octoba
 app.kubernetes.io/component: common
 {{- end -}}
 
+{{- define "octoba.controllerLabels" -}}
+app.kubernetes.io/managed-by: Helm
+app.kubernetes.io/name: controller
+app.kubernetes.io/component: controller
+{{- end -}}
+
+{{- define "octoba.controllerSelectorLabels" -}}
+app.kubernetes.io/name: controller
+app.kubernetes.io/component: controller
+{{- end -}}
+
 {{- define "octoba.webhooksLabels" -}}
 app.kubernetes.io/managed-by: Helm
 app.kubernetes.io/name: webhooks

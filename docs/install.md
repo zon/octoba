@@ -62,7 +62,9 @@ octoba bootstrap \
 
 The command checks the Secret and stream. It changes no resources. See [Bootstrap](design/commands.md#octoba-bootstrap) and [Cluster Config](design/cluster-config.md#connection).
 
-### 4. Install the Helm chart
+### 4. Install the Helm chart first
+
+Install the chart before you apply a repository config. It installs the `OctobaConfig` CRD and the controller that apply needs.
 
 Create `values.yaml`:
 
@@ -113,7 +115,7 @@ Use an image from the same major version as the cluster. See [Work Image](design
 
 ### 6. Add `.octoba/config.yaml` to each repository and run `octoba apply`
 
-Point each workflow image at the image from step 5.
+Point each workflow image at the image from step 5. Run the command in every repository after the chart is installed.
 
 ```sh
 octoba apply

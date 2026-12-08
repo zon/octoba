@@ -33,7 +33,7 @@ func TestLoadAddsMappedSubjectPattern(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n"+tt.subjects)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n"+tt.subjects)
 
 			set, err := Load(root)
 			if err != nil {
@@ -50,18 +50,28 @@ func TestLoadAddsMappedSubjectPattern(t *testing.T) {
 
 func TestLoadSharesSubjectPatternAcrossWorkflows(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n")
-	writeFile(t, root, ".octoba/billing.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+workflows:
+  orders.created:
+    command: [run]
+    subjects: [orders.shared]
+  orders.shipped:
+    command: [ship]
+    subjects: [orders.shared]
+`)
 
 	set, err := Load(root)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	for _, config := range set.Configs {
-		got := config.Workflows["orders.created"].Subjects
-		if !slices.Equal(got, []string{"orders.created"}) {
-			t.Errorf("%s workflow subjects = %v, want %v", config.File, got, []string{"orders.created"})
+	for _, pattern := range []string{"orders.created", "orders.shipped"} {
+		workflow, ok := set.Configs[0].Workflows[pattern]
+		if !ok {
+			t.Fatalf("workflow %q is missing", pattern)
+		}
+		if !slices.Contains(workflow.Subjects, "orders.shared") {
+			t.Errorf("%s workflow subjects = %v, want the shared pattern", pattern, workflow.Subjects)
 		}
 	}
 }
@@ -105,12 +115,12 @@ func TestLoadRejectsInvalidSubjectPatterns(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  "+tt.pattern+":\n    command: [run]\n"+tt.subjects)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  "+tt.pattern+":\n    command: [run]\n"+tt.subjects)
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)
-			if configErr.File != ".octoba/orders.yaml" {
-				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			if configErr.File != ".octoba/config.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 			}
 			if configErr.Field != tt.wantField {
 				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)

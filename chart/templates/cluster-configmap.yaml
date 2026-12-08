@@ -7,6 +7,10 @@ metadata:
     {{- include "octoba.commonLabels" . | nindent 4 }}
 data:
   cluster.yaml: |
+    repoNamespaces:
+    {{- range .Values.repoNamespaces }}
+      - {{ . | quote }}
+    {{- end }}
     nats:
       url: {{ .Values.nats.url | quote }}
       secret: {{ .Values.nats.secret | quote }}

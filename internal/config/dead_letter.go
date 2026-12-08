@@ -10,8 +10,8 @@ import (
 
 // DeadLetter configures where a workflow publishes a message it cannot process.
 type DeadLetter struct {
-	Subject  string `yaml:"subject"`
-	Attempts int    `yaml:"attempts"`
+	Subject  string `yaml:"subject" json:"subject"`
+	Attempts int    `yaml:"attempts" json:"attempts"`
 }
 
 // UnmarshalYAML accepts a dead-letter subject string or a dead-letter object.

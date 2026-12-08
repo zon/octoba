@@ -26,7 +26,7 @@ import (
 const (
 	repositoryApplyTimeout  = 2 * time.Minute
 	repositoryApplyRepo     = "github.com/zon/octoba-e2e"
-	repositoryApplyConfig   = "orders"
+	repositoryApplyConfig   = "config"
 	repositoryApplyModel    = "anthropic/claude-sonnet-5-5"
 	repositoryApplyProvider = "anthropic"
 	repositoryApplyPrompt   = "Review the order"

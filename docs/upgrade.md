@@ -13,7 +13,7 @@ octoba --version
 
 Use the new release tag in place of `v1.2.3`. See [Release Version](design/release.md#version) and [Version Command](design/commands.md#octoba---version).
 
-### 2. Upgrade the chart first
+### 2. Upgrade the chart, then re-apply every repository config
 
 Upgrade the [Helm chart](design/helm.md) with the new release version. It installs the new `OctobaConfig` CRD and the new controller:
 
@@ -24,7 +24,7 @@ helm upgrade octoba oci://ghcr.io/zon/charts/octoba \
   --values values.yaml
 ```
 
-Then rewrite each repository config:
+Then run `octoba apply` in every repository:
 
 ```sh
 octoba apply
@@ -52,7 +52,7 @@ The commands replace resources in place. Keep the namespace, Secrets, stream, an
 
 Keep the controller and webhook gateway on the same version after the upgrade.
 
-The chart updates the `OctobaConfig` CRD. The CRD is alpha and may change fields. Re-run `octoba apply` after the upgrade to rewrite each config.
+The chart updates the `OctobaConfig` CRD. The CRD is alpha and may change fields. Re-run `octoba apply` in every repository after the upgrade to rewrite each config.
 
 ## Flag Changes
 

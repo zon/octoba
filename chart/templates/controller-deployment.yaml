@@ -1,31 +1,31 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: dispatcher
+  name: controller
   namespace: {{ .Release.Namespace }}
   labels:
-    {{- include "octoba.commonLabels" . | nindent 4 }}
+    {{- include "octoba.controllerLabels" . | nindent 4 }}
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
     matchLabels:
-      {{- include "octoba.commonSelectorLabels" . | nindent 6 }}
+      {{- include "octoba.controllerSelectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "octoba.commonLabels" . | nindent 8 }}
+        {{- include "octoba.controllerLabels" . | nindent 8 }}
     spec:
-      serviceAccountName: dispatcher
+      serviceAccountName: controller
       volumes:
         - name: nats
           secret:
             secretName: {{ .Values.nats.secret }}
       containers:
-        - name: dispatcher
+        - name: controller
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          command: ["octoba", "dispatcher"]
+          command: ["octoba", "controller"]
           env:
             - name: NATS_URL
               value: {{ .Values.nats.url | quote }}

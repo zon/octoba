@@ -25,34 +25,47 @@ const (
 
 // Repo is one Git repository the work step clones before it runs a workflow.
 type Repo struct {
-	URI                  string    `yaml:"uri"`
-	Dir                  string    `yaml:"dir"`
-	WorkingDir           bool      `yaml:"workingDir"`
-	GitHubInstallationID string    `yaml:"githubInstallationId,omitempty"`
-	Transport            Transport `yaml:"-"`
+	URI                  string    `yaml:"uri" json:"uri"`
+	Dir                  string    `yaml:"dir" json:"dir"`
+	WorkingDir           bool      `yaml:"workingDir" json:"workingDir,omitempty"`
+	GitHubInstallationID string    `yaml:"githubInstallationId,omitempty" json:"githubInstallationId,omitempty"`
+	Transport            Transport `yaml:"-" json:"-"`
 
 	dirSet            bool
 	installationIDSet bool
 }
 
-// UnmarshalYAML records whether an entry sets dir or githubInstallationId, so
-// an explicit empty value is not treated as an omitted field.
+// UnmarshalYAML accepts a repository URI string or a repo object. It records
+// whether an entry sets dir or githubInstallationId, so an explicit empty value
+// is not treated as an omitted field.
 func (r *Repo) UnmarshalYAML(value *yaml.Node) error {
-	type repo Repo
-	var parsed repo
-	if err := value.Decode(&parsed); err != nil {
-		return err
-	}
-	*r = Repo(parsed)
-	r.dirSet = hasMappingKey(value, "dir")
-	r.installationIDSet = hasMappingKey(value, "githubInstallationId")
-	if _, path, transport, err := parseRepoURI(r.URI); err == nil {
-		r.Transport = transport
-		if !r.dirSet && r.Dir == "" {
-			r.Dir = repoDirectory(path)
+	switch value.Kind {
+	case yaml.ScalarNode:
+		var uri string
+		if err := value.Decode(&uri); err != nil {
+			return err
 		}
+		r.URI = uri
+		return nil
+	case yaml.MappingNode:
+		type repo Repo
+		var parsed repo
+		if err := value.Decode(&parsed); err != nil {
+			return err
+		}
+		*r = Repo(parsed)
+		r.dirSet = hasMappingKey(value, "dir")
+		r.installationIDSet = hasMappingKey(value, "githubInstallationId")
+		if _, path, transport, err := parseRepoURI(r.URI); err == nil {
+			r.Transport = transport
+			if !r.dirSet && r.Dir == "" {
+				r.Dir = repoDirectory(path)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("repository must be a URI string or an object")
 	}
-	return nil
 }
 
 func (c *Config) resolveRepos() error {

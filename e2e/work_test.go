@@ -20,7 +20,7 @@ import (
 
 const (
 	workE2ERepo   = "github.com/zon/octoba-work-e2e"
-	workE2EConfig = "orders"
+	workE2EConfig = "config"
 )
 
 func TestWorkOnKind(t *testing.T) {

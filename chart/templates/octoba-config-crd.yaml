@@ -1,0 +1,213 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: octobaconfigs.octoba.io
+  labels:
+    {{- include "octoba.commonLabels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  group: octoba.io
+  names:
+    kind: OctobaConfig
+    listKind: OctobaConfigList
+    plural: octobaconfigs
+    singular: octobaconfig
+  scope: Namespaced
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      subresources:
+        status: {}
+      schema:
+        openAPIV3Schema:
+          type: object
+          required:
+            - spec
+          properties:
+            spec:
+              type: object
+              required:
+                - octobaNamespace
+                - workflows
+              properties:
+                octobaNamespace:
+                  type: string
+                image:
+                  type: object
+                  required:
+                    - repository
+                  properties:
+                    repository:
+                      type: string
+                    tag:
+                      type: string
+                model:
+                  type: string
+                deadLetter:
+                  type: object
+                  required:
+                    - subject
+                  properties:
+                    subject:
+                      type: string
+                    attempts:
+                      type: integer
+                      minimum: 1
+                openCodeSecret:
+                  type: string
+                secrets:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - name
+                    properties:
+                      name:
+                        type: string
+                      destFile:
+                        type: string
+                      destDir:
+                        type: string
+                repos:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - uri
+                    properties:
+                      uri:
+                        type: string
+                      dir:
+                        type: string
+                      workingDir:
+                        type: boolean
+                      githubInstallationId:
+                        type: string
+                workflows:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    required:
+                      - name
+                      - subjects
+                    properties:
+                      name:
+                        type: string
+                      subjects:
+                        type: array
+                        minItems: 1
+                        items:
+                          type: string
+                      prompt:
+                        type: string
+                      command:
+                        type: array
+                        items:
+                          type: string
+                      args:
+                        type: array
+                        items:
+                          type: string
+                      image:
+                        type: object
+                        required:
+                          - repository
+                        properties:
+                          repository:
+                            type: string
+                          tag:
+                            type: string
+                      model:
+                        type: string
+                      deadLetter:
+                        type: object
+                        nullable: true
+                        required:
+                          - subject
+                        properties:
+                          subject:
+                            type: string
+                          attempts:
+                            type: integer
+                            minimum: 1
+                      ttl:
+                        type: string
+                      mutex:
+                        type: string
+                      out:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - subject
+                          properties:
+                            subject:
+                              type: string
+                            env:
+                              type: string
+                            file:
+                              type: string
+                            default:
+                              type: string
+                      secrets:
+                        type: array
+                        items:
+                          type: object
+                          required:
+                            - name
+                          properties:
+                            name:
+                              type: string
+                            destFile:
+                              type: string
+                            destDir:
+                              type: string
+            status:
+              type: object
+              properties:
+                observedGeneration:
+                  type: integer
+                  format: int64
+                conditions:
+                  type: array
+                  items:
+                    type: object
+                    required:
+                      - type
+                      - status
+                    properties:
+                      type:
+                        type: string
+                      status:
+                        type: string
+                      reason:
+                        type: string
+                      message:
+                        type: string
+                      lastTransitionTime:
+                        type: string
+                        format: date-time
+                      observedGeneration:
+                        type: integer
+                        format: int64
+                epoch:
+                  type: string
+                consumer:
+                  type: string
+                resume:
+                  type: integer
+                  format: int64
+                registeredSubjects:
+                  type: array
+                  items:
+                    type: string
+                patterns:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    additionalProperties:
+                      type: integer
+                      format: int64

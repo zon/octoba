@@ -17,9 +17,8 @@ type App struct {
 	Delete     DeleteCmd        `cmd:"" help:"Remove a repository's resources."`
 	Bootstrap  BootstrapCmd     `cmd:"" help:"Create the cluster-wide Octoba resources."`
 	Validate   ValidateCmd      `cmd:"" help:"Validate an output before publishing it."`
-	Dispatcher DispatcherCmd    `cmd:"" help:"Run the cluster-wide dispatcher."`
+	Controller ControllerCmd    `cmd:"" help:"Run the cluster-wide controller."`
 	Work       WorkCmd          `cmd:"" help:"Run one workflow step."`
-	Webhooks   WebhooksCmd      `cmd:"" help:"Add webhook subjects to the stream."`
 	Gateway    GatewayCmd       `cmd:"" help:"Run the webhook gateway."`
 }
 

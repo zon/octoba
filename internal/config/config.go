@@ -22,12 +22,14 @@ const DefaultOctobaNamespace = "octoba"
 const DefaultWorkflowTTL = 168 * time.Hour
 
 const (
-	maxConfigNameLength   = 63
+	// ConfigFile is the repository config path relative to the repository root.
+	ConfigFile            = ".octoba/config.yaml"
+	configName            = "config"
 	maxWorkflowNameLength = 63
 	workflowHashLength    = 8
 )
 
-// Config is one parsed .octoba/*.yaml file.
+// Config is the parsed .octoba/config.yaml file.
 type Config struct {
 	File            string               `yaml:"-"`
 	Name            string               `yaml:"-"`
@@ -43,8 +45,41 @@ type Config struct {
 
 // Image configures the container image a workflow uses.
 type Image struct {
-	Repository string `yaml:"repository"`
-	Tag        string `yaml:"tag"`
+	Repository string `yaml:"repository" json:"repository"`
+	Tag        string `yaml:"tag" json:"tag,omitempty"`
+}
+
+// UnmarshalYAML accepts a repository or repository:tag string or an image object.
+func (i *Image) UnmarshalYAML(value *yaml.Node) error {
+	switch value.Kind {
+	case yaml.ScalarNode:
+		var raw string
+		if err := value.Decode(&raw); err != nil {
+			return err
+		}
+		i.Repository, i.Tag = parseImage(raw)
+		return nil
+	case yaml.MappingNode:
+		type image Image
+		var parsed image
+		if err := value.Decode(&parsed); err != nil {
+			return err
+		}
+		*i = Image(parsed)
+		return nil
+	default:
+		return fmt.Errorf("image must be a repository string or an object")
+	}
+}
+
+func parseImage(raw string) (string, string) {
+	image := strings.TrimSpace(raw)
+	colon := strings.LastIndex(image, ":")
+	slash := strings.LastIndex(image, "/")
+	if colon <= slash {
+		return image, ""
+	}
+	return image[:colon], image[colon+1:]
 }
 
 // Workflow is one subject pattern mapped to a workflow.
@@ -69,7 +104,7 @@ type Workflow struct {
 	promptSet     bool
 }
 
-// Set holds every config file found under .octoba.
+// Set holds the repository config.
 type Set struct {
 	Configs         []*Config
 	OctobaNamespace string
@@ -103,7 +138,7 @@ func WithWorkflowTTL(ttl time.Duration) LoadOption {
 	}
 }
 
-// Load reads and validates every .octoba/*.yaml file under root.
+// Load reads and validates .octoba/config.yaml under root.
 func Load(root string, options ...LoadOption) (*Set, error) {
 	load := loadOptions{workflowTTL: DefaultWorkflowTTL}
 	for _, option := range options {
@@ -113,43 +148,15 @@ func Load(root string, options ...LoadOption) (*Set, error) {
 		load.workflowTTL = DefaultWorkflowTTL
 	}
 
-	dir := filepath.Join(root, ".octoba")
-	entries, err := os.ReadDir(dir)
+	config, err := loadFile(root, load.workflowTTL)
 	if err != nil {
-		return nil, fmt.Errorf("read config files: %w", err)
+		return nil, err
 	}
 
-	set := &Set{}
-	firstFile := ""
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".yaml" {
-			continue
-		}
-
-		config, err := loadFile(dir, entry.Name(), load.workflowTTL)
-		if err != nil {
-			return nil, err
-		}
-
-		if len(set.Configs) == 0 {
-			set.OctobaNamespace = config.OctobaNamespace
-			firstFile = config.File
-		} else if config.OctobaNamespace != set.OctobaNamespace {
-			return nil, &Error{
-				File:  config.File,
-				Field: "octobaNamespace",
-				Message: fmt.Sprintf(
-					"%q conflicts with %q from %s",
-					config.OctobaNamespace,
-					set.OctobaNamespace,
-					firstFile,
-				),
-			}
-		}
-
-		set.Configs = append(set.Configs, config)
+	set := &Set{
+		Configs:         []*Config{config},
+		OctobaNamespace: config.OctobaNamespace,
 	}
-
 	if err := checkWorkflowNames(set); err != nil {
 		return nil, err
 	}
@@ -157,31 +164,21 @@ func Load(root string, options ...LoadOption) (*Set, error) {
 	return set, nil
 }
 
-func loadFile(dir, fileName string, workflowTTL time.Duration) (*Config, error) {
-	file := filepath.Join(".octoba", fileName)
-	name := strings.TrimSuffix(fileName, ".yaml")
-	if len(name) > maxConfigNameLength {
-		return nil, &Error{
-			File:    file,
-			Field:   "name",
-			Message: fmt.Sprintf("config name %q is longer than %d characters", name, maxConfigNameLength),
-		}
-	}
-
-	data, err := os.ReadFile(filepath.Join(dir, fileName))
+func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
+	data, err := os.ReadFile(filepath.Join(root, ConfigFile))
 	if err != nil {
-		return nil, &Error{File: file, Message: err.Error()}
+		return nil, &Error{File: ConfigFile, Message: err.Error()}
 	}
 
 	var config Config
 	if err := yaml.Unmarshal(data, &config); err != nil {
-		return nil, &Error{File: file, Message: fmt.Sprintf("parse config: %v", err)}
+		return nil, &Error{File: ConfigFile, Message: fmt.Sprintf("parse config: %v", err)}
 	}
 
-	config.File = file
-	config.Name = name
+	config.File = ConfigFile
+	config.Name = configName
 	if config.Namespace == "" {
-		return nil, &Error{File: file, Field: "namespace", Message: "required"}
+		return nil, &Error{File: ConfigFile, Field: "namespace", Message: "required"}
 	}
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace

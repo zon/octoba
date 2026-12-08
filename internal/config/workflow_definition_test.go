@@ -22,7 +22,7 @@ func TestLoadRequiresWorkflowCommand(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+tt.workflow)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+tt.workflow)
 
 			_, err := Load(root)
 			if !tt.wantErr {
@@ -33,8 +33,8 @@ func TestLoadRequiresWorkflowCommand(t *testing.T) {
 			}
 
 			configErr := requireConfigError(t, err)
-			if configErr.File != ".octoba/orders.yaml" {
-				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+			if configErr.File != ".octoba/config.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 			}
 			if configErr.Field != "workflows.orders.created.command" {
 				t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.command")
@@ -63,13 +63,13 @@ func TestLoadValidatesWorkflowPrompt(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+tt.workflow)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+tt.workflow)
 
 			set, err := Load(root)
 			if tt.wantErr {
 				configErr := requireConfigError(t, err)
-				if configErr.File != ".octoba/orders.yaml" {
-					t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+				if configErr.File != ".octoba/config.yaml" {
+					t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 				}
 				if configErr.Field != tt.wantField {
 					t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
@@ -127,13 +127,13 @@ func TestLoadResolvesWorkflowImage(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\n"+tt.config)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\n"+tt.config)
 
 			set, err := Load(root)
 			if tt.wantError {
 				configErr := requireConfigError(t, err)
-				if configErr.File != ".octoba/orders.yaml" {
-					t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+				if configErr.File != ".octoba/config.yaml" {
+					t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 				}
 				if configErr.Field != tt.wantField {
 					t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
@@ -182,7 +182,7 @@ func TestLoadResolvesWorkflowTTL(t *testing.T) {
 			if tt.ttl != "" {
 				workflow += "    " + tt.ttl
 			}
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+workflow)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+workflow)
 
 			var options []LoadOption
 			if tt.clusterTTL != 0 {
@@ -191,8 +191,8 @@ func TestLoadResolvesWorkflowTTL(t *testing.T) {
 			set, err := Load(root, options...)
 			if tt.wantError {
 				configErr := requireConfigError(t, err)
-				if configErr.File != ".octoba/orders.yaml" {
-					t.Errorf("error file = %q, want %q", configErr.File, ".octoba/orders.yaml")
+				if configErr.File != ".octoba/config.yaml" {
+					t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 				}
 				if configErr.Field != "workflows.orders.created.ttl" {
 					t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.ttl")

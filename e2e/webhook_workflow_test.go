@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	webhookWorkE2EConfig   = "webhook-flow"
+	webhookWorkE2EConfig   = "config"
 	webhookWorkE2EName     = "webhook-push"
 	webhookWorkE2ESubject  = "github.zon/octoba-e2e.push"
 	webhookWorkE2EOutput   = "github.zon/octoba-e2e.processed"

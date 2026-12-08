@@ -36,7 +36,8 @@ func TestRenderSharedResources(t *testing.T) {
 
 	configMap := configMap(t, resources, releaseNamespace, "cluster")
 	var cluster struct {
-		NATS struct {
+		RepoNamespaces []string `yaml:"repoNamespaces"`
+		NATS           struct {
 			URL    string `yaml:"url"`
 			Secret string `yaml:"secret"`
 			Auth   string `yaml:"auth"`
@@ -52,6 +53,9 @@ func TestRenderSharedResources(t *testing.T) {
 	}
 	if err := yaml.Unmarshal([]byte(configMap.Data["cluster.yaml"]), &cluster); err != nil {
 		t.Fatalf("decode cluster.yaml: %v", err)
+	}
+	if !reflect.DeepEqual(cluster.RepoNamespaces, []string{"shop", "billing"}) {
+		t.Errorf("repoNamespaces = %v, want [shop billing]", cluster.RepoNamespaces)
 	}
 	if cluster.NATS.URL != "nats://nats.octoba.svc:4222" {
 		t.Errorf("nats.url = %q", cluster.NATS.URL)
@@ -81,22 +85,35 @@ func TestRenderSharedResources(t *testing.T) {
 		t.Errorf("limits.workflowTTL = %q, want 168h", cluster.Limits.WorkflowTTL)
 	}
 
-	deployment := deployment(t, resources, releaseNamespace, "dispatcher")
+	workflowRole := clusterRole(t, resources, "workflow")
+	if !hasPolicyRule(workflowRole.Rules, "argoproj.io", "workflowtaskresults", []string{"create", "patch"}) {
+		t.Errorf("workflow ClusterRole rules = %+v", workflowRole.Rules)
+	}
+
+	assertNoDispatcherResources(t, resources)
+	assertNoWebhookResources(t, resources)
+	assertChartLabels(t, resources)
+}
+
+func TestRenderControllerResources(t *testing.T) {
+	resources := render(t, baseValues("shop", "billing", "shop"))
+
+	deployment := deployment(t, resources, releaseNamespace, "controller")
 	if deployment.Spec.Replicas == nil || *deployment.Spec.Replicas != 1 {
-		t.Errorf("dispatcher replicas = %v, want 1", deployment.Spec.Replicas)
+		t.Errorf("controller replicas = %v, want 1", deployment.Spec.Replicas)
 	}
 	if deployment.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType {
-		t.Errorf("dispatcher strategy = %q, want Recreate", deployment.Spec.Strategy.Type)
+		t.Errorf("controller strategy = %q, want Recreate", deployment.Spec.Strategy.Type)
 	}
-	if deployment.Spec.Template.Spec.ServiceAccountName != "dispatcher" {
-		t.Errorf("serviceAccountName = %q, want dispatcher", deployment.Spec.Template.Spec.ServiceAccountName)
+	if deployment.Spec.Template.Spec.ServiceAccountName != "controller" {
+		t.Errorf("serviceAccountName = %q, want controller", deployment.Spec.Template.Spec.ServiceAccountName)
 	}
 	container := deployment.Spec.Template.Spec.Containers[0]
 	if got := container.Image; got != "ghcr.io/zon/octoba:1.2.3" {
 		t.Errorf("image = %q, want ghcr.io/zon/octoba:1.2.3", got)
 	}
-	if len(container.Command) != 2 || container.Command[0] != "octoba" || container.Command[1] != "dispatcher" {
-		t.Errorf("command = %v, want [octoba dispatcher]", container.Command)
+	if len(container.Command) != 2 || container.Command[0] != "octoba" || container.Command[1] != "controller" {
+		t.Errorf("command = %v, want [octoba controller]", container.Command)
 	}
 	wantEnv := map[string]string{
 		"NATS_URL":          "nats://nats.octoba.svc:4222",
@@ -119,48 +136,57 @@ func TestRenderSharedResources(t *testing.T) {
 		t.Errorf("missing NATS Secret volume: %v", deployment.Spec.Template.Spec.Volumes)
 	}
 
-	serviceAccount := serviceAccount(t, resources, releaseNamespace, "dispatcher")
-	if serviceAccount.Name != "dispatcher" {
-		t.Errorf("service account = %q, want dispatcher", serviceAccount.Name)
+	serviceAccount := serviceAccount(t, resources, releaseNamespace, "controller")
+	if serviceAccount.Name != "controller" {
+		t.Errorf("service account = %q, want controller", serviceAccount.Name)
 	}
 
-	binding := roleBinding(t, resources, releaseNamespace, "dispatcher")
-	if binding.RoleRef.Name != "dispatcher" || binding.RoleRef.Kind != "ClusterRole" {
-		t.Errorf("roleRef = %+v, want dispatcher ClusterRole", binding.RoleRef)
+	binding := roleBinding(t, resources, releaseNamespace, "controller")
+	if binding.RoleRef.Name != "controller" || binding.RoleRef.Kind != "ClusterRole" {
+		t.Errorf("roleRef = %+v, want controller ClusterRole", binding.RoleRef)
 	}
-	if len(binding.Subjects) != 1 || binding.Subjects[0].Name != "dispatcher" || binding.Subjects[0].Namespace != releaseNamespace {
-		t.Errorf("subjects = %+v, want dispatcher in %s", binding.Subjects, releaseNamespace)
-	}
-
-	dispatcherRole := clusterRole(t, resources, "dispatcher")
-	if !hasPolicyRule(dispatcherRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"}) {
-		t.Errorf("dispatcher ClusterRole rules = %+v", dispatcherRole.Rules)
-	}
-	if !hasPolicyRule(dispatcherRole.Rules, "argoproj.io", "workflows", []string{"create", "get"}) {
-		t.Errorf("dispatcher ClusterRole rules = %+v", dispatcherRole.Rules)
+	if len(binding.Subjects) != 1 || binding.Subjects[0].Name != "controller" || binding.Subjects[0].Namespace != releaseNamespace {
+		t.Errorf("subjects = %+v, want controller in %s", binding.Subjects, releaseNamespace)
 	}
 
-	workflowRole := clusterRole(t, resources, "workflow")
-	if !hasPolicyRule(workflowRole.Rules, "argoproj.io", "workflowtaskresults", []string{"create", "patch"}) {
-		t.Errorf("workflow ClusterRole rules = %+v", workflowRole.Rules)
+	controllerRole := clusterRole(t, resources, "controller")
+	for _, rule := range []struct {
+		apiGroup string
+		resource string
+		verbs    []string
+	}{
+		{"octoba.io", "octobaconfigs", []string{"get", "list", "watch"}},
+		{"octoba.io", "octobaconfigs/status", []string{"update"}},
+		{"argoproj.io", "workflowtemplates", []string{"create", "get", "update", "delete"}},
+		{"argoproj.io", "workflows", []string{"create", "get"}},
+		{"", "configmaps", []string{"get", "list", "watch", "create", "update", "delete"}},
+		{"", "secrets", []string{"get", "list", "watch", "create", "update", "delete"}},
+		{"coordination.k8s.io", "leases", []string{"get", "create", "update", "delete"}},
+	} {
+		if !hasPolicyRule(controllerRole.Rules, rule.apiGroup, rule.resource, rule.verbs) {
+			t.Errorf("controller ClusterRole missing %s %s %v: %+v", rule.apiGroup, rule.resource, rule.verbs, controllerRole.Rules)
+		}
 	}
 
-	assertNoWebhookResources(t, resources)
-	assertChartLabels(t, resources)
+	for _, namespace := range []string{"shop", "billing"} {
+		binding := roleBinding(t, resources, namespace, "controller")
+		if binding.RoleRef.Name != "controller" || binding.RoleRef.Kind != "ClusterRole" || binding.RoleRef.APIGroup != rbacv1.GroupName {
+			t.Errorf("%s controller roleRef = %+v", namespace, binding.RoleRef)
+		}
+		if len(binding.Subjects) != 1 || binding.Subjects[0].Kind != rbacv1.ServiceAccountKind || binding.Subjects[0].Name != "controller" || binding.Subjects[0].Namespace != releaseNamespace {
+			t.Errorf("%s controller subjects = %+v, want controller in %s", namespace, binding.Subjects, releaseNamespace)
+		}
+	}
+	if got := count(resources, "RoleBinding", "controller"); got != 3 {
+		t.Errorf("controller RoleBindings = %d, want 3 (release and two unique repo namespaces)", got)
+	}
+	assertNoDispatcherResources(t, resources)
 }
 
 func TestRenderRepoResources(t *testing.T) {
 	resources := render(t, baseValues("shop", "billing", "shop"))
 
 	for _, namespace := range []string{"shop", "billing"} {
-		binding := roleBinding(t, resources, namespace, "dispatcher")
-		if binding.RoleRef.Name != "dispatcher" || binding.RoleRef.Kind != "ClusterRole" || binding.RoleRef.APIGroup != rbacv1.GroupName {
-			t.Errorf("%s dispatcher roleRef = %+v", namespace, binding.RoleRef)
-		}
-		if len(binding.Subjects) != 1 || binding.Subjects[0].Kind != rbacv1.ServiceAccountKind || binding.Subjects[0].Name != "dispatcher" || binding.Subjects[0].Namespace != releaseNamespace {
-			t.Errorf("%s dispatcher subjects = %+v, want dispatcher in %s", namespace, binding.Subjects, releaseNamespace)
-		}
-
 		workflow := roleBinding(t, resources, namespace, "workflow")
 		if workflow.RoleRef.Name != "workflow" || workflow.RoleRef.Kind != "ClusterRole" || workflow.RoleRef.APIGroup != rbacv1.GroupName {
 			t.Errorf("%s workflow roleRef = %+v", namespace, workflow.RoleRef)
@@ -175,8 +201,8 @@ func TestRenderRepoResources(t *testing.T) {
 		}
 	}
 
-	if got := count(resources, "RoleBinding", "dispatcher"); got != 3 {
-		t.Errorf("dispatcher RoleBindings = %d, want 3 (release and two unique repo namespaces)", got)
+	if got := count(resources, "RoleBinding", "dispatcher"); got != 0 {
+		t.Errorf("dispatcher RoleBindings = %d, want 0", got)
 	}
 	if got := count(resources, "RoleBinding", "workflow"); got != 2 {
 		t.Errorf("workflow RoleBindings = %d, want 2", got)
@@ -316,13 +342,13 @@ func TestRenderWebhooks(t *testing.T) {
 		t.Errorf("repos[1].events = %v, want empty", webhookConfig.Repos[1].Events)
 	}
 
-	dispatcherDeployment := deployment(t, resources, releaseNamespace, "dispatcher")
+	controllerDeployment := deployment(t, resources, releaseNamespace, "controller")
 	deployment := deployment(t, resources, releaseNamespace, "webhooks")
 	assertWebhookLabels(t, deployment.Labels, true)
 	assertWebhookLabels(t, deployment.Spec.Selector.MatchLabels, true)
 	assertWebhookLabels(t, deployment.Spec.Template.Labels, true)
-	if deployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"] == dispatcherDeployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"] {
-		t.Errorf("webhooks and dispatcher selectors both use component %q", deployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"])
+	if deployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"] == controllerDeployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"] {
+		t.Errorf("webhooks and controller selectors both use component %q", deployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"])
 	}
 	container := deployment.Spec.Template.Spec.Containers[0]
 	if got := container.Image; got != "ghcr.io/zon/octoba:1.2.3" {
@@ -740,9 +766,10 @@ func TestRenderRejectsMissingValues(t *testing.T) {
 func TestRenderWithoutRepoNamespaces(t *testing.T) {
 	values := baseValues()
 	resources := render(t, values)
-	if got := count(resources, "RoleBinding", "dispatcher"); got != 1 {
-		t.Errorf("dispatcher RoleBindings = %d, want 1", got)
+	if got := count(resources, "RoleBinding", "controller"); got != 1 {
+		t.Errorf("controller RoleBindings = %d, want 1", got)
 	}
+	assertNoDispatcherResources(t, resources)
 	if hasKind(resources, "Namespace") {
 		t.Error("chart rendered a Namespace")
 	}
@@ -1093,6 +1120,15 @@ func hasKind(resources map[string]*unstructured.Unstructured, kind string) bool 
 		}
 	}
 	return false
+}
+
+func assertNoDispatcherResources(t *testing.T, resources map[string]*unstructured.Unstructured) {
+	t.Helper()
+	for key, resource := range resources {
+		if resource.GetName() == "dispatcher" {
+			t.Errorf("unexpected dispatcher resource %s", key)
+		}
+	}
 }
 
 func assertNoWebhookResources(t *testing.T, resources map[string]*unstructured.Unstructured) {

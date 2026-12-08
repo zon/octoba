@@ -1,0 +1,629 @@
+package apply
+
+import (
+	"context"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zon/octoba/internal/config"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func TestApplyOctobaConfigWritesSecretsThenAppliesResource(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+octobaNamespace: octoba
+image: ghcr.io/zon/work:1.0.0
+model: anthropic/claude-sonnet-5-5
+repos:
+  - github.com/zon/octoba
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{
+		client: client,
+		configs: map[string]*OctobaConfig{
+			"orders/" + renderTestIdentity().Identifier: {
+				ObjectMeta: metav1.ObjectMeta{
+					Name:       renderTestIdentity().Identifier,
+					Namespace:  "orders",
+					Generation: 2,
+				},
+				Status: OctobaConfigStatus{
+					ObservedGeneration: 2,
+					Conditions: []OctobaCondition{{
+						Type:   "Ready",
+						Status: "True",
+						Reason: "Reconciled",
+					}},
+				},
+			},
+		},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:           &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:       octobaApplyClusterConfig("orders"),
+		Identity:      renderTestIdentity(),
+		GitPrivateKey: []byte("private-key"),
+		ModelAPIKeys:  map[string][]byte{"anthropic": []byte("api-key")},
+	}, OctobaApplyRuntime{Client: client, Configs: store})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+
+	if got, want := store.events, []string{"apply", "get"}; !octobaApplyEqualStrings(got, want) {
+		t.Errorf("events = %v, want %v", got, want)
+	}
+	if got := store.secretNamesAtApply; !containsString(got, GitSecretName) {
+		t.Fatalf("Secrets present when the resource was applied = %v, want the git Secret", got)
+	}
+
+	git, err := client.CoreV1().Secrets("orders").Get(context.Background(), GitSecretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get git Secret: %v", err)
+	}
+	if got := string(git.Data[GitPrivateKey]); got != "private-key" {
+		t.Errorf("git private key = %q, want private-key", got)
+	}
+
+	openCode := store.applied.Spec.OpenCodeSecret
+	if openCode == "" {
+		t.Fatal("applied OctobaConfig has no openCodeSecret")
+	}
+	if !containsString(store.secretNamesAtApply, openCode) {
+		t.Fatalf("Secrets present when the resource was applied = %v, want %q", store.secretNamesAtApply, openCode)
+	}
+	secret, err := client.CoreV1().Secrets("orders").Get(context.Background(), openCode, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get OpenCode Secret: %v", err)
+	}
+	if got := openCodeSecretKeys(t, secret)["anthropic"]; got != "api-key" {
+		t.Errorf("anthropic key = %q, want api-key", got)
+	}
+	if store.applied.Spec.Image == nil || store.applied.Spec.Image.Tag != "1.0.0" {
+		t.Errorf("applied image = %#v, want the converted image", store.applied.Spec.Image)
+	}
+	if got := store.applied.Labels[ManagedByLabel]; got != managedByValue {
+		t.Errorf("managed-by label = %q, want %q", got, managedByValue)
+	}
+	if got := store.applied.Annotations[RepositoryAnnotation]; got != renderTestIdentity().Annotation {
+		t.Errorf("repository annotation = %q, want %q", got, renderTestIdentity().Annotation)
+	}
+}
+
+func TestApplyOctobaConfigWaitsForAppliedGeneration(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{
+		client:          client,
+		applyGeneration: 4,
+		statuses: []*OctobaConfig{
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 3, "True", "Reconciled"),
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 4, "True", "Reconciled"),
+		},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:       client,
+		Configs:      store,
+		Timeout:      time.Second,
+		PollInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+
+	if store.gets != 2 {
+		t.Errorf("Get calls = %d, want 2", store.gets)
+	}
+}
+
+func TestApplyOctobaConfigTimesOutWithLastCondition(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{
+		client: client,
+		statuses: []*OctobaConfig{
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", "ConsumerFailed"),
+		},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:       client,
+		Configs:      store,
+		Timeout:      5 * time.Millisecond,
+		PollInterval: time.Millisecond,
+	})
+	if err == nil {
+		t.Fatal("ApplyOctobaConfig() error = nil, want a timeout")
+	}
+	for _, part := range []string{"timed out", "ConsumerFailed", "Ready=False"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+}
+
+func TestApplyOctobaConfigFailsOnFinalReadyReason(t *testing.T) {
+	reasons := []string{
+		"Invalid",
+		"MissingSecret",
+		"StreamRejectedSubject",
+		"NameConflict",
+		"NamespaceNotAllowed",
+	}
+	for _, reason := range reasons {
+		t.Run(reason, func(t *testing.T) {
+			cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+			client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+			status := octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", reason)
+			status.Status.Conditions[0].Message = "the controller reported a final problem"
+			store := &octobaApplyRecordingStore{
+				client:   client,
+				statuses: []*OctobaConfig{status},
+			}
+
+			err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+				Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+				Cluster:  octobaApplyClusterConfig("orders"),
+				Identity: renderTestIdentity(),
+			}, OctobaApplyRuntime{
+				Client:       client,
+				Configs:      store,
+				Timeout:      time.Second,
+				PollInterval: time.Millisecond,
+			})
+			if err == nil {
+				t.Fatal("ApplyOctobaConfig() error = nil, want a final problem")
+			}
+			if strings.Contains(err.Error(), "timed out") {
+				t.Errorf("error = %q, want a final problem instead of a timeout", err)
+			}
+			for _, part := range []string{reason, "Ready=False", "the controller reported a final problem"} {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
+			}
+			if store.gets != 1 {
+				t.Errorf("Get calls = %d, want 1 before the final problem stops the wait", store.gets)
+			}
+		})
+	}
+}
+
+func TestApplyOctobaConfigWaitsOnTransientReadyReason(t *testing.T) {
+	for _, reason := range []string{"StreamEpochChanged", "ConsumerFailed"} {
+		t.Run(reason, func(t *testing.T) {
+			cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+			client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+			store := &octobaApplyRecordingStore{
+				client: client,
+				statuses: []*OctobaConfig{
+					octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", reason),
+					octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "True", "Reconciled"),
+				},
+			}
+
+			err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+				Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+				Cluster:  octobaApplyClusterConfig("orders"),
+				Identity: renderTestIdentity(),
+			}, OctobaApplyRuntime{
+				Client:       client,
+				Configs:      store,
+				Timeout:      time.Second,
+				PollInterval: time.Millisecond,
+			})
+			if err != nil {
+				t.Fatalf("ApplyOctobaConfig() error = %v", err)
+			}
+			if store.gets != 2 {
+				t.Errorf("Get calls = %d, want 2", store.gets)
+			}
+		})
+	}
+}
+
+func TestApplyOctobaConfigIgnoresFinalConditionForOlderGeneration(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{
+		client:          client,
+		applyGeneration: 2,
+		statuses: []*OctobaConfig{
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", "MissingSecret"),
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 2, "True", "Reconciled"),
+		},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:       client,
+		Configs:      store,
+		Timeout:      time.Second,
+		PollInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+	if store.gets != 2 {
+		t.Errorf("Get calls = %d, want 2", store.gets)
+	}
+}
+
+func TestApplyOctobaConfigReusesExistingOpenCodeKey(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	identity := renderTestIdentity()
+	existing := openCodeTestSecret("orders", map[string]string{"anthropic": "existing-key"})
+	existing.Name = RenderOpenCodeSecretName(identity.Identifier, cfg.Name)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"), existing)
+	store := &octobaApplyRecordingStore{
+		client:  client,
+		configs: map[string]*OctobaConfig{"orders/" + identity.Identifier: octobaApplyReadyStatus(identity.Identifier, "orders", 1, "True", "Reconciled")},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: identity,
+	}, OctobaApplyRuntime{Client: client, Configs: store})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+
+	secret, err := client.CoreV1().Secrets("orders").Get(context.Background(), existing.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get OpenCode Secret: %v", err)
+	}
+	if got := openCodeSecretKeys(t, secret)["anthropic"]; got != "existing-key" {
+		t.Errorf("anthropic key = %q, want existing-key", got)
+	}
+}
+
+func TestApplyOctobaConfigFailsWithoutOpenCodeKey(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+model: anthropic/claude-sonnet-5-5
+workflows:
+  orders.created:
+    prompt: review the order
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{client: client}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{Client: client, Configs: store})
+	if err == nil {
+		t.Fatal("ApplyOctobaConfig() error = nil, want a missing key error")
+	}
+	for _, part := range []string{"anthropic", "--model-api-key"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	if len(store.events) != 0 {
+		t.Errorf("events = %v, want no OctobaConfig apply", store.events)
+	}
+}
+
+func TestApplyOctobaConfigWithoutModelWritesNoOpenCodeSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{
+		client:  client,
+		configs: map[string]*OctobaConfig{"orders/" + renderTestIdentity().Identifier: octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "True", "Reconciled")},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{Client: client, Configs: store})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+	if store.applied.Spec.OpenCodeSecret != "" {
+		t.Errorf("openCodeSecret = %q, want empty", store.applied.Spec.OpenCodeSecret)
+	}
+	secrets, err := client.CoreV1().Secrets("orders").List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list Secrets: %v", err)
+	}
+	for _, secret := range secrets.Items {
+		if strings.HasSuffix(secret.Name, "-opencode") {
+			t.Errorf("OpenCode Secret %q exists, want none", secret.Name)
+		}
+		if secret.Name == GitSecretName {
+			t.Errorf("git Secret %q exists, want none without repos", secret.Name)
+		}
+	}
+}
+
+func TestApplyOctobaConfigRejectsNamespaceOutsideRepoNamespaces(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{client: client}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("billing"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{Client: client, Configs: store})
+	if err == nil {
+		t.Fatal("ApplyOctobaConfig() error = nil, want a disallowed namespace error")
+	}
+	for _, part := range []string{"orders", "repoNamespaces"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	if len(store.events) != 0 {
+		t.Errorf("events = %v, want no OctobaConfig apply", store.events)
+	}
+	assertOctobaApplySecrets(t, client, "orders", []string{NATSSecretName})
+}
+
+func TestApplyOctobaConfigRejectsMissingCRD(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+workflows:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:  client,
+		Configs: NewOctobaConfigStore(dynamicClient),
+	})
+	if err == nil {
+		t.Fatal("ApplyOctobaConfig() error = nil, want a missing CRD error")
+	}
+	for _, part := range []string{"OctobaConfig", "CRD", OctobaConfigCRDName} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertOctobaApplySecrets(t, client, "orders", []string{NATSSecretName})
+}
+
+func TestOctobaConfigStoreCheckInstalled(t *testing.T) {
+	crd := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "apiextensions.k8s.io/v1",
+		"kind":       "CustomResourceDefinition",
+		"metadata":   map[string]interface{}{"name": OctobaConfigCRDName},
+	}}
+	tests := []struct {
+		name    string
+		objects []runtime.Object
+		wantErr []string
+	}{
+		{name: "installed", objects: []runtime.Object{crd}},
+		{name: "missing", wantErr: []string{"OctobaConfig", "CRD", OctobaConfigCRDName}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), tt.objects...)
+
+			err := NewOctobaConfigStore(client).CheckInstalled(context.Background())
+
+			if len(tt.wantErr) > 0 {
+				if err == nil {
+					t.Fatalf("CheckInstalled() error = nil, want %v", tt.wantErr)
+				}
+				for _, part := range tt.wantErr {
+					if !strings.Contains(err.Error(), part) {
+						t.Errorf("error = %q, want it to contain %q", err, part)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CheckInstalled() error = %v", err)
+			}
+		})
+	}
+}
+
+func octobaApplyClusterConfig(namespaces ...string) *ClusterConfig {
+	return &ClusterConfig{RepoNamespaces: namespaces}
+}
+
+func assertOctobaApplySecrets(t *testing.T, client *fake.Clientset, namespace string, want []string) {
+	t.Helper()
+
+	secrets, err := client.CoreV1().Secrets(namespace).List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list Secrets: %v", err)
+	}
+	names := make([]string, 0, len(secrets.Items))
+	for _, secret := range secrets.Items {
+		names = append(names, secret.Name)
+	}
+	sort.Strings(names)
+	sort.Strings(want)
+	if !reflect.DeepEqual(names, want) {
+		t.Errorf("Secrets = %v, want %v", names, want)
+	}
+}
+
+func octobaApplyNATSSecret(namespace string) *corev1.Secret {
+	return &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: NATSSecretName, Namespace: namespace},
+	}
+}
+
+type octobaApplyRecordingStore struct {
+	client             *fake.Clientset
+	configs            map[string]*OctobaConfig
+	statuses           []*OctobaConfig
+	applied            *OctobaConfig
+	events             []string
+	secretNamesAtApply []string
+	applyGeneration    int64
+	gets               int
+}
+
+func (s *octobaApplyRecordingStore) CheckInstalled(context.Context) error {
+	return nil
+}
+
+func (s *octobaApplyRecordingStore) Apply(ctx context.Context, cfg *OctobaConfig) (*OctobaConfig, error) {
+	s.events = append(s.events, "apply")
+	s.applied = cfg
+	secrets, err := s.client.CoreV1().Secrets(cfg.Namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, err
+	}
+	for _, secret := range secrets.Items {
+		s.secretNamesAtApply = append(s.secretNamesAtApply, secret.Name)
+	}
+	generation := cfg.Generation
+	if s.applyGeneration > 0 {
+		generation = s.applyGeneration
+	}
+	if generation == 0 {
+		generation = 1
+	}
+	applied := copyOctobaApplyConfig(cfg)
+	applied.Generation = generation
+	return applied, nil
+}
+
+func (s *octobaApplyRecordingStore) Get(_ context.Context, namespace, name string) (*OctobaConfig, error) {
+	s.events = append(s.events, "get")
+	s.gets++
+	if len(s.statuses) > 0 {
+		status := s.statuses[0]
+		if len(s.statuses) > 1 {
+			s.statuses = s.statuses[1:]
+		}
+		return copyOctobaApplyConfig(status), nil
+	}
+	if cfg, ok := s.configs[namespace+"/"+name]; ok {
+		return copyOctobaApplyConfig(cfg), nil
+	}
+	applied := copyOctobaApplyConfig(s.applied)
+	applied.Generation = 1
+	applied.Status = OctobaConfigStatus{
+		ObservedGeneration: 1,
+		Conditions: []OctobaCondition{{
+			Type:   "Ready",
+			Status: "True",
+			Reason: "Reconciled",
+		}},
+	}
+	return applied, nil
+}
+
+func octobaApplyReadyStatus(name, namespace string, generation int64, status, reason string) *OctobaConfig {
+	return &OctobaConfig{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:       name,
+			Namespace:  namespace,
+			Generation: generation,
+		},
+		Status: OctobaConfigStatus{
+			ObservedGeneration: generation,
+			Conditions: []OctobaCondition{{
+				Type:   "Ready",
+				Status: status,
+				Reason: reason,
+			}},
+		},
+	}
+}
+
+func copyOctobaApplyConfig(cfg *OctobaConfig) *OctobaConfig {
+	if cfg == nil {
+		return nil
+	}
+	copied := *cfg
+	copied.ObjectMeta = *cfg.ObjectMeta.DeepCopy()
+	copied.Status.Conditions = append([]OctobaCondition(nil), cfg.Status.Conditions...)
+	return &copied
+}
+
+func octobaApplyEqualStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}

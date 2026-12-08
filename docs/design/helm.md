@@ -132,4 +132,4 @@ Create the Octoba namespace, the repo namespaces, the NATS Secret, and the strea
 
 Install the CRD before the controller and before `octoba apply`. The chart does both.
 
-Upgrade with `helm upgrade`. The chart replaces its resources in place. See [Upgrade](../upgrade.md).
+Upgrade with `helm upgrade` before re-applying repository configs. The chart replaces its resources in place. See [Upgrade](../upgrade.md).

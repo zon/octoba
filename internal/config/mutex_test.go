@@ -7,7 +7,7 @@ import (
 
 func TestLoadResolvesWorkflowMutex(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -27,7 +27,7 @@ workflows:
 
 func TestLoadDefaultsWorkflowMutexToNone(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/orders.yaml", `namespace: shop
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 workflows:
   orders.created:
     command: [run]
@@ -57,7 +57,7 @@ func TestLoadRejectsInvalidWorkflowMutex(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/orders.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    mutex: "+tt.value+"\n")
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    mutex: "+tt.value+"\n")
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)

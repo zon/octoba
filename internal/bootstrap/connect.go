@@ -35,6 +35,22 @@ func (c *natsConnection) DeleteConsumer(stream, consumer string, options ...nats
 	return c.jetstream.DeleteConsumer(stream, consumer, options...)
 }
 
+func (c *natsConnection) ConsumerInfo(
+	stream string,
+	consumer string,
+	options ...nats.JSOpt,
+) (*nats.ConsumerInfo, error) {
+	return c.jetstream.ConsumerInfo(stream, consumer, options...)
+}
+
+func (c *natsConnection) AddConsumer(
+	stream string,
+	config *nats.ConsumerConfig,
+	options ...nats.JSOpt,
+) (*nats.ConsumerInfo, error) {
+	return c.jetstream.AddConsumer(stream, config, options...)
+}
+
 func (c *natsConnection) Close() {
 	c.conn.Close()
 }

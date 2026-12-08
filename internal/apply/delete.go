@@ -2,363 +2,299 @@ package apply
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"sort"
+	"time"
 
-	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/repository"
-	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 )
 
 const (
-	// StateComponent marks a dispatcher state ConfigMap.
-	StateComponent = "dispatcher-state"
-	// ConsumerPrefix starts the name of every dispatcher consumer.
+	// ConsumerPrefix starts the name of every durable consumer.
 	ConsumerPrefix = "octoba-"
 
 	stateConfigMapSuffix = "-state"
+
+	// DefaultDeleteTimeout is how long delete waits for the OctobaConfig
+	// finalizer to finish.
+	DefaultDeleteTimeout = 2 * time.Minute
+	defaultDeletePoll    = 500 * time.Millisecond
 )
 
-// ConsumerClient deletes the durable consumers Octoba created on a stream.
-type ConsumerClient interface {
-	DeleteConsumer(stream, consumer string, options ...nats.JSOpt) error
+// OctobaConfigDeleteClient reads and deletes OctobaConfig resources.
+type OctobaConfigDeleteClient interface {
+	Get(ctx context.Context, namespace, name string) (*OctobaConfig, error)
+	Delete(ctx context.Context, namespace, name string) error
 }
 
-// DeleteAction is what a delete plan does at one step.
-type DeleteAction string
-
-const (
-	// ActionDeleteDispatcher removes a dispatcher ConfigMap.
-	ActionDeleteDispatcher DeleteAction = "delete-dispatcher"
-	// ActionDeleteState removes a dispatcher state ConfigMap.
-	ActionDeleteState DeleteAction = "delete-state"
-	// ActionDeleteConsumer removes a durable consumer from the stream.
-	ActionDeleteConsumer DeleteAction = "delete-consumer"
-	// ActionDeleteResource removes a workflow resource.
-	ActionDeleteResource DeleteAction = "delete-resource"
-)
-
-// DeleteOperation is one step in a delete plan.
-type DeleteOperation struct {
-	Action   DeleteAction
-	Resource Resource
-	Consumer string
-}
-
-// DeletePlan is the ordered set of changes delete makes.
-type DeletePlan struct {
-	Operations []DeleteOperation
-}
-
-// DeleteInputs are the validated inputs for deleting a config set.
+// DeleteInputs are the inputs for deleting a repository's OctobaConfig.
 type DeleteInputs struct {
-	Set      *config.Set
-	Identity repository.Identity
-	Config   string
+	Set       *config.Set
+	Identity  repository.Identity
+	Config    string
+	Namespace string
+	Name      string
 }
 
-// DeleteRuntime holds the clients delete uses.
+// OctobaDeleteInputs is an alias for DeleteInputs.
+type OctobaDeleteInputs = DeleteInputs
+
+// DeleteRuntime holds the clients and timing delete uses.
 type DeleteRuntime struct {
-	Resources ResourceStore
-	Consumers ConsumerClient
-	Stream    string
+	Client       kubernetes.Interface
+	Configs      any
+	Dynamic      dynamic.Interface
+	Timeout      time.Duration
+	PollInterval time.Duration
 }
 
-// BuildDeletePlan returns the ordered operations that remove a repository's
-// resources. Without Config it selects every config file for the repository.
-// With Config it selects only that config file.
-func BuildDeletePlan(inputs DeleteInputs, existing ExistingResources) (*DeletePlan, error) {
-	names := deleteConfigNames(inputs, existing)
-	octobaNamespace := deleteOctobaNamespace(inputs.Set)
-	var dispatchers []DeleteOperation
-	var states []DeleteOperation
-	var consumers []DeleteOperation
-	dispatcherKeys := make(map[resourceKey]struct{})
-	stateKeys := make(map[resourceKey]struct{})
+// OctobaDeleteRuntime is an alias for DeleteRuntime.
+type OctobaDeleteRuntime = DeleteRuntime
 
-	for _, name := range names {
-		dispatcher := namedConfigMapResource(
-			octobaNamespace,
-			RenderDispatcherConfigMapName(inputs.Identity.Identifier, name),
-		)
-		appendDeleteResource(&dispatchers, ActionDeleteDispatcher, dispatcherKeys, dispatcher)
-		state := namedConfigMapResource(
-			octobaNamespace,
-			RenderStateConfigMapName(inputs.Identity.Identifier, name),
-		)
-		appendDeleteResource(&states, ActionDeleteState, stateKeys, state)
-		consumers = append(consumers, DeleteOperation{
-			Action:   ActionDeleteConsumer,
-			Consumer: RenderConsumerName(inputs.Identity.Identifier, name),
-		})
+// DeleteOctobaConfig deletes each repository OctobaConfig and its OpenCode
+// Secret, then waits for the finalizer to remove the config. It leaves stream
+// subjects, shared Secrets, chart resources, and created Workflows alone.
+func DeleteOctobaConfig(ctx context.Context, inputs DeleteInputs, runtime DeleteRuntime) error {
+	if inputs.Identity.Identifier == "" && inputs.Name == "" {
+		return fmt.Errorf("delete: repository identity is empty")
 	}
-
-	for _, configMap := range existing.ConfigMaps {
-		if configMap == nil || !deleteSelected(configMap.Labels, inputs) {
-			continue
+	if inputs.Set == nil || len(inputs.Set.Configs) == 0 {
+		if inputs.Namespace == "" {
+			return fmt.Errorf("delete: config set is empty")
 		}
-		resource := configMapResource(configMap)
-		switch configMap.Labels[ComponentLabel] {
-		case DispatcherComponent:
-			appendDeleteResource(&dispatchers, ActionDeleteDispatcher, dispatcherKeys, resource)
-		case StateComponent:
-			if configMap.Annotations[RepositoryAnnotation] == inputs.Identity.Annotation {
-				appendDeleteResource(&states, ActionDeleteState, stateKeys, resource)
-			}
+		name := inputs.Name
+		if name == "" {
+			name = inputs.Identity.Identifier
 		}
-	}
-
-	var workflowTemplates []DeleteOperation
-	var configMaps []DeleteOperation
-	var secrets []DeleteOperation
-
-	for _, template := range existing.WorkflowTemplates {
-		if template == nil || !deleteSelected(template.Labels, inputs) {
-			continue
-		}
-		resource := Resource{
-			APIVersion:  WorkflowTemplateAPIVersion,
-			Kind:        WorkflowTemplateKind,
-			Namespace:   template.Namespace,
-			Name:        template.Name,
-			Labels:      template.Labels,
-			Annotations: template.Annotations,
-			Object:      template,
-		}
-		workflowTemplates = append(workflowTemplates, DeleteOperation{Action: ActionDeleteResource, Resource: resource})
-	}
-	for _, configMap := range existing.ConfigMaps {
-		if configMap == nil || !deleteSelected(configMap.Labels, inputs) {
-			continue
-		}
-		if configMap.Labels[ComponentLabel] == DispatcherComponent ||
-			configMap.Labels[ComponentLabel] == StateComponent {
-			continue
-		}
-		resource := configMapResource(configMap)
-		if _, ok := dispatcherKeys[resource.key()]; ok {
-			continue
-		}
-		if _, ok := stateKeys[resource.key()]; ok {
-			continue
-		}
-		configMaps = append(configMaps, DeleteOperation{Action: ActionDeleteResource, Resource: resource})
-	}
-	for _, secret := range existing.Secrets {
-		if secret == nil || !deleteSelected(secret.Labels, inputs) {
-			continue
-		}
-		if secret.Labels[ComponentLabel] != OpenCodeComponent {
-			continue
-		}
-		secrets = append(secrets, DeleteOperation{
-			Action:   ActionDeleteResource,
-			Resource: secretResource(secret),
-		})
-	}
-
-	operations := make([]DeleteOperation, 0,
-		len(dispatchers)+len(states)+len(consumers)+len(workflowTemplates)+len(configMaps)+len(secrets))
-	operations = append(operations, sortedDeleteOperations(dispatchers)...)
-	operations = append(operations, sortedDeleteOperations(states)...)
-	operations = append(operations, sortedConsumers(consumers)...)
-	operations = append(operations, sortedDeleteOperations(workflowTemplates)...)
-	operations = append(operations, sortedDeleteOperations(configMaps)...)
-	operations = append(operations, sortedDeleteOperations(secrets)...)
-
-	return &DeletePlan{Operations: operations}, nil
-}
-
-// DeleteConfigSet reads the repository's existing resources and removes them in
-// delete order. It leaves stream subjects, shared resources, the chart's
-// RoleBindings and NATS Secret copies, source Secrets, the octoba-git Secrets,
-// and existing Workflows alone.
-func DeleteConfigSet(ctx context.Context, inputs DeleteInputs, runtime DeleteRuntime) error {
-	if runtime.Resources == nil {
-		return fmt.Errorf("delete: resource store is nil")
-	}
-
-	namespaces := deleteNamespaces(inputs.Set)
-	existing, err := runtime.Resources.ListExisting(ctx, namespaces)
-	if err != nil {
-		return err
-	}
-
-	plan, err := BuildDeletePlan(inputs, existing)
-	if err != nil {
-		return err
-	}
-
-	executor := &DeleteExecutor{
-		Resources: runtime.Resources,
-		Consumers: runtime.Consumers,
-		Stream:    runtime.Stream,
-	}
-	return executor.Execute(ctx, plan)
-}
-
-// DeleteExecutor performs the client calls for a delete plan.
-type DeleteExecutor struct {
-	Resources ResourceStore
-	Consumers ConsumerClient
-	Stream    string
-}
-
-// Execute runs every operation in delete order.
-func (e *DeleteExecutor) Execute(ctx context.Context, plan *DeletePlan) error {
-	if plan == nil {
-		return nil
-	}
-	for _, operation := range plan.Operations {
-		if err := e.execute(ctx, operation); err != nil {
+		configs, err := deleteConfigClient(runtime)
+		if err != nil {
 			return err
 		}
+		target := deleteTarget{namespace: inputs.Namespace, name: name}
+		if err := deleteOctobaConfig(ctx, configs, target); err != nil {
+			return err
+		}
+		return waitForDeletedConfigs(ctx, runtime, configs, []deleteTarget{target})
+	}
+
+	configs, err := deleteConfigClient(runtime)
+	if err != nil {
+		return err
+	}
+
+	var pending []deleteTarget
+	for _, cfg := range inputs.Set.Configs {
+		if cfg == nil {
+			return fmt.Errorf("delete: config is nil")
+		}
+		if inputs.Config != "" && cfg.Name != inputs.Config {
+			continue
+		}
+		name := inputs.Identity.Identifier
+		if name == "" {
+			name = inputs.Name
+		}
+		target := deleteTarget{
+			namespace: cfg.Namespace,
+			name:      name,
+		}
+		if err := deleteOctobaConfig(ctx, configs, target); err != nil {
+			return err
+		}
+		if err := deleteOpenCodeSecret(ctx, runtime.Client, inputs.Identity, cfg); err != nil {
+			return err
+		}
+		pending = append(pending, target)
+	}
+
+	return waitForDeletedConfigs(ctx, runtime, configs, pending)
+}
+
+type deleteTarget struct {
+	namespace string
+	name      string
+}
+
+func deleteConfigClient(runtime DeleteRuntime) (OctobaConfigDeleteClient, error) {
+	if runtime.Configs != nil {
+		if client, ok := runtime.Configs.(OctobaConfigDeleteClient); ok {
+			return client, nil
+		}
+		if client, ok := runtime.Configs.(octobaConfigDeleteByObject); ok {
+			return &deleteConfigObjectAdapter{client: client}, nil
+		}
+	}
+	if runtime.Dynamic != nil {
+		return NewOctobaConfigStore(runtime.Dynamic), nil
+	}
+	return nil, fmt.Errorf("delete: OctobaConfig client is nil")
+}
+
+type octobaConfigDeleteByObject interface {
+	Get(ctx context.Context, namespace, name string) (*OctobaConfig, error)
+	Delete(ctx context.Context, cfg *OctobaConfig) error
+}
+
+type deleteConfigObjectAdapter struct {
+	client octobaConfigDeleteByObject
+}
+
+func (a *deleteConfigObjectAdapter) Get(
+	ctx context.Context,
+	namespace, name string,
+) (*OctobaConfig, error) {
+	return a.client.Get(ctx, namespace, name)
+}
+
+func (a *deleteConfigObjectAdapter) Delete(ctx context.Context, namespace, name string) error {
+	return a.client.Delete(ctx, &OctobaConfig{ObjectMeta: metav1.ObjectMeta{
+		Name:      name,
+		Namespace: namespace,
+	}})
+}
+
+func deleteOctobaConfig(
+	ctx context.Context,
+	client OctobaConfigDeleteClient,
+	target deleteTarget,
+) error {
+	err := client.Delete(ctx, target.namespace, target.name)
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf(
+			"delete OctobaConfig %q in namespace %q: %w",
+			target.name,
+			target.namespace,
+			err,
+		)
 	}
 	return nil
 }
 
-func (e *DeleteExecutor) execute(ctx context.Context, operation DeleteOperation) error {
-	switch operation.Action {
-	case ActionDeleteConsumer:
-		if e.Consumers == nil {
-			return fmt.Errorf("delete consumer %q: NATS client is nil", operation.Consumer)
-		}
-		err := e.Consumers.DeleteConsumer(e.Stream, operation.Consumer)
-		if errors.Is(err, nats.ErrConsumerNotFound) || errors.Is(err, nats.ErrStreamNotFound) {
+func deleteOpenCodeSecret(
+	ctx context.Context,
+	client kubernetes.Interface,
+	identity repository.Identity,
+	cfg *config.Config,
+) error {
+	if client == nil {
+		return nil
+	}
+	name := RenderOpenCodeSecretName(identity.Identifier, cfg.Name)
+	err := client.CoreV1().Secrets(cfg.Namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("delete OpenCode Secret %q in namespace %q: %w", name, cfg.Namespace, err)
+	}
+	return nil
+}
+
+func waitForDeletedConfigs(
+	ctx context.Context,
+	runtime DeleteRuntime,
+	client OctobaConfigDeleteClient,
+	targets []deleteTarget,
+) error {
+	timeout := runtime.Timeout
+	if timeout <= 0 {
+		timeout = DefaultDeleteTimeout
+	}
+	interval := runtime.PollInterval
+	if interval <= 0 {
+		interval = defaultDeletePoll
+	}
+	if len(targets) == 0 {
+		return nil
+	}
+
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		pending := pendingConfigs(ctx, client, targets)
+		if len(pending) == 0 {
 			return nil
 		}
-		if err != nil {
-			return fmt.Errorf("delete consumer %q on stream %q: %w", operation.Consumer, e.Stream, err)
+		if err := pendingError(pending); err != nil {
+			return err
 		}
-		return nil
-	default:
-		if e.Resources == nil {
-			return fmt.Errorf("delete %s %q: resource store is nil", operation.Resource.Kind, operation.Resource.Name)
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("wait for OctobaConfig finalizer: %w", ctx.Err())
+		case <-deadline.C:
+			return fmt.Errorf(
+				"wait for OctobaConfig %q in namespace %q: timed out waiting for the finalizer after %s",
+				pending[0].name,
+				pending[0].namespace,
+				timeout,
+			)
+		case <-ticker.C:
 		}
-		return e.Resources.Delete(ctx, operation.Resource)
 	}
 }
 
-func deleteConfigNames(inputs DeleteInputs, existing ExistingResources) []string {
-	if inputs.Config != "" {
-		return []string{inputs.Config}
-	}
+type pendingConfig struct {
+	namespace string
+	name      string
+	err       error
+}
 
-	seen := make(map[string]struct{})
-	if inputs.Set != nil {
-		for _, cfg := range inputs.Set.Configs {
-			if cfg != nil && cfg.Name != "" {
-				seen[cfg.Name] = struct{}{}
-			}
-		}
-	}
-	for _, resource := range existing.allResources() {
-		if resource.Labels[ManagedByLabel] != managedByValue ||
-			resource.Labels[PartOfLabel] != inputs.Identity.Identifier {
+func pendingConfigs(
+	ctx context.Context,
+	client OctobaConfigDeleteClient,
+	targets []deleteTarget,
+) []pendingConfig {
+	pending := make([]pendingConfig, 0, len(targets))
+	for _, target := range targets {
+		_, err := client.Get(ctx, target.namespace, target.name)
+		if apierrors.IsNotFound(err) {
 			continue
 		}
-		if name := resource.Labels[InstanceLabel]; name != "" {
-			seen[name] = struct{}{}
-		}
+		pending = append(pending, pendingConfig{
+			namespace: target.namespace,
+			name:      target.name,
+			err:       err,
+		})
 	}
-	for _, configMap := range existing.ConfigMaps {
-		if configMap == nil ||
-			configMap.Labels[ManagedByLabel] != managedByValue ||
-			configMap.Labels[ComponentLabel] != StateComponent ||
-			configMap.Annotations[RepositoryAnnotation] != inputs.Identity.Annotation {
+	return pending
+}
+
+func pendingError(pending []pendingConfig) error {
+	for _, item := range pending {
+		if item.err == nil {
 			continue
 		}
-		if name := configMap.Labels[InstanceLabel]; name != "" {
-			seen[name] = struct{}{}
-		}
+		return fmt.Errorf(
+			"get OctobaConfig %q in namespace %q while waiting for the finalizer: %w",
+			item.name,
+			item.namespace,
+			item.err,
+		)
 	}
-
-	names := make([]string, 0, len(seen))
-	for name := range seen {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+	return nil
 }
 
-func deleteSelected(labels map[string]string, inputs DeleteInputs) bool {
-	if labels[ManagedByLabel] != managedByValue {
-		return false
-	}
-	if labels[PartOfLabel] != inputs.Identity.Identifier {
-		return false
-	}
-	if inputs.Config != "" {
-		return labels[InstanceLabel] == inputs.Config
-	}
-	return true
+// DeleteConfigSet deletes a repository's OctobaConfig and waits for its
+// finalizer. It is the older name for DeleteOctobaConfig.
+func DeleteConfigSet(ctx context.Context, inputs DeleteInputs, runtime DeleteRuntime) error {
+	return DeleteOctobaConfig(ctx, inputs, runtime)
 }
 
-func deleteNamespaces(set *config.Set) []string {
-	seen := map[string]struct{}{deleteOctobaNamespace(set): {}}
-	if set != nil {
-		for _, cfg := range set.Configs {
-			if cfg != nil && cfg.Namespace != "" {
-				seen[cfg.Namespace] = struct{}{}
-			}
-		}
+// Delete removes an OctobaConfig resource.
+func (s *OctobaConfigStore) Delete(ctx context.Context, namespace, name string) error {
+	if s.Dynamic == nil {
+		return fmt.Errorf("delete OctobaConfig %q in namespace %q: dynamic client is nil", name, namespace)
 	}
-
-	namespaces := make([]string, 0, len(seen))
-	for namespace := range seen {
-		namespaces = append(namespaces, namespace)
-	}
-	sort.Strings(namespaces)
-	return namespaces
-}
-
-func deleteOctobaNamespace(set *config.Set) string {
-	if set != nil && set.OctobaNamespace != "" {
-		return set.OctobaNamespace
-	}
-	return config.DefaultOctobaNamespace
-}
-
-func namedConfigMapResource(namespace, name string) Resource {
-	return configMapResource(&corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace},
-	})
-}
-
-func appendDeleteResource(operations *[]DeleteOperation, action DeleteAction, seen map[resourceKey]struct{}, resource Resource) {
-	key := resource.key()
-	if _, ok := seen[key]; ok {
-		return
-	}
-	seen[key] = struct{}{}
-	*operations = append(*operations, DeleteOperation{Action: action, Resource: resource})
-}
-
-func sortedDeleteOperations(operations []DeleteOperation) []DeleteOperation {
-	sorted := append([]DeleteOperation(nil), operations...)
-	sort.Slice(sorted, func(left, right int) bool {
-		leftResource := sorted[left].Resource
-		rightResource := sorted[right].Resource
-		if leftResource.Namespace != rightResource.Namespace {
-			return leftResource.Namespace < rightResource.Namespace
-		}
-		return leftResource.Name < rightResource.Name
-	})
-	return sorted
-}
-
-func sortedConsumers(operations []DeleteOperation) []DeleteOperation {
-	sorted := append([]DeleteOperation(nil), operations...)
-	sort.Slice(sorted, func(left, right int) bool {
-		return sorted[left].Consumer < sorted[right].Consumer
-	})
-	return sorted
-}
-
-func (r ExistingResources) allResources() []Resource {
-	index := newResourceIndex(r)
-	return index.all()
+	return s.Dynamic.Resource(octobaConfigResource).Namespace(namespace).Delete(ctx, name, metav1.DeleteOptions{})
 }

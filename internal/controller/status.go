@@ -1,0 +1,80 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+
+	"github.com/zon/octoba/internal/apply"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
+)
+
+// StatusStore writes the controller-owned status of an OctobaConfig.
+type StatusStore interface {
+	UpdateStatus(ctx context.Context, cfg *apply.OctobaConfig) error
+}
+
+// KubernetesStatusStore writes status through a dynamic Kubernetes client.
+type KubernetesStatusStore struct {
+	Dynamic dynamic.Interface
+}
+
+// UpdateStatus writes the status when it differs from the stored status.
+func (s *KubernetesStatusStore) UpdateStatus(ctx context.Context, cfg *apply.OctobaConfig) error {
+	if cfg == nil {
+		return fmt.Errorf("update OctobaConfig status: config is nil")
+	}
+	if s.Dynamic == nil {
+		return fmt.Errorf("update OctobaConfig %q status: dynamic client is nil", cfg.Name)
+	}
+
+	resource := s.Dynamic.Resource(octobaConfigResource).Namespace(cfg.Namespace)
+	current, err := resource.Get(ctx, cfg.Name, metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("get OctobaConfig %q in namespace %q: %w", cfg.Name, cfg.Namespace, err)
+	}
+
+	status, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&cfg.Status)
+	if err != nil {
+		return fmt.Errorf("encode OctobaConfig %q status: %w", cfg.Name, err)
+	}
+	if reflect.DeepEqual(current.Object["status"], status) {
+		return nil
+	}
+
+	object := current.DeepCopy()
+	object.Object["status"] = status
+	if _, err := resource.UpdateStatus(ctx, object, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("update OctobaConfig %q status in namespace %q: %w", cfg.Name, cfg.Namespace, err)
+	}
+	return nil
+}
+
+func newReadyCondition(
+	cfg *apply.OctobaConfig,
+	reason string,
+	message string,
+) apply.OctobaCondition {
+	status := "False"
+	if reason == ReasonReconciled {
+		status = "True"
+	}
+
+	transition := metav1.Now()
+	if previous, ok := ReadyCondition(cfg); ok &&
+		previous.Status == status &&
+		previous.Reason == reason {
+		transition = previous.LastTransitionTime
+	}
+
+	return apply.OctobaCondition{
+		Type:               "Ready",
+		Status:             status,
+		Reason:             reason,
+		Message:            message,
+		LastTransitionTime: transition,
+		ObservedGeneration: cfg.Generation,
+	}
+}
