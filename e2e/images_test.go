@@ -127,7 +127,7 @@ func TestWorkImageHasOpenCode(t *testing.T) {
 	}
 
 	text := string(contents)
-	if !strings.Contains(text, "https://opencode.ai/install") {
+	if !strings.Contains(text, "https://opencode.ai/v2/install") {
 		t.Errorf("work image Containerfile %s does not install opencode", path)
 	}
 	if !regexp.MustCompile(`OPENCODE_VERSION=\d+\.\d+\.\d+`).MatchString(text) {
