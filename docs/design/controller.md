@@ -10,12 +10,22 @@ The controller holds the shared NATS credential. It is the only component that u
 
 ## Watches
 
-* `OctobaConfig` in each namespace in `repoNamespaces`
+* `OctobaConfig` across every namespace
 * `cluster` ConfigMap in the Octoba namespace
 * `webhooks` ConfigMap in the Octoba namespace
 * NATS reconnect events
 
+The controller uses one cluster-scoped `OctobaConfig` watch and keeps only the configs in `repoNamespaces`. The watch survives a change to the list.
+
 The controller reconciles on every watch event and on a periodic resync.
+
+## Namespaces
+
+`repoNamespaces` in the [cluster config](cluster-config.md) selects the namespaces the controller manages. The controller reads the list from the `cluster` ConfigMap and replaces it on every change.
+
+A namespace added to the list is reconciled from the watch cache without a restart. A namespace removed from the list stops dispatch for its configs and sets `Ready=False` with `NamespaceNotAllowed`. A config in a namespace that was never in the list is never reconciled.
+
+A change to `repoNamespaces` or `limits` in the `cluster` ConfigMap updates the controller without a restart. It rebuilds the reconciler and dispatch service from the new config, then reconciles every allowed config. A malformed `cluster` ConfigMap keeps the last good config and retries on the next event or resync.
 
 ## Reconcile
 
@@ -59,8 +69,8 @@ The controller writes the consumer state to `OctobaConfig.status`. See [OctobaCo
 
 The controller ServiceAccount can:
 
-* get, list, and watch `OctobaConfig` in each namespace in `repoNamespaces`
-* update `OctobaConfig/status`
+* get, list, and watch `OctobaConfig` in every namespace
+* update `OctobaConfig/status` in every namespace
 * create, get, update, and delete WorkflowTemplates, work ConfigMaps, and owned Secrets in repository namespaces
 * create and get Workflows in repository namespaces
 * get, create, update, and delete Leases in the Octoba namespace

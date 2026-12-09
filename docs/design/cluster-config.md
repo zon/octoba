@@ -21,7 +21,7 @@ limits:
   workflowTTL: 168h
 ```
 
-`repoNamespaces` lists the namespaces that hold repository configs. The chart writes it from its `repoNamespaces` value. The [controller](controller.md) watches `OctobaConfig` resources in these namespaces. [`octoba apply`](commands.md#octoba-apply) rejects a config whose `namespace` is not in the list.
+`repoNamespaces` lists the namespaces that hold repository configs. The chart writes it from its `repoNamespaces` value. The [controller](controller.md) watches `OctobaConfig` resources across the cluster and keeps only these namespaces. It applies a change to the list without a restart. [`octoba apply`](commands.md#octoba-apply) rejects a config whose `namespace` is not in the list.
 
 ## Connection
 

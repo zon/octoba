@@ -8,9 +8,11 @@ Consume the stream and create Argo Workflows for each [`OctobaConfig`](octoba-co
 
 ### Requirement: Controller Service
 
-`octoba controller` SHALL run the cluster-wide controller and dispatch service. It SHALL watch `OctobaConfig` resources in each `repoNamespaces` entry, the `cluster` ConfigMap, and the `webhooks` ConfigMap.
+`octoba controller` SHALL run the cluster-wide controller and dispatch service. It SHALL watch `OctobaConfig` resources across every namespace and process only those in a `repoNamespaces` entry. It SHALL watch the `cluster` ConfigMap and the `webhooks` ConfigMap.
 
 It SHALL reconcile on startup, on every watch event, on NATS reconnect, and on a periodic interval.
+
+When the `cluster` ConfigMap changes, it SHALL apply the new `repoNamespaces` and limits without a restart. A malformed `cluster` ConfigMap SHALL keep the last good config and retry on the next event or resync.
 
 A failing config SHALL set `Ready=False` on that resource. It MUST NOT stop other configs or their dispatch.
 
@@ -20,6 +22,44 @@ A failing config SHALL set `Ready=False` on that resource. It MUST NOT stop othe
 - WHEN the controller starts
 - THEN it reconciles both
 - AND it creates their consumers
+
+#### Scenario: Namespace joins the list without a restart
+
+- GIVEN a running controller
+- AND an `OctobaConfig` in a namespace outside `repoNamespaces`
+- WHEN `repoNamespaces` adds the namespace
+- THEN the controller reconciles the config
+- AND it starts dispatch
+- AND it did not restart
+
+#### Scenario: Namespace leaves the list
+
+- GIVEN a reconciled `OctobaConfig` in a namespace in `repoNamespaces`
+- WHEN `repoNamespaces` removes the namespace
+- THEN dispatch for the config stops
+- AND the controller sets `Ready=False` with `reason: NamespaceNotAllowed`
+
+#### Scenario: Config outside the list is ignored
+
+- GIVEN an `OctobaConfig` in a namespace outside `repoNamespaces`
+- WHEN the controller watches it
+- THEN it does not reconcile it
+- AND it writes no status
+- AND it creates no consumer
+
+#### Scenario: Cluster config change re-renders
+
+- GIVEN a reconciled `OctobaConfig`
+- WHEN `limits` in the `cluster` ConfigMap changes
+- THEN the controller reconciles the config with the new limits
+- AND the rendered resources hold the new limits
+
+#### Scenario: Malformed cluster config is ignored
+
+- GIVEN a running controller
+- WHEN the `cluster` ConfigMap becomes invalid
+- THEN the controller keeps the last good config
+- AND its configs keep dispatching
 
 #### Scenario: One config fails alone
 

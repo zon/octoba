@@ -1,0 +1,10 @@
+- The Helm chart creates a `controller-configs` ClusterRole and ClusterRoleBinding. The role allows get, list, and watch on `OctobaConfig` and get, update, and patch on `OctobaConfig/status` in every namespace. The binding uses the controller ServiceAccount.
+- The `controller` ClusterRole moves its `OctobaConfig` permissions to `controller-configs` and keeps only the namespace-scoped permissions for workloads, ConfigMaps, Secrets, and RoleBindings.
+- The controller uses one cluster-wide watch for `OctobaConfig` resources and reconciles only the configs whose namespace is in `repoNamespaces`.
+- A config in a namespace outside `repoNamespaces` is never reconciled. It gets no status and no consumer.
+- The controller reads `repoNamespaces` from the `cluster` ConfigMap at startup and replaces the list when the ConfigMap changes, without a restart.
+- A config whose namespace joins `repoNamespaces` is reconciled and starts dispatch without a controller restart.
+- A config whose namespace leaves `repoNamespaces` stops dispatch and reports `Ready=False` with the reason `NamespaceNotAllowed`.
+- A change to `limits` in the `cluster` ConfigMap updates the reconciler and dispatch service, then re-renders every allowed config with the new limits.
+- A malformed `cluster` ConfigMap keeps the last good config in effect and the controller retries on the next event or resync.
+- Apply a semver minor bump to the release.

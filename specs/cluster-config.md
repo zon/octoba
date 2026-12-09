@@ -43,7 +43,8 @@ The chart SHALL write `repoNamespaces`, `nats`, and `limits` into the `cluster` 
 The chart SHALL create these cluster-scoped resources:
 
 * The `octobaconfigs.octoba.io` CustomResourceDefinition
-* The controller ClusterRole
+* The `controller` ClusterRole
+* The `controller-configs` ClusterRole and ClusterRoleBinding
 * The workflow ClusterRole
 
 It SHALL create these resources in the Octoba namespace:
@@ -126,12 +127,12 @@ The Deployment SHALL run `octoba controller` with the `image.repository` and `im
 - AND the source Secret is mounted at `/etc/octoba/nats`
 
 ### Requirement: Controller Permissions
-The chart SHALL create the controller ServiceAccount, ClusterRole, and RoleBinding in the Octoba namespace. It SHALL create a controller RoleBinding in each `repoNamespaces` entry.
+The chart SHALL create the controller ServiceAccount, the `controller` ClusterRole, the `controller-configs` ClusterRole and ClusterRoleBinding, and a controller RoleBinding in the Octoba namespace. It SHALL create a controller RoleBinding in each `repoNamespaces` entry.
 
 The controller SHALL be allowed to:
 
-* get, list, and watch `OctobaConfig` in each repo namespace
-* update `OctobaConfig/status`
+* get, list, and watch `OctobaConfig` in every namespace
+* update `OctobaConfig/status` in every namespace
 * create, get, update, and delete WorkflowTemplates, work ConfigMaps, and owned Secrets in repo namespaces
 * create and get Workflows in repo namespaces
 * get, create, update, and delete Leases in the Octoba namespace
@@ -144,8 +145,13 @@ The controller SHALL be allowed to:
 
 #### Scenario: Controller reads OctobaConfig resources
 - GIVEN the installed controller ServiceAccount
-- WHEN it lists and watches `OctobaConfig` resources in a repo namespace
+- WHEN it lists and watches `OctobaConfig` resources in any namespace
 - THEN the API server allows the request
+
+#### Scenario: Controller updates status after a namespace leaves the list
+- GIVEN a namespace that left `repoNamespaces`
+- WHEN the controller sets `Ready=False` on its config
+- THEN the API server allows the status update
 
 #### Scenario: Controller creates Workflows
 - GIVEN a `repoNamespaces` entry named `orders`

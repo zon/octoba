@@ -94,7 +94,7 @@ It SHALL:
 
 ### Requirement: Controller Reconciliation
 
-The controller SHALL watch `OctobaConfig` resources in each namespace in `repoNamespaces`. It SHALL reconcile on every watch event and on a periodic resync.
+The controller SHALL watch `OctobaConfig` resources across every namespace and process only those in `repoNamespaces`. It SHALL reconcile on every watch event and on a periodic resync.
 
 For each resource, it SHALL:
 
@@ -128,6 +128,14 @@ The controller SHALL be the only component that updates the stream and manages c
 - THEN the invalid resource has `Ready=False` with `reason: Invalid`
 - AND the valid resource has `Ready=True`
 - AND dispatch for the valid resource continues
+
+#### Scenario: Namespace leaves the list
+
+- GIVEN a reconciled `OctobaConfig`
+- WHEN its namespace leaves `repoNamespaces`
+- THEN dispatch stops
+- AND it sets `Ready=False` with `reason: NamespaceNotAllowed`
+- AND it leaves the generated resources unchanged
 
 #### Scenario: Missing Secret blocks readiness
 
