@@ -13,11 +13,12 @@ import (
 
 func TestExecuteSetsCommandAuthentication(t *testing.T) {
 	tests := []struct {
-		name        string
-		repos       []config.Repo
-		wantToken   string
-		wantRepoDir string
-		wantEnv     map[string]string
+		name             string
+		repos            []config.Repo
+		wantToken        string
+		wantRepoDir      string
+		wantEnv          map[string]string
+		wantGitConfigKey string
 	}{
 		{
 			name: "working directory repository",
@@ -32,6 +33,7 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 				"GH_HOST":             "",
 				"GH_ENTERPRISE_TOKEN": "",
 			},
+			wantGitConfigKey: "credential.https://github.com.helper",
 		},
 		{
 			name: "first repository",
@@ -46,6 +48,7 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 				"GH_HOST":             "",
 				"GH_ENTERPRISE_TOKEN": "",
 			},
+			wantGitConfigKey: "credential.https://github.com.helper",
 		},
 		{
 			name: "github.com host",
@@ -59,6 +62,7 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 				"GH_HOST":             "",
 				"GH_ENTERPRISE_TOKEN": "",
 			},
+			wantGitConfigKey: "credential.https://github.com.helper",
 		},
 		{
 			name: "enterprise host",
@@ -72,6 +76,7 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 				"GH_HOST":             "github.example.com",
 				"GH_ENTERPRISE_TOKEN": "token-octoba",
 			},
+			wantGitConfigKey: "credential.https://github.example.com.helper",
 		},
 		{
 			name: "ssh only",
@@ -130,6 +135,21 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 					t.Errorf("%s = %q, want %q", name, got, want)
 				}
 			}
+			if tt.wantGitConfigKey == "" {
+				if got := environmentValue(command.Env, "GIT_CONFIG_COUNT"); got != "" {
+					t.Errorf("GIT_CONFIG_COUNT = %q, want none", got)
+				}
+			} else {
+				if got := environmentValue(command.Env, "GIT_CONFIG_COUNT"); got != "1" {
+					t.Errorf("GIT_CONFIG_COUNT = %q, want 1", got)
+				}
+				if got := environmentValue(command.Env, "GIT_CONFIG_KEY_0"); got != tt.wantGitConfigKey {
+					t.Errorf("GIT_CONFIG_KEY_0 = %q, want %q", got, tt.wantGitConfigKey)
+				}
+				if got := environmentValue(command.Env, "GIT_CONFIG_VALUE_0"); got != "!gh auth git-credential" {
+					t.Errorf("GIT_CONFIG_VALUE_0 = %q", got)
+				}
+			}
 			if got := environmentValue(command.Env, "KEEP"); got != "value" {
 				t.Errorf("KEEP = %q, want value", got)
 			}
@@ -151,6 +171,29 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 				t.Errorf("command token repo = %q, want %q", selected.Dir, tt.wantRepoDir)
 			}
 		})
+	}
+}
+
+func TestCommandAuthEnvironmentReplacesInheritedGitConfig(t *testing.T) {
+	environment := commandAuthEnvironment([]string{
+		"GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=credential.helper",
+		"GIT_CONFIG_VALUE_0=store",
+		"GIT_CONFIG_KEY_1=user.name",
+		"GIT_CONFIG_VALUE_1=Agent",
+	}, &commandAuth{token: "token", host: "github.com"})
+
+	if got := environmentValue(environment, "GIT_CONFIG_COUNT"); got != "1" {
+		t.Errorf("GIT_CONFIG_COUNT = %q, want 1", got)
+	}
+	if got := environmentValue(environment, "GIT_CONFIG_KEY_0"); got != "credential.https://github.com.helper" {
+		t.Errorf("GIT_CONFIG_KEY_0 = %q", got)
+	}
+	if got := environmentValue(environment, "GIT_CONFIG_VALUE_0"); got != "!gh auth git-credential" {
+		t.Errorf("GIT_CONFIG_VALUE_0 = %q", got)
+	}
+	if got := environmentValue(environment, "GIT_CONFIG_KEY_1"); got != "" {
+		t.Errorf("GIT_CONFIG_KEY_1 = %q, want none", got)
 	}
 }
 
