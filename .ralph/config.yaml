@@ -7,3 +7,5 @@ workflow:
   namespace: ralph-octoba
   image:
     repository: ghcr.io/zon/ralph-go
+
+# The push workflow is defined in .octoba/config.yaml.

@@ -1,0 +1,14 @@
+namespace: ralph-octoba
+
+image: ghcr.io/zon/ralph-go:29.2.7-dev
+
+model: deepseek/deepseek-flash#high
+
+repos:
+  - uri: https://github.com/zon/octoba
+    workingDir: true
+
+workflows:
+  github.zon/octoba.push:
+    mutex: update
+    prompt: Use the update-dependency skill. Check out the dev branch and open the pull request against dev.
