@@ -6,7 +6,7 @@ import (
 	"unicode"
 
 	"github.com/zon/octoba/internal/subjects"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // Output is one workflow output. A string is short form for an output subject.

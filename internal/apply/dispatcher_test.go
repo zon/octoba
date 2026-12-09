@@ -7,7 +7,7 @@ import (
 
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/subjects"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestRenderDispatcherConfigMap(t *testing.T) {

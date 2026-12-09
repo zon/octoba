@@ -16,7 +16,7 @@ import (
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/webhooks"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
