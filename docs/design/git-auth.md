@@ -27,7 +27,7 @@ The `octoba-git` Secret in the repo namespace holds credentials for both transpo
 | `github-app-id` | GitHub App ID |
 | `github-app-private-key` | GitHub App PEM private key |
 
-Octoba requires `ssh-privatekey` when a config has an SSH repo. It requires `github-app-id` and `github-app-private-key` when a config has an HTTPS repo. The GitHub App credentials authenticate the HTTPS clones and the `gh` commands in the workflow command. See [Commands](#commands).
+Octoba requires `ssh-privatekey` when a config has an SSH repo. It requires `github-app-id` and `github-app-private-key` when a config has an HTTPS repo. The GitHub App credentials authenticate the HTTPS clones and the `gh` and Git operations in the workflow command. See [Commands](#commands).
 
 An SSH-only Secret may use type `kubernetes.io/ssh-auth`. A Secret with GitHub App keys uses type `Opaque`.
 
@@ -92,7 +92,7 @@ The work step groups repos by installation, so it mints one token per installati
 
 ### Commands
 
-`octoba work` gives the workflow command an installation token, so the command can run `gh`. It uses the HTTPS repo that sets `workingDir`. When no HTTPS repo sets it, it uses the first HTTPS repo. It sets `GH_TOKEN` for `github.com`. For a GitHub Enterprise Server host, it sets `GH_HOST` and `GH_ENTERPRISE_TOKEN`.
+`octoba work` gives the workflow command an installation token, so the command can run `gh` and Git over HTTPS. It uses the HTTPS repo that sets `workingDir`. When no HTTPS repo sets it, it uses the first HTTPS repo. It sets `GH_TOKEN` for `github.com`. For a GitHub Enterprise Server host, it sets `GH_HOST` and `GH_ENTERPRISE_TOKEN`. It configures `gh` as the Git credential helper for the host in the command environment, so Git gets the token from `gh` without writing it to a file.
 
 The token stays in the command environment. Octoba never writes it to a file, an argument, the work ConfigMap, or output. The command can use it until it expires. Only that installation is available to the command.
 
