@@ -7,7 +7,7 @@ require (
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/nats-io/nats-server/v2 v2.15.3
 	github.com/nats-io/nats.go v1.56.0
-	github.com/nats-io/nkeys v0.4.17
+	github.com/nats-io/nkeys v0.4.18
 	go.yaml.in/yaml/v3 v3.0.6
 	helm.sh/helm/v4 v4.3.3
 	k8s.io/api v0.37.3
