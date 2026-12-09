@@ -25,7 +25,7 @@ const (
 	// GitHubAppPrivateKeyFile is the GitHub App private key file in GitDir.
 	GitHubAppPrivateKeyFile = "github-app-private-key"
 
-	githubAPIVersion = "2022-11-28"
+	githubAPIVersion = "2026-03-10"
 	githubJWTExpiry  = 9 * time.Minute
 )
 
