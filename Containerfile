@@ -1,6 +1,6 @@
 # Release image for ghcr.io/zon/octoba.
 
-FROM --platform=linux/amd64 golang:1.27.5-alpine3.24@sha256:b06f2e2c1335c73a9a528db388690cf5190e2d93d1352bfe962ddd2cfc21b968 AS build
+FROM --platform=linux/amd64 golang:1.27.5-alpine3.25@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 
 ARG VERSION=dev
 
