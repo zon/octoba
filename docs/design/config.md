@@ -3,6 +3,7 @@
 `.octoba/config.yaml` repository config schema. Most properties are optional. The schema is easy to write. [`octoba apply`](commands.md#octoba-apply) converts it to the rigid [`OctobaConfig`](octoba-config.md).
 
 ```yaml
+context: string         # Kubernetes context for apply and delete
 namespace: string       # required
 octobaNamespace: string # default: octoba
 image: <image>          # default image
@@ -14,6 +15,7 @@ workflows:
   <subject-pattern>: <workflow>
 ```
 
+* `context` — Sets the Kubernetes context for [`octoba apply`](commands.md#octoba-apply) and [`octoba delete`](commands.md#octoba-delete). `--context` overrides it. Without either, the commands use the current kubeconfig context. The value stays local and is not part of the `OctobaConfig`
 * `namespace` — Sets the namespace the workflows run in. It must be in the [Helm chart](helm.md)'s `repoNamespaces`
 * `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The controller lives here. It is the chart release namespace. Defaults to `octoba`
 * `<image>` — Defines the default container [image](#image) for each workflow
@@ -193,7 +195,7 @@ A workflow that sets `prompt` runs `opencode run` with the prompt as the message
 
 The workflow `prompt`, `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
 
-`octoba work` resolves the mapping at runtime. The `name`, `subjects`, `image`, `model`, `deadLetter`, `secrets`, and `repos` fields cannot use input mapping.
+`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `image`, `model`, `deadLetter`, `secrets`, and `repos` fields cannot use input mapping.
 
 ### Output
 

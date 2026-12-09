@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/alecthomas/kong"
+	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/version"
 )
 
@@ -20,6 +21,16 @@ type App struct {
 	Controller ControllerCmd    `cmd:"" help:"Run the cluster-wide controller."`
 	Work       WorkCmd          `cmd:"" help:"Run one workflow step."`
 	Gateway    GatewayCmd       `cmd:"" help:"Run the webhook gateway."`
+}
+
+func resolveContext(flagContext string, set *config.Set) string {
+	if flagContext != "" {
+		return flagContext
+	}
+	if set == nil {
+		return ""
+	}
+	return set.Context
 }
 
 // Run executes the command line and returns its exit code.

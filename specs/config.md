@@ -45,6 +45,28 @@ The config MUST set `namespace`. It MUST be a namespace in `repoNamespaces` from
 - WHEN the config is validated
 - THEN the command reports an error naming the namespace
 
+### Requirement: Kubernetes Context
+
+A config MAY set `context`. It MUST set the Kubernetes context for `octoba apply` and `octoba delete`. `--context` MUST override it. Without either, the commands MUST use the current kubeconfig context. The value MUST stay local and MUST NOT be part of the `OctobaConfig`.
+
+#### Scenario: Config context is used
+
+- GIVEN a config with `context: kind-orders`
+- WHEN the user runs `octoba apply` or `octoba delete` without `--context`
+- THEN the command targets the `kind-orders` context
+
+#### Scenario: Flag overrides the config context
+
+- GIVEN a config with `context: kind-orders`
+- WHEN the user runs `octoba apply --context kind-billing`
+- THEN the command targets the `kind-billing` context
+
+#### Scenario: No context is set
+
+- GIVEN a config without `context`
+- WHEN the user runs `octoba apply` or `octoba delete` without `--context`
+- THEN the command targets the current kubeconfig context
+
 ### Requirement: Image
 
 An image MAY be a string or an object. A string MUST be `repository` or `repository:tag`. A tag after the last `:` sets the tag. Without a tag, the image has no tag. An object MUST set `repository` and MAY set `tag`.
@@ -468,7 +490,7 @@ Workflow `prompt`, `command`, `args`, and every output `default` MAY contain inp
 * `{{header.x}}` reads header `x` from the NATS headers
 * `{{body.order.total}}` reads the dotted path from the JSON body
 
-Input mapping MUST NOT appear in `name`, `subjects`, `image`, `model`, `deadLetter`, `secrets`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
+Input mapping MUST NOT appear in `context`, `name`, `subjects`, `image`, `model`, `deadLetter`, `secrets`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
 
 #### Scenario: Mapping in allowed fields
 
@@ -480,7 +502,7 @@ Input mapping MUST NOT appear in `name`, `subjects`, `image`, `model`, `deadLett
 
 #### Scenario: Mapping in a disallowed field
 
-- GIVEN a workflow `name`, `subjects`, `image`, `model`, or `deadLetter`, or a `repos` or `secrets` field, that contains an input mapping
+- GIVEN a `context`, workflow `name`, `subjects`, `image`, `model`, or `deadLetter`, or a `repos` or `secrets` field, that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
 

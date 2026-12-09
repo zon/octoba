@@ -58,6 +58,23 @@ func TestLoadRequiresConfigFile(t *testing.T) {
 	}
 }
 
+func TestLoadKubernetesContext(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/config.yaml", "context: kind-orders\nnamespace: shop\n")
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	if got := set.Context; got != "kind-orders" {
+		t.Errorf("context = %q, want %q", got, "kind-orders")
+	}
+	if got := set.Configs[0].Context; got != "kind-orders" {
+		t.Errorf("config context = %q, want %q", got, "kind-orders")
+	}
+}
+
 func TestLoadDefaultsOctobaNamespace(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\n")

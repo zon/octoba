@@ -63,6 +63,15 @@ func TestLoadRejectsInputMappingOutsideAllowedFields(t *testing.T) {
 		wantField string
 	}{
 		{
+			name: "context",
+			config: `context: "kind-{{subject}}"
+workflows:
+  orders.created:
+    command: [run]
+`,
+			wantField: "context",
+		},
+		{
 			name: "workflow name",
 			config: `workflows:
   orders.created:

@@ -19,13 +19,12 @@ type DeleteCmd struct {
 }
 
 func (c *DeleteCmd) Run(app *App) error {
-	options := c.options(app.Context)
-
 	root := "."
 	set, err := config.Load(root)
 	if err != nil {
 		return err
 	}
+	options := c.options(resolveContext(app.Context, set))
 
 	client, err := kubernetesClient(options.Context)
 	if err != nil {
