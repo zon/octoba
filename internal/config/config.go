@@ -33,6 +33,7 @@ const (
 type Config struct {
 	File            string               `yaml:"-"`
 	Name            string               `yaml:"-"`
+	Context         string               `yaml:"context"`
 	Namespace       string               `yaml:"namespace"`
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
@@ -107,6 +108,7 @@ type Workflow struct {
 // Set holds the repository config.
 type Set struct {
 	Configs         []*Config
+	Context         string
 	OctobaNamespace string
 }
 
@@ -155,6 +157,7 @@ func Load(root string, options ...LoadOption) (*Set, error) {
 
 	set := &Set{
 		Configs:         []*Config{config},
+		Context:         config.Context,
 		OctobaNamespace: config.OctobaNamespace,
 	}
 	if err := checkWorkflowNames(set); err != nil {

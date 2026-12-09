@@ -6,6 +6,9 @@ import (
 )
 
 func (c *Config) validateInputMappings() error {
+	if err := validateDisallowedInputMapping(c.File, "context", c.Context); err != nil {
+		return err
+	}
 	if err := validateImageMappings(c.Image, c.File, "image"); err != nil {
 		return err
 	}

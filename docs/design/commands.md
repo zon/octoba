@@ -6,7 +6,7 @@ Prints the version of the running build.
 
 ## Global Options
 
-* `--context` — Target this Kubernetes context. It goes before or after the command name.
+* `--context` — Target this Kubernetes context. It goes before or after the command name. It overrides `context` in [`.octoba/config.yaml`](config.md).
 
 ## `octoba apply`
 
@@ -15,6 +15,7 @@ Reads [`.octoba/config.yaml`](config.md). It validates the file and converts it 
 Steps:
 
 * Load the config file and the cluster config
+* Connect with the `context` from the config, unless `--context` is set
 * Resolve the [repository identity](#repository-identity) from `--repo` or the Git origin
 * Validate the config and [convert it](config.md#conversion) to the rigid CR form
 * Reject a `namespace` that is not in `repoNamespaces`
@@ -58,7 +59,7 @@ The identifier names the `OctobaConfig`, sets its `part-of` label, and prefixes 
 
 ## `octoba delete`
 
-Deletes the `OctobaConfig` for a repository and waits for its finalizer.
+Deletes the `OctobaConfig` for a repository and waits for its finalizer. It connects with the `context` from the config, unless `--context` is set.
 
 It deletes:
 

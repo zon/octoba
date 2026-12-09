@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/alecthomas/kong"
+	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/version"
 )
 
@@ -85,6 +86,44 @@ func TestContextFlagIsGlobal(t *testing.T) {
 			}
 			if app.Context != "kind-test" {
 				t.Errorf("Context = %q, want %q", app.Context, "kind-test")
+			}
+		})
+	}
+}
+
+func TestResolveContext(t *testing.T) {
+	tests := []struct {
+		name        string
+		flagContext string
+		set         *config.Set
+		want        string
+	}{
+		{
+			name:        "flag context",
+			flagContext: "kind-flag",
+			set:         &config.Set{Context: "kind-config"},
+			want:        "kind-flag",
+		},
+		{
+			name: "config context",
+			set:  &config.Set{Context: "kind-config"},
+			want: "kind-config",
+		},
+		{
+			name: "no context",
+			set:  &config.Set{},
+			want: "",
+		},
+		{
+			name: "nil set",
+			want: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolveContext(tt.flagContext, tt.set); got != tt.want {
+				t.Errorf("resolveContext() = %q, want %q", got, tt.want)
 			}
 		})
 	}

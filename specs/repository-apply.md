@@ -10,6 +10,8 @@ Apply and delete a repository's `OctobaConfig` and the Secrets it needs. The con
 
 `octoba apply` SHALL read [`.octoba/config.yaml`](config.md) and the [cluster config](cluster-config.md).
 
+It SHALL use the [config context](config.md#requirement-kubernetes-context) unless `--context` is set.
+
 It SHALL resolve the [repository identifier](config.md#requirement-repository-identity) from `--repo` when set, otherwise from the Git origin.
 
 It SHALL validate the config, convert it to [`OctobaConfig.spec`](octoba-config.md#requirement-spec-conversion), write the required Secrets, and server-side apply the resource in the config namespace.
@@ -215,7 +217,7 @@ A missing provider key SHALL fail `octoba apply` before it writes the resource. 
 
 ### Requirement: Delete Command
 
-`octoba delete` SHALL delete the `OctobaConfig` for the repository and wait for its finalizer.
+`octoba delete` SHALL delete the `OctobaConfig` for the repository and wait for its finalizer. It SHALL use the [config context](config.md#requirement-kubernetes-context) unless `--context` is set.
 
 It SHALL remove the OpenCode Secret when it still exists.
 
