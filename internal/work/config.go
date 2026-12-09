@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/zon/octoba/internal/config"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const (
