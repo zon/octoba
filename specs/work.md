@@ -154,9 +154,11 @@ The command SHALL run in `/workspace` by default. When a repo sets `workingDir: 
 
 ### Requirement: Command Authentication
 
-When the work ConfigMap lists an HTTPS repo, `octoba work` SHALL give the command an installation token so its `gh` commands authenticate. It SHALL use the installation of the HTTPS repo that sets `workingDir`. When no HTTPS repo sets it, it SHALL use the first HTTPS repo. Only that installation SHALL be available to the command.
+When the work ConfigMap lists an HTTPS repo, `octoba work` SHALL give the command an installation token so its `gh` commands and HTTPS Git operations authenticate. It SHALL use the installation of the HTTPS repo that sets `workingDir`. When no HTTPS repo sets it, it SHALL use the first HTTPS repo. Only that installation SHALL be available to the command.
 
 For a `github.com` repo, it SHALL set `GH_TOKEN` in the command environment. For a GitHub Enterprise Server repo, it SHALL set `GH_HOST` and `GH_ENTERPRISE_TOKEN`. It MUST NOT set `GH_HOST` or `GH_ENTERPRISE_TOKEN` for `github.com`.
+
+It SHALL configure `gh` as the Git credential helper for the host in the command environment, so the command's HTTPS Git operations authenticate.
 
 The token MUST stay in the command environment. Octoba MUST NOT write it to a file, an argument, the work ConfigMap, or output.
 
@@ -181,6 +183,13 @@ When the work ConfigMap lists only SSH repos, it SHALL NOT set any of these vari
 - WHEN the command runs
 - THEN `GH_HOST` holds the host
 - AND `GH_ENTERPRISE_TOKEN` holds the installation token
+
+#### Scenario: Git operations authenticate
+
+- GIVEN a work ConfigMap with an HTTPS repo
+- WHEN the command runs `git push` or `git fetch` over HTTPS
+- THEN Git authenticates with the installation token
+- AND the token is not in the Git configuration
 
 #### Scenario: SSH only
 

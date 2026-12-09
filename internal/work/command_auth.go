@@ -60,8 +60,10 @@ func commandAuthEnvironment(environment []string, auth *commandAuth) []string {
 	}
 
 	if auth.host == "github.com" {
-		return setEnvironment(environment, "GH_TOKEN", auth.token)
+		environment = setEnvironment(environment, "GH_TOKEN", auth.token)
+	} else {
+		environment = setEnvironment(environment, "GH_HOST", auth.host)
+		environment = setEnvironment(environment, "GH_ENTERPRISE_TOKEN", auth.token)
 	}
-	environment = setEnvironment(environment, "GH_HOST", auth.host)
-	return setEnvironment(environment, "GH_ENTERPRISE_TOKEN", auth.token)
+	return configureCredentialHelper(environment, auth.host)
 }
