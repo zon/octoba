@@ -1,6 +1,6 @@
 namespace: ralph-octoba
 
-image: ghcr.io/zon/go-dev:1.0.2
+image: ghcr.io/zon/go-dev:1.0.6
 
 model: deepseek/deepseek-flash#high
 
