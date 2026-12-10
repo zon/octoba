@@ -230,6 +230,7 @@ func TestControllerRunWatchesOctobaConfigsClusterWide(t *testing.T) {
 		},
 		storedConfig(t, outside), storedConfig(t, allowed),
 	)
+	consumers := newFakeConsumerClient()
 	controller := &Controller{
 		Kubernetes:   kubernetesClient,
 		Dynamic:      dynamicClient,
@@ -240,6 +241,7 @@ func TestControllerRunWatchesOctobaConfigsClusterWide(t *testing.T) {
 			State:   nats.StreamState{LastSeq: 100},
 			Config:  nats.StreamConfig{Name: "octoba"},
 		}},
+		Consumers: consumers,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -251,6 +253,12 @@ func TestControllerRunWatchesOctobaConfigsClusterWide(t *testing.T) {
 
 	waitForReconciledConfig(t, dynamicClient, allowed)
 	assertConfigNotReconciled(t, dynamicClient, outside)
+	if !consumers.has(ConsumerName(allowed)) {
+		t.Errorf("consumer %q was not created for the allowed config", ConsumerName(allowed))
+	}
+	if consumers.has(ConsumerName(outside)) {
+		t.Errorf("consumer %q was created for the config outside repoNamespaces", ConsumerName(outside))
+	}
 	assertClusterWideConfigWatch(t, dynamicClient)
 
 	cancel()
@@ -261,6 +269,66 @@ func TestControllerRunWatchesOctobaConfigsClusterWide(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func TestControllerReconcileSkipsConfigsOutsideRepoNamespaces(t *testing.T) {
+	allowed := testConfig()
+	outside := testConfig()
+	outside.Name = "github.com-zon-other"
+	outside.Namespace = "other"
+	outside.UID = "other-uid"
+
+	kubernetesObjects := append([]runtime.Object{testClusterConfigMap(t)}, testControllerSecrets()...)
+	kubernetesObjects = append(kubernetesObjects, controllerSecretsIn("other")...)
+	kubernetesClient := fake.NewSimpleClientset(kubernetesObjects...)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		storedConfig(t, outside), storedConfig(t, allowed),
+	)
+	consumers := newFakeConsumerClient()
+	controller := &Controller{
+		Kubernetes: kubernetesClient,
+		Dynamic:    dynamicClient,
+		Namespace:  "octoba",
+		Stream: &controllerStream{info: &nats.StreamInfo{
+			Created: fixedTime("2026-12-02T12:00:00Z"),
+			State:   nats.StreamState{LastSeq: 100},
+			Config:  nats.StreamConfig{Name: "octoba"},
+		}},
+		Consumers: consumers,
+	}
+
+	if err := controller.Reconcile(context.Background(), allowed, outside); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	reconciled, err := apply.NewOctobaConfigStore(dynamicClient).Get(context.Background(), allowed.Namespace, allowed.Name)
+	if err != nil {
+		t.Fatalf("get reconciled OctobaConfig: %v", err)
+	}
+	condition, ok := ReadyCondition(reconciled)
+	if !ok || condition.Status != "True" || condition.Reason != ReasonReconciled {
+		t.Errorf("Ready condition = %+v, want True Reconciled", condition)
+	}
+	if !consumers.has(ConsumerName(allowed)) {
+		t.Errorf("consumer %q was not created for the allowed config", ConsumerName(allowed))
+	}
+
+	assertConfigNotReconciled(t, dynamicClient, outside)
+	if consumers.has(ConsumerName(outside)) {
+		t.Errorf("consumer %q was created for the config outside repoNamespaces", ConsumerName(outside))
+	}
+	configMaps, err := kubernetesClient.CoreV1().ConfigMaps(outside.Namespace).List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list work ConfigMaps in %q: %v", outside.Namespace, err)
+	}
+	if len(configMaps.Items) != 0 {
+		t.Errorf("work ConfigMaps in %q = %d, want none", outside.Namespace, len(configMaps.Items))
 	}
 }
 

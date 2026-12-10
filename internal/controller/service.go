@@ -219,7 +219,7 @@ func (c *Controller) reconcileAll(
 }
 
 // Reconcile lists every config once and reconciles it. When configs are given,
-// it reconciles only those.
+// it reconciles only those whose namespace is in repoNamespaces.
 func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConfig) error {
 	if c.Kubernetes == nil {
 		return fmt.Errorf("reconcile controller: Kubernetes client is nil")
@@ -253,6 +253,9 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 	}
 	reconciler := c.newReconciler(cluster)
 	for _, cfg := range configs {
+		if cfg != nil && !namespaceAllowed(cfg.Namespace, cluster.RepoNamespaces) {
+			continue
+		}
 		if err := reconciler.Reconcile(ctx, cfg); err != nil {
 			failures = append(failures, err)
 			continue
