@@ -354,6 +354,14 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 		},
 		storedConfig(t, orders), storedConfig(t, added),
 	)
+	messages := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:   messages,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
 	controller := &Controller{
 		Kubernetes:   kubernetesClient,
 		Dynamic:      dynamicClient,
@@ -364,6 +372,8 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 			State:   nats.StreamState{LastSeq: 100},
 			Config:  nats.StreamConfig{Name: "octoba"},
 		}},
+		Consumers: newFakeConsumerClient(),
+		Dispatch:  service,
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -374,10 +384,17 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 	}()
 
 	waitForReconciledConfig(t, dynamicClient, orders)
+	waitForDispatchLoop(t, service, dispatchKey(orders))
 	assertConfigNotReconciled(t, dynamicClient, added)
+	waitForDispatchLoopCount(t, service, 1)
 
 	updateClusterConfig(t, kubernetesClient, "added")
 	waitForReconciledConfig(t, dynamicClient, added)
+	waitForDispatchLoop(t, service, dispatchKey(added))
+	waitForLifecycleSubscriptions(t, messages, 2)
+	if subscription := messages.subscription(ConsumerName(added)); subscription == nil {
+		t.Errorf("consumer %q was not subscribed after its namespace joined repoNamespaces", ConsumerName(added))
+	}
 
 	updateConfigGeneration(t, dynamicClient, orders, 1)
 	updateConfigGeneration(t, dynamicClient, added, 1)
