@@ -251,7 +251,7 @@ It SHALL require each remaining output to be UTF-8 JSON and to fit `limits.natsP
 
 `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and output subject. A retry within the duplicate window MUST NOT publish a second message for the same output. An output published before a later failure SHALL remain published.
 
-An output read, validation, or publish failure SHALL make `octoba work` exit with code 1.
+An output read, validation, or publish failure SHALL make `octoba work` exit with code 1. See [Work Step Outage](nats-connection.md#requirement-work-step-outage) for a NATS outage.
 
 #### Scenario: Output file is published
 

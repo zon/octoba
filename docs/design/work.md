@@ -38,7 +38,7 @@ The command runs in `/workspace` by default. When one repository sets `workingDi
 
 ## Failure
 
-The step fails on a clone failure, a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures and with 3 when it cannot fetch the source message or the epoch differs. See [Dead Letter](dead-letter.md#work) for retry and dead-letter behavior.
+The step fails on a clone failure, a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures and with 3 when it cannot fetch the source message or the epoch differs. See [Dead Letter](dead-letter.md#work) for retry and dead-letter behavior and [NATS Connection](nats-connection.md#work-step) for a NATS outage.
 
 ## Output
 

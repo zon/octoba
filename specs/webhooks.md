@@ -352,7 +352,7 @@ The gateway SHALL publish the raw request body to `github.<path>.<event>`, where
 
 It SHALL copy only `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-ID`, `X-GitHub-Hook-Installation-Target-Type`, `Content-Type`, and `User-Agent` as NATS headers. It MUST drop every other header. It SHALL set `Nats-Msg-Id` from `X-GitHub-Delivery` when the header is present. A request without it SHALL publish without `Nats-Msg-Id`.
 
-The gateway SHALL wait for the stream to store the message and return 202. It SHALL return 503 when the stream does not store the message.
+The gateway SHALL wait for the stream to store the message and return 202. It SHALL return 503 when the stream does not store the message, including when the NATS connection is down. See [Gateway Readiness](nats-connection.md#requirement-gateway-readiness).
 
 #### Scenario: Payload is published
 

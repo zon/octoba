@@ -38,7 +38,7 @@ It then applies the repo `filters` to the JSON body. It returns 202 for an event
 
 It publishes the payload to the subject for the repo and event. It writes the payload as the NATS body. It copies five `X-GitHub-*` headers: `X-GitHub-Event`, `X-GitHub-Delivery`, `X-GitHub-Hook-ID`, `X-GitHub-Hook-Installation-Target-ID`, and `X-GitHub-Hook-Installation-Target-Type`. It also copies `Content-Type` and `User-Agent`. It drops all other headers. It sets `Nats-Msg-Id` from `X-GitHub-Delivery`, so a manual redelivery within the stream duplicate window does not queue a second message. A request without `X-GitHub-Delivery` publishes without `Nats-Msg-Id`.
 
-It waits for the stream to store the message, then returns 202. It returns 503 when the stream does not store it.
+It waits for the stream to store the message, then returns 202. It returns 503 when the stream does not store it, including when the NATS connection is down. See [NATS Connection](nats-connection.md#gateway-readiness) for readiness during an outage.
 
 ## Trust
 

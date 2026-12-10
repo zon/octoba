@@ -13,7 +13,7 @@ The controller holds the shared NATS credential. It is the only component that u
 * `OctobaConfig` across every namespace
 * `cluster` ConfigMap in the Octoba namespace
 * `webhooks` ConfigMap in the Octoba namespace
-* NATS reconnect events
+* NATS reconnect events. See [NATS Connection](nats-connection.md#reconnect)
 
 The controller uses one cluster-scoped `OctobaConfig` watch and keeps only the configs in `repoNamespaces`. The watch survives a change to the list.
 
@@ -80,4 +80,4 @@ The NATS credential needs stream read, stream info, stream update, consumer mana
 
 ## Failure Isolation
 
-A failing config sets `Ready=False` on that `OctobaConfig`. It does not stop other configs or their dispatch. Readiness of the Deployment reflects the process, not the configs.
+A failing config sets `Ready=False` on that `OctobaConfig`. It does not stop other configs or their dispatch. Readiness of the Deployment reflects the process, not the configs. A NATS outage does not stop the process. See [NATS Connection](nats-connection.md#controller-health).
