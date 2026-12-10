@@ -1603,10 +1603,43 @@ func TestControllerStopsDispatchWhenConfigLeavesCluster(t *testing.T) {
 	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
 
 	controller := &Controller{}
-	controller.applyConfigEvent(ctx, configEvent{config: cfg, deleted: true}, nil, service)
+	controller.applyConfigEvent(ctx, testCluster(), configEvent{config: cfg, deleted: true}, nil, service)
 
 	waitForDispatchLoopDone(t, loop)
 	waitForDispatchLoopCount(t, service, 0)
+}
+
+func TestDispatchServiceReloadUpdatesLimits(t *testing.T) {
+	deadLetters := &dispatcher.NATSDeadLetterPublisher{PayloadLimit: 1 << 20}
+	service := &DispatchService{
+		StreamName:  "before",
+		Attempts:    5,
+		Timeout:     time.Hour,
+		DeadLetters: deadLetters,
+	}
+	cluster := testCluster()
+	cluster.NATS.Stream = "after"
+	cluster.Limits = apply.LimitsConfig{
+		NATSPayload:      "2M",
+		DispatchAttempts: 9,
+		DispatchTimeout:  "30m",
+		WorkflowTTL:      "48h",
+	}
+
+	service.Reload(cluster)
+
+	if service.StreamName != "after" {
+		t.Errorf("stream name = %q, want after", service.StreamName)
+	}
+	if service.Attempts != 9 {
+		t.Errorf("dispatch attempts = %d, want 9", service.Attempts)
+	}
+	if service.Timeout != 30*time.Minute {
+		t.Errorf("dispatch timeout = %s, want 30m", service.Timeout)
+	}
+	if deadLetters.PayloadLimit != 2_000_000 {
+		t.Errorf("dead-letter payload limit = %d, want 2000000", deadLetters.PayloadLimit)
+	}
 }
 
 func TestDispatchServiceRestartsWhenConsumerChanges(t *testing.T) {

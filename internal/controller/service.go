@@ -110,41 +110,28 @@ func (c *Controller) Run(ctx context.Context) error {
 		defer service.StopAll()
 	}
 	events := make(chan configEvent, 128)
-	webhookEvents := make(chan *corev1.ConfigMap, 16)
+	configMapEvents := make(chan *corev1.ConfigMap, 16)
 
-	factories := make([]dynamicinformer.DynamicSharedInformerFactory, 0, len(cluster.RepoNamespaces))
-	for _, namespace := range uniqueNamespaces(cluster.RepoNamespaces) {
-		factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(
-			c.Dynamic,
-			c.resyncPeriod(),
-			namespace,
-			nil,
-		)
-		informer := factory.ForResource(octobaConfigResource).Informer()
-		_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-			AddFunc: func(object interface{}) {
-				c.enqueue(events, object, false)
-			},
-			UpdateFunc: func(_, object interface{}) {
-				c.enqueue(events, object, false)
-			},
-			DeleteFunc: func(object interface{}) {
-				c.enqueue(events, object, true)
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("watch OctobaConfig resources in namespace %q: %w", namespace, err)
-		}
-		factories = append(factories, factory)
+	factory := dynamicinformer.NewDynamicSharedInformerFactory(c.Dynamic, c.resyncPeriod())
+	informer := factory.ForResource(octobaConfigResource).Informer()
+	_, err = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: func(object interface{}) {
+			c.enqueue(events, object, false)
+		},
+		UpdateFunc: func(_, object interface{}) {
+			c.enqueue(events, object, false)
+		},
+		DeleteFunc: func(object interface{}) {
+			c.enqueue(events, object, true)
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("watch OctobaConfig resources: %w", err)
 	}
 
-	for _, factory := range factories {
-		factory.Start(ctx.Done())
-	}
-	for _, factory := range factories {
-		factory.WaitForCacheSync(ctx.Done())
-	}
-	if err := c.watchWebhooks(ctx, webhookEvents); err != nil {
+	factory.Start(ctx.Done())
+	factory.WaitForCacheSync(ctx.Done())
+	if err := c.watchConfigMaps(ctx, configMapEvents); err != nil {
 		return err
 	}
 
@@ -160,27 +147,48 @@ func (c *Controller) Run(ctx context.Context) error {
 			}
 			c.logf("controller: NATS reconnected; resuming dispatch")
 			c.reconcileAll(ctx, cluster, reconciler, service)
-		case configMap := <-webhookEvents:
+		case configMap := <-configMapEvents:
 			if configMap == nil {
+				continue
+			}
+			if configMap.Name == bootstrap.ConfigMapName {
+				previous := cluster
+				updated, err := c.loadCluster(ctx)
+				if err != nil {
+					c.logf("controller: reload cluster config: %v", err)
+					continue
+				}
+				cluster = updated
+				reconciler.Cluster = updated
+				if dispatchSettingsChanged(previous, updated) {
+					service.Reload(updated)
+				}
+				c.stopRemovedNamespaces(ctx, previous.RepoNamespaces, updated.RepoNamespaces, reconciler, service)
+				c.reconcileAll(ctx, cluster, reconciler, service)
 				continue
 			}
 			if err := c.reconcileWebhooks(ctx, cluster, stream); err != nil {
 				c.logf("controller: reconcile webhooks: %v", err)
 			}
 		case event := <-events:
-			c.applyConfigEvent(ctx, event, reconciler, service)
+			c.applyConfigEvent(ctx, cluster, event, reconciler, service)
 		}
 	}
 }
 
 func (c *Controller) applyConfigEvent(
 	ctx context.Context,
+	cluster *apply.ClusterConfig,
 	event configEvent,
 	reconciler *Reconciler,
 	service *DispatchService,
 ) {
 	cfg := event.config
 	if cfg == nil {
+		return
+	}
+	if !namespaceAllowed(cfg.Namespace, cluster.RepoNamespaces) {
+		service.Stop(dispatchKey(cfg))
 		return
 	}
 	if event.deleted || cfg.DeletionTimestamp != nil {
@@ -216,8 +224,46 @@ func (c *Controller) reconcileAll(
 	}
 }
 
+func (c *Controller) stopRemovedNamespaces(
+	ctx context.Context,
+	previous []string,
+	current []string,
+	reconciler *Reconciler,
+	service *DispatchService,
+) {
+	configs, err := c.listConfigs(ctx, removedNamespaces(previous, current))
+	if err != nil {
+		c.logf("controller: list configs in removed namespaces: %v", err)
+		return
+	}
+	for _, cfg := range configs {
+		if cfg == nil {
+			continue
+		}
+		service.Stop(dispatchKey(cfg))
+		if cfg.DeletionTimestamp != nil {
+			continue
+		}
+		cfg.Status.ObservedGeneration = cfg.Generation
+		cfg.Status.Conditions = []apply.OctobaCondition{
+			newReadyCondition(
+				cfg,
+				ReasonNamespaceNotAllowed,
+				fmt.Sprintf(
+					"namespace %q is not in repoNamespaces %v",
+					cfg.Namespace,
+					current,
+				),
+			),
+		}
+		if err := reconciler.updateStatus(ctx, cfg); err != nil {
+			c.logf("controller: update status of %s/%s after namespace left: %v", cfg.Namespace, cfg.Name, err)
+		}
+	}
+}
+
 // Reconcile lists every config once and reconciles it. When configs are given,
-// it reconciles only those.
+// it reconciles only those whose namespace is in repoNamespaces.
 func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConfig) error {
 	if c.Kubernetes == nil {
 		return fmt.Errorf("reconcile controller: Kubernetes client is nil")
@@ -251,6 +297,9 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 	}
 	reconciler := c.newReconciler(cluster)
 	for _, cfg := range configs {
+		if cfg != nil && !namespaceAllowed(cfg.Namespace, cluster.RepoNamespaces) {
+			continue
+		}
 		if err := reconciler.Reconcile(ctx, cfg); err != nil {
 			failures = append(failures, err)
 			continue
@@ -420,6 +469,33 @@ func octobaConfigFromObject(object *unstructured.Unstructured) (*apply.OctobaCon
 		cfg.Kind = apply.OctobaConfigKind
 	}
 	return cfg, nil
+}
+
+func namespaceAllowed(namespace string, namespaces []string) bool {
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		return false
+	}
+	for _, allowed := range namespaces {
+		if strings.TrimSpace(allowed) == namespace {
+			return true
+		}
+	}
+	return false
+}
+
+func removedNamespaces(previous []string, current []string) []string {
+	allowed := make(map[string]struct{}, len(current))
+	for _, namespace := range uniqueNamespaces(current) {
+		allowed[namespace] = struct{}{}
+	}
+	removed := make([]string, 0, len(previous))
+	for _, namespace := range uniqueNamespaces(previous) {
+		if _, ok := allowed[namespace]; !ok {
+			removed = append(removed, namespace)
+		}
+	}
+	return removed
 }
 
 func uniqueNamespaces(namespaces []string) []string {

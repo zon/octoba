@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/zon/octoba/internal/apply"
+	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/webhooks"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -84,7 +85,7 @@ func (c *Controller) reconcileWebhooks(
 	)
 }
 
-func (c *Controller) watchWebhooks(ctx context.Context, events chan<- *corev1.ConfigMap) error {
+func (c *Controller) watchConfigMaps(ctx context.Context, events chan<- *corev1.ConfigMap) error {
 	factory := informers.NewSharedInformerFactoryWithOptions(
 		c.Kubernetes,
 		c.resyncPeriod(),
@@ -93,14 +94,14 @@ func (c *Controller) watchWebhooks(ctx context.Context, events chan<- *corev1.Co
 	informer := factory.Core().V1().ConfigMaps().Informer()
 	_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(object interface{}) {
-			enqueueWebhook(events, object)
+			enqueueConfigMap(events, object)
 		},
 		UpdateFunc: func(_, object interface{}) {
-			enqueueWebhook(events, object)
+			enqueueConfigMap(events, object)
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("watch webhooks ConfigMap in namespace %q: %w", c.Namespace, err)
+		return fmt.Errorf("watch controller ConfigMaps in namespace %q: %w", c.Namespace, err)
 	}
 
 	factory.Start(ctx.Done())
@@ -108,10 +109,13 @@ func (c *Controller) watchWebhooks(ctx context.Context, events chan<- *corev1.Co
 	return nil
 }
 
-func enqueueWebhook(events chan<- *corev1.ConfigMap, object interface{}) {
+func enqueueConfigMap(events chan<- *corev1.ConfigMap, object interface{}) {
 	configMap, ok := object.(*corev1.ConfigMap)
-	if !ok || configMap.Name != webhooks.ConfigMapName {
+	if !ok {
 		return
 	}
-	events <- configMap
+	switch configMap.Name {
+	case bootstrap.ConfigMapName, webhooks.ConfigMapName:
+		events <- configMap
+	}
 }
