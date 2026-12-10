@@ -112,38 +112,26 @@ func (c *Controller) Run(ctx context.Context) error {
 	events := make(chan configEvent, 128)
 	webhookEvents := make(chan *corev1.ConfigMap, 16)
 
-	factories := make([]dynamicinformer.DynamicSharedInformerFactory, 0, len(cluster.RepoNamespaces))
-	for _, namespace := range uniqueNamespaces(cluster.RepoNamespaces) {
-		factory := dynamicinformer.NewFilteredDynamicSharedInformerFactory(
-			c.Dynamic,
-			c.resyncPeriod(),
-			namespace,
-			nil,
-		)
-		informer := factory.ForResource(octobaConfigResource).Informer()
-		_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
-			AddFunc: func(object interface{}) {
-				c.enqueue(events, object, false)
-			},
-			UpdateFunc: func(_, object interface{}) {
-				c.enqueue(events, object, false)
-			},
-			DeleteFunc: func(object interface{}) {
-				c.enqueue(events, object, true)
-			},
-		})
-		if err != nil {
-			return fmt.Errorf("watch OctobaConfig resources in namespace %q: %w", namespace, err)
-		}
-		factories = append(factories, factory)
+	factory := dynamicinformer.NewDynamicSharedInformerFactory(c.Dynamic, c.resyncPeriod())
+	informer := factory.ForResource(octobaConfigResource).Informer()
+	namespaces := cluster.RepoNamespaces
+	_, err = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: func(object interface{}) {
+			c.enqueue(events, namespaces, object, false)
+		},
+		UpdateFunc: func(_, object interface{}) {
+			c.enqueue(events, namespaces, object, false)
+		},
+		DeleteFunc: func(object interface{}) {
+			c.enqueue(events, namespaces, object, true)
+		},
+	})
+	if err != nil {
+		return fmt.Errorf("watch OctobaConfig resources: %w", err)
 	}
 
-	for _, factory := range factories {
-		factory.Start(ctx.Done())
-	}
-	for _, factory := range factories {
-		factory.WaitForCacheSync(ctx.Done())
-	}
+	factory.Start(ctx.Done())
+	factory.WaitForCacheSync(ctx.Done())
 	if err := c.watchWebhooks(ctx, webhookEvents); err != nil {
 		return err
 	}
@@ -371,7 +359,12 @@ func (c *Controller) listConfigs(ctx context.Context, namespaces []string) ([]*a
 	return configs, nil
 }
 
-func (c *Controller) enqueue(events chan<- configEvent, object interface{}, deleted bool) {
+func (c *Controller) enqueue(
+	events chan<- configEvent,
+	namespaces []string,
+	object interface{},
+	deleted bool,
+) {
 	if tombstone, ok := object.(cache.DeletedFinalStateUnknown); ok {
 		object = tombstone.Obj
 	}
@@ -382,6 +375,9 @@ func (c *Controller) enqueue(events chan<- configEvent, object interface{}, dele
 	cfg, err := octobaConfigFromObject(unstructuredObject)
 	if err != nil {
 		c.logf("controller: read OctobaConfig: %v", err)
+		return
+	}
+	if !namespaceAllowed(cfg.Namespace, namespaces) {
 		return
 	}
 	events <- configEvent{config: cfg, deleted: deleted}
@@ -420,6 +416,19 @@ func octobaConfigFromObject(object *unstructured.Unstructured) (*apply.OctobaCon
 		cfg.Kind = apply.OctobaConfigKind
 	}
 	return cfg, nil
+}
+
+func namespaceAllowed(namespace string, namespaces []string) bool {
+	namespace = strings.TrimSpace(namespace)
+	if namespace == "" {
+		return false
+	}
+	for _, allowed := range namespaces {
+		if strings.TrimSpace(allowed) == namespace {
+			return true
+		}
+	}
+	return false
 }
 
 func uniqueNamespaces(namespaces []string) []string {

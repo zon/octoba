@@ -212,6 +212,100 @@ func TestControllerRunContinuesAfterOneConfigFails(t *testing.T) {
 	}
 }
 
+func TestControllerRunWatchesOctobaConfigsClusterWide(t *testing.T) {
+	allowed := testConfig()
+	outside := testConfig()
+	outside.Name = "github.com-zon-other"
+	outside.Namespace = "other"
+	outside.UID = "other-uid"
+
+	kubernetesClient := fake.NewSimpleClientset(
+		append([]runtime.Object{testClusterConfigMap(t)}, testControllerSecrets()...)...,
+	)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		storedConfig(t, outside), storedConfig(t, allowed),
+	)
+	controller := &Controller{
+		Kubernetes:   kubernetesClient,
+		Dynamic:      dynamicClient,
+		Namespace:    "octoba",
+		ResyncPeriod: time.Hour,
+		Stream: &controllerStream{info: &nats.StreamInfo{
+			Created: fixedTime("2026-12-02T12:00:00Z"),
+			State:   nats.StreamState{LastSeq: 100},
+			Config:  nats.StreamConfig{Name: "octoba"},
+		}},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- controller.Run(ctx)
+	}()
+
+	waitForReconciledConfig(t, dynamicClient, allowed)
+	assertConfigNotReconciled(t, dynamicClient, outside)
+	assertClusterWideConfigWatch(t, dynamicClient)
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func waitForReconciledConfig(t *testing.T, client *dynamicfake.FakeDynamicClient, cfg *apply.OctobaConfig) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		reconciled, err := apply.NewOctobaConfigStore(client).Get(context.Background(), cfg.Namespace, cfg.Name)
+		if err == nil {
+			condition, ok := ReadyCondition(reconciled)
+			if ok && condition.Status == "True" && condition.Reason == ReasonReconciled {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("OctobaConfig %s/%s was not reconciled", cfg.Namespace, cfg.Name)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func assertConfigNotReconciled(t *testing.T, client *dynamicfake.FakeDynamicClient, cfg *apply.OctobaConfig) {
+	t.Helper()
+	stored, err := apply.NewOctobaConfigStore(client).Get(context.Background(), cfg.Namespace, cfg.Name)
+	if err != nil {
+		t.Fatalf("get OctobaConfig %s/%s: %v", cfg.Namespace, cfg.Name, err)
+	}
+	if condition, ok := ReadyCondition(stored); ok {
+		t.Errorf("OctobaConfig %s/%s status = %+v, want no status", cfg.Namespace, cfg.Name, condition)
+	}
+}
+
+func assertClusterWideConfigWatch(t *testing.T, client *dynamicfake.FakeDynamicClient) {
+	t.Helper()
+	var namespaces []string
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "watch" && action.GetResource() == octobaConfigResource {
+			namespaces = append(namespaces, action.GetNamespace())
+		}
+	}
+	if len(namespaces) != 1 || namespaces[0] != "" {
+		t.Errorf("OctobaConfig watch namespaces = %q, want one cluster-wide watch", namespaces)
+	}
+}
+
 func storedConfig(t *testing.T, cfg *apply.OctobaConfig) *unstructured.Unstructured {
 	t.Helper()
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cfg)
