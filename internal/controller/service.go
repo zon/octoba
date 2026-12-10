@@ -110,20 +110,19 @@ func (c *Controller) Run(ctx context.Context) error {
 		defer service.StopAll()
 	}
 	events := make(chan configEvent, 128)
-	webhookEvents := make(chan *corev1.ConfigMap, 16)
+	configMapEvents := make(chan *corev1.ConfigMap, 16)
 
 	factory := dynamicinformer.NewDynamicSharedInformerFactory(c.Dynamic, c.resyncPeriod())
 	informer := factory.ForResource(octobaConfigResource).Informer()
-	namespaces := cluster.RepoNamespaces
 	_, err = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(object interface{}) {
-			c.enqueue(events, namespaces, object, false)
+			c.enqueue(events, object, false)
 		},
 		UpdateFunc: func(_, object interface{}) {
-			c.enqueue(events, namespaces, object, false)
+			c.enqueue(events, object, false)
 		},
 		DeleteFunc: func(object interface{}) {
-			c.enqueue(events, namespaces, object, true)
+			c.enqueue(events, object, true)
 		},
 	})
 	if err != nil {
@@ -132,7 +131,7 @@ func (c *Controller) Run(ctx context.Context) error {
 
 	factory.Start(ctx.Done())
 	factory.WaitForCacheSync(ctx.Done())
-	if err := c.watchWebhooks(ctx, webhookEvents); err != nil {
+	if err := c.watchConfigMaps(ctx, configMapEvents); err != nil {
 		return err
 	}
 
@@ -148,27 +147,42 @@ func (c *Controller) Run(ctx context.Context) error {
 			}
 			c.logf("controller: NATS reconnected; resuming dispatch")
 			c.reconcileAll(ctx, cluster, reconciler, service)
-		case configMap := <-webhookEvents:
+		case configMap := <-configMapEvents:
 			if configMap == nil {
+				continue
+			}
+			if configMap.Name == bootstrap.ConfigMapName {
+				updated, err := c.loadCluster(ctx)
+				if err != nil {
+					c.logf("controller: reload cluster config: %v", err)
+					continue
+				}
+				cluster = updated
+				reconciler.Cluster = updated
+				c.reconcileAll(ctx, cluster, reconciler, service)
 				continue
 			}
 			if err := c.reconcileWebhooks(ctx, cluster, stream); err != nil {
 				c.logf("controller: reconcile webhooks: %v", err)
 			}
 		case event := <-events:
-			c.applyConfigEvent(ctx, event, reconciler, service)
+			c.applyConfigEvent(ctx, cluster, event, reconciler, service)
 		}
 	}
 }
 
 func (c *Controller) applyConfigEvent(
 	ctx context.Context,
+	cluster *apply.ClusterConfig,
 	event configEvent,
 	reconciler *Reconciler,
 	service *DispatchService,
 ) {
 	cfg := event.config
 	if cfg == nil {
+		return
+	}
+	if !namespaceAllowed(cfg.Namespace, cluster.RepoNamespaces) {
 		return
 	}
 	if event.deleted || cfg.DeletionTimestamp != nil {
@@ -359,12 +373,7 @@ func (c *Controller) listConfigs(ctx context.Context, namespaces []string) ([]*a
 	return configs, nil
 }
 
-func (c *Controller) enqueue(
-	events chan<- configEvent,
-	namespaces []string,
-	object interface{},
-	deleted bool,
-) {
+func (c *Controller) enqueue(events chan<- configEvent, object interface{}, deleted bool) {
 	if tombstone, ok := object.(cache.DeletedFinalStateUnknown); ok {
 		object = tombstone.Obj
 	}
@@ -375,9 +384,6 @@ func (c *Controller) enqueue(
 	cfg, err := octobaConfigFromObject(unstructuredObject)
 	if err != nil {
 		c.logf("controller: read OctobaConfig: %v", err)
-		return
-	}
-	if !namespaceAllowed(cfg.Namespace, namespaces) {
 		return
 	}
 	events <- configEvent{config: cfg, deleted: deleted}

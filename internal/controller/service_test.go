@@ -264,6 +264,134 @@ func TestControllerRunWatchesOctobaConfigsClusterWide(t *testing.T) {
 	}
 }
 
+func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
+	orders := testConfig()
+	added := testConfig()
+	added.Name = "github.com-zon-added"
+	added.Namespace = "added"
+	added.UID = "added-uid"
+	added.Spec.OpenCodeSecret = "added-opencode"
+
+	kubernetesClient := fake.NewSimpleClientset(
+		append(
+			append([]runtime.Object{testClusterConfigMap(t)}, testControllerSecrets()...),
+			controllerSecretsIn("added")...,
+		)...,
+	)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		storedConfig(t, orders), storedConfig(t, added),
+	)
+	controller := &Controller{
+		Kubernetes:   kubernetesClient,
+		Dynamic:      dynamicClient,
+		Namespace:    "octoba",
+		ResyncPeriod: time.Hour,
+		Stream: &controllerStream{info: &nats.StreamInfo{
+			Created: fixedTime("2026-12-02T12:00:00Z"),
+			State:   nats.StreamState{LastSeq: 100},
+			Config:  nats.StreamConfig{Name: "octoba"},
+		}},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- controller.Run(ctx)
+	}()
+
+	waitForReconciledConfig(t, dynamicClient, orders)
+	assertConfigNotReconciled(t, dynamicClient, added)
+
+	updateClusterConfig(t, kubernetesClient, "added")
+	waitForReconciledConfig(t, dynamicClient, added)
+
+	updateConfigGeneration(t, dynamicClient, orders, 1)
+	updateConfigGeneration(t, dynamicClient, added, 1)
+	waitForObservedGeneration(t, dynamicClient, added, 1)
+	assertObservedGeneration(t, dynamicClient, orders, 0)
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func waitForObservedGeneration(
+	t *testing.T,
+	client *dynamicfake.FakeDynamicClient,
+	cfg *apply.OctobaConfig,
+	want int64,
+) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		stored, err := apply.NewOctobaConfigStore(client).Get(context.Background(), cfg.Namespace, cfg.Name)
+		if err == nil && stored.Status.ObservedGeneration == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf(
+				"OctobaConfig %s/%s observedGeneration did not become %d",
+				cfg.Namespace,
+				cfg.Name,
+				want,
+			)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func assertObservedGeneration(
+	t *testing.T,
+	client *dynamicfake.FakeDynamicClient,
+	cfg *apply.OctobaConfig,
+	want int64,
+) {
+	t.Helper()
+	stored, err := apply.NewOctobaConfigStore(client).Get(context.Background(), cfg.Namespace, cfg.Name)
+	if err != nil {
+		t.Fatalf("get OctobaConfig %s/%s: %v", cfg.Namespace, cfg.Name, err)
+	}
+	if stored.Status.ObservedGeneration != want {
+		t.Errorf(
+			"OctobaConfig %s/%s observedGeneration = %d, want %d",
+			cfg.Namespace,
+			cfg.Name,
+			stored.Status.ObservedGeneration,
+			want,
+		)
+	}
+}
+
+func updateConfigGeneration(
+	t *testing.T,
+	client *dynamicfake.FakeDynamicClient,
+	cfg *apply.OctobaConfig,
+	generation int64,
+) {
+	t.Helper()
+	resource := client.Resource(octobaConfigResource).Namespace(cfg.Namespace)
+	stored, err := resource.Get(context.Background(), cfg.Name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get OctobaConfig %s/%s: %v", cfg.Namespace, cfg.Name, err)
+	}
+	stored.SetGeneration(generation)
+	if _, err := resource.Update(context.Background(), stored, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("update OctobaConfig %s/%s: %v", cfg.Namespace, cfg.Name, err)
+	}
+}
+
 func waitForReconciledConfig(t *testing.T, client *dynamicfake.FakeDynamicClient, cfg *apply.OctobaConfig) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -411,9 +539,16 @@ func TestControllerReconcileWritesMissingSecretStatus(t *testing.T) {
 
 func testClusterConfigMap(t *testing.T) *corev1.ConfigMap {
 	t.Helper()
-	data := `repoNamespaces:
-- orders
-nats:
+	return testClusterConfigMapFor(t, "orders")
+}
+
+func testClusterConfigMapFor(t *testing.T, namespaces ...string) *corev1.ConfigMap {
+	t.Helper()
+	data := "repoNamespaces:\n"
+	for _, namespace := range namespaces {
+		data += "- " + namespace + "\n"
+	}
+	data += `nats:
   url: nats://nats.octoba.svc:4222
   secret: nats
   auth: basic
@@ -434,25 +569,52 @@ limits:
 	}
 }
 
+func updateClusterConfig(t *testing.T, client *fake.Clientset, namespaces ...string) {
+	t.Helper()
+	current, err := client.CoreV1().ConfigMaps("octoba").Get(
+		context.Background(),
+		bootstrap.ConfigMapName,
+		metav1.GetOptions{},
+	)
+	if err != nil {
+		t.Fatalf("get cluster ConfigMap: %v", err)
+	}
+	current.Data = testClusterConfigMapFor(t, namespaces...).Data
+	if _, err := client.CoreV1().ConfigMaps("octoba").Update(
+		context.Background(),
+		current,
+		metav1.UpdateOptions{},
+	); err != nil {
+		t.Fatalf("update cluster ConfigMap: %v", err)
+	}
+}
+
 func testControllerSecrets() []runtime.Object {
+	return controllerSecretsIn("orders")
+}
+
+func controllerSecretsIn(namespace string) []runtime.Object {
 	return []runtime.Object{
 		&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: apply.NATSSecretName, Namespace: "orders"},
+			ObjectMeta: metav1.ObjectMeta{Name: apply.NATSSecretName, Namespace: namespace},
 		},
 		&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: apply.GitSecretName, Namespace: "orders"},
+			ObjectMeta: metav1.ObjectMeta{Name: apply.GitSecretName, Namespace: namespace},
 			Data:       map[string][]byte{apply.GitPrivateKey: []byte("key")},
 		},
 		&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: "orders"},
+			ObjectMeta: metav1.ObjectMeta{Name: "shared", Namespace: namespace},
 		},
 		&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "workflow-secret", Namespace: "orders"},
+			ObjectMeta: metav1.ObjectMeta{Name: "workflow-secret", Namespace: namespace},
 			Data:       map[string][]byte{"key": []byte("value")},
 		},
 		&corev1.Secret{
-			ObjectMeta: metav1.ObjectMeta{Name: "orders-opencode", Namespace: "orders"},
-			Data:       map[string][]byte{apply.OpenCodeConfigKey: []byte("{}")},
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      namespace + "-opencode",
+				Namespace: namespace,
+			},
+			Data: map[string][]byte{apply.OpenCodeConfigKey: []byte("{}")},
 		},
 	}
 }

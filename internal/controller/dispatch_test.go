@@ -1603,7 +1603,7 @@ func TestControllerStopsDispatchWhenConfigLeavesCluster(t *testing.T) {
 	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
 
 	controller := &Controller{}
-	controller.applyConfigEvent(ctx, configEvent{config: cfg, deleted: true}, nil, service)
+	controller.applyConfigEvent(ctx, testCluster(), configEvent{config: cfg, deleted: true}, nil, service)
 
 	waitForDispatchLoopDone(t, loop)
 	waitForDispatchLoopCount(t, service, 0)
