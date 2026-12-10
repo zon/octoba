@@ -149,6 +149,31 @@ func TestRenderControllerResources(t *testing.T) {
 		t.Errorf("subjects = %+v, want controller in %s", binding.Subjects, releaseNamespace)
 	}
 
+	configsRole := clusterRole(t, resources, "controller-configs")
+	wantConfigsRules := []rbacv1.PolicyRule{
+		{
+			APIGroups: []string{"octoba.io"},
+			Resources: []string{"octobaconfigs"},
+			Verbs:     []string{"get", "list", "watch"},
+		},
+		{
+			APIGroups: []string{"octoba.io"},
+			Resources: []string{"octobaconfigs/status"},
+			Verbs:     []string{"get", "update", "patch"},
+		},
+	}
+	if !reflect.DeepEqual(configsRole.Rules, wantConfigsRules) {
+		t.Errorf("controller-configs ClusterRole rules = %+v, want %+v", configsRole.Rules, wantConfigsRules)
+	}
+
+	configsBinding := clusterRoleBinding(t, resources, "controller-configs")
+	if configsBinding.RoleRef.Name != "controller-configs" || configsBinding.RoleRef.Kind != "ClusterRole" || configsBinding.RoleRef.APIGroup != rbacv1.GroupName {
+		t.Errorf("controller-configs roleRef = %+v", configsBinding.RoleRef)
+	}
+	if len(configsBinding.Subjects) != 1 || configsBinding.Subjects[0].Kind != rbacv1.ServiceAccountKind || configsBinding.Subjects[0].Name != "controller" || configsBinding.Subjects[0].Namespace != releaseNamespace {
+		t.Errorf("controller-configs subjects = %+v, want controller in %s", configsBinding.Subjects, releaseNamespace)
+	}
+
 	controllerRole := clusterRole(t, resources, "controller")
 	for _, rule := range []struct {
 		apiGroup string
@@ -997,6 +1022,13 @@ func clusterRole(t *testing.T, resources map[string]*unstructured.Unstructured, 
 	t.Helper()
 	var value rbacv1.ClusterRole
 	decode(t, find(t, resources, "ClusterRole", "", name), &value)
+	return &value
+}
+
+func clusterRoleBinding(t *testing.T, resources map[string]*unstructured.Unstructured, name string) *rbacv1.ClusterRoleBinding {
+	t.Helper()
+	var value rbacv1.ClusterRoleBinding
+	decode(t, find(t, resources, "ClusterRoleBinding", "", name), &value)
 	return &value
 }
 
