@@ -189,6 +189,7 @@ func newTestNamespace(t *testing.T, ctx context.Context) string {
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, bootstrap.ClusterRoleName, metav1.DeleteOptions{})
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, bootstrap.WorkflowClusterRoleName, metav1.DeleteOptions{})
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, chartControllerName, metav1.DeleteOptions{})
+		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, chartConfigsRoleName, metav1.DeleteOptions{})
 	})
 	return namespace
 }
@@ -621,11 +622,30 @@ func assertControllerAccess(t *testing.T, ctx context.Context, expectation expec
 	if err != nil {
 		t.Fatalf("get controller ClusterRole: %v", err)
 	}
-	assertRule(t, clusterRole.Rules, "octoba.io", "octobaconfigs", []string{"get", "list", "watch", "update", "patch"})
 	assertRule(t, clusterRole.Rules, "argoproj.io", "workflowtemplates", []string{"create", "update", "delete"})
 	assertRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
 	assertRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
 	assertRule(t, clusterRole.Rules, "rbac.authorization.k8s.io", "rolebindings", []string{"get", "list", "watch"})
+	assertNoRule(t, clusterRole.Rules, "octoba.io", "octobaconfigs")
+	assertNoRule(t, clusterRole.Rules, "octoba.io", "octobaconfigs/status")
+
+	configsRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, chartConfigsRoleName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get controller-configs ClusterRole: %v", err)
+	}
+	assertRule(t, configsRole.Rules, "octoba.io", "octobaconfigs", []string{"get", "list", "watch"})
+	assertRule(t, configsRole.Rules, "octoba.io", "octobaconfigs/status", []string{"get", "update", "patch"})
+
+	configsBinding, err := e2eCluster.client.RbacV1().ClusterRoleBindings().Get(ctx, chartConfigsRoleName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get controller-configs ClusterRoleBinding: %v", err)
+	}
+	if configsBinding.RoleRef.Kind != "ClusterRole" || configsBinding.RoleRef.Name != chartConfigsRoleName {
+		t.Errorf("controller-configs RoleRef = %+v, want ClusterRole %q", configsBinding.RoleRef, chartConfigsRoleName)
+	}
+	if len(configsBinding.Subjects) != 1 || configsBinding.Subjects[0].Kind != rbacv1.ServiceAccountKind || configsBinding.Subjects[0].Name != chartControllerName || configsBinding.Subjects[0].Namespace != expectation.namespace {
+		t.Errorf("controller-configs subjects = %+v, want %s in %s", configsBinding.Subjects, chartControllerName, expectation.namespace)
+	}
 }
 
 func assertClusterConfigMap(t *testing.T, ctx context.Context, expectation expectedBootstrap) {
@@ -742,6 +762,16 @@ func assertRule(t *testing.T, rules []rbacv1.PolicyRule, group, resource string,
 		return
 	}
 	t.Errorf("missing %s/%s rule in %+v", group, resource, rules)
+}
+
+func assertNoRule(t *testing.T, rules []rbacv1.PolicyRule, group, resource string) {
+	t.Helper()
+
+	for _, rule := range rules {
+		if contains(rule.APIGroups, group) && contains(rule.Resources, resource) {
+			t.Errorf("unexpected %s/%s rule in %+v", group, resource, rule)
+		}
+	}
 }
 
 func contains(values []string, want string) bool {

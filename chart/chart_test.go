@@ -180,8 +180,6 @@ func TestRenderControllerResources(t *testing.T) {
 		resource string
 		verbs    []string
 	}{
-		{"octoba.io", "octobaconfigs", []string{"get", "list", "watch"}},
-		{"octoba.io", "octobaconfigs/status", []string{"update"}},
 		{"argoproj.io", "workflowtemplates", []string{"create", "get", "update", "delete"}},
 		{"argoproj.io", "workflows", []string{"create", "get"}},
 		{"", "configmaps", []string{"get", "list", "watch", "create", "update", "delete"}},
@@ -191,6 +189,11 @@ func TestRenderControllerResources(t *testing.T) {
 	} {
 		if !hasPolicyRule(controllerRole.Rules, rule.apiGroup, rule.resource, rule.verbs) {
 			t.Errorf("controller ClusterRole missing %s %s %v: %+v", rule.apiGroup, rule.resource, rule.verbs, controllerRole.Rules)
+		}
+	}
+	for _, rule := range controllerRole.Rules {
+		if contains(rule.APIGroups, "octoba.io") {
+			t.Errorf("controller ClusterRole still grants octoba.io access: %+v", rule)
 		}
 	}
 

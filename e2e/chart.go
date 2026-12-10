@@ -29,6 +29,7 @@ const (
 	chartReleaseName        = "octoba"
 	chartWorkflowBinding    = "workflow"
 	chartControllerName     = "controller"
+	chartConfigsRoleName    = "controller-configs"
 	chartConfigCRDName      = "octobaconfigs.octoba.io"
 	chartInstallTimeout     = 5 * time.Minute
 	chartDefaultAttempts    = 5

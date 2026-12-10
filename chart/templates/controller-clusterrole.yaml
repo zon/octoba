@@ -5,12 +5,6 @@ metadata:
   labels:
     {{- include "octoba.commonLabels" . | nindent 4 }}
 rules:
-  - apiGroups: ["octoba.io"]
-    resources: ["octobaconfigs"]
-    verbs: ["get", "list", "watch", "update", "patch"]
-  - apiGroups: ["octoba.io"]
-    resources: ["octobaconfigs/status"]
-    verbs: ["get", "update", "patch"]
   - apiGroups: ["argoproj.io"]
     resources: ["workflowtemplates"]
     verbs: ["get", "list", "watch", "create", "update", "delete"]
