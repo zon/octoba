@@ -1,11 +1,15 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -368,7 +372,7 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 		Kubernetes:   kubernetesClient,
 		Dynamic:      dynamicClient,
 		Namespace:    "octoba",
-		ResyncPeriod: time.Hour,
+		ResyncPeriod: time.Second,
 		Stream: &controllerStream{info: &nats.StreamInfo{
 			Created: fixedTime("2026-12-02T12:00:00Z"),
 			State:   nats.StreamState{LastSeq: 100},
@@ -393,10 +397,7 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 	updateClusterConfig(t, kubernetesClient, "added")
 	waitForReconciledConfig(t, dynamicClient, added)
 	waitForDispatchLoop(t, service, dispatchKey(added))
-	waitForLifecycleSubscriptions(t, messages, 2)
-	if subscription := messages.subscription(ConsumerName(added)); subscription == nil {
-		t.Errorf("consumer %q was not subscribed after its namespace joined repoNamespaces", ConsumerName(added))
-	}
+	waitForLifecycleSubscription(t, messages, ConsumerName(added))
 
 	waitForDispatchLoopDone(t, ordersLoop)
 	waitForReadyReason(t, dynamicClient, orders, "False", ReasonNamespaceNotAllowed)
@@ -540,6 +541,182 @@ func TestControllerRunReloadsLimits(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func TestControllerRunKeepsLastGoodClusterConfigOnMalformedConfigMap(t *testing.T) {
+	cfg := testConfig()
+	outside := testConfig()
+	outside.Name = "github.com-zon-added"
+	outside.Namespace = "added"
+	outside.UID = "added-uid"
+	outside.Spec.OpenCodeSecret = "added-opencode"
+
+	kubernetesClient := fake.NewSimpleClientset(
+		append(
+			append([]runtime.Object{testClusterConfigMap(t)}, testControllerSecrets()...),
+			controllerSecretsIn("added")...,
+		)...,
+	)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		storedConfig(t, cfg), storedConfig(t, outside),
+	)
+	messages := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:   messages,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+	logs := &logRecorder{}
+	controller := &Controller{
+		Kubernetes:   kubernetesClient,
+		Dynamic:      dynamicClient,
+		Namespace:    "octoba",
+		ResyncPeriod: time.Second,
+		Logger:       log.New(logs, "", 0),
+		Stream: &controllerStream{info: &nats.StreamInfo{
+			Created: fixedTime("2026-12-02T12:00:00Z"),
+			State:   nats.StreamState{LastSeq: 100},
+			Config:  nats.StreamConfig{Name: "octoba"},
+		}},
+		Consumers: newFakeConsumerClient(),
+		Dispatch:  service,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- controller.Run(ctx)
+	}()
+
+	waitForReconciledConfig(t, dynamicClient, cfg)
+	waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForLifecycleSubscriptions(t, messages, 1)
+	assertConfigNotReconciled(t, dynamicClient, outside)
+	waitForWorkflowTemplateTTL(t, dynamicClient, cfg.Namespace, "orders-manual", 24*time.Hour)
+
+	updateClusterConfigData(t, kubernetesClient, "repoNamespaces:\n  - orders\n  - added\nnats: [unclosed\n")
+	waitForLogCount(t, logs, "reload cluster config", 1)
+	// Let any duplicate update events finish, then wait for the next resync to
+	// retry the failed reload.
+	time.Sleep(200 * time.Millisecond)
+	retries := logs.count("reload cluster config")
+	waitForLogCount(t, logs, "reload cluster config", retries+1)
+
+	waitForReconciledConfig(t, dynamicClient, cfg)
+	if messages.subscription(ConsumerName(cfg)) == nil {
+		t.Errorf("consumer %q was not kept after a malformed cluster ConfigMap", ConsumerName(cfg))
+	}
+	assertConfigNotReconciled(t, dynamicClient, outside)
+	waitForWorkflowTemplateTTL(t, dynamicClient, cfg.Namespace, "orders-manual", 24*time.Hour)
+	if service.Attempts != 5 {
+		t.Errorf("dispatch attempts = %d, want the last good 5", service.Attempts)
+	}
+	if service.Timeout != time.Hour {
+		t.Errorf("dispatch timeout = %s, want the last good 1h", service.Timeout)
+	}
+	waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForDispatchLoopCount(t, service, 1)
+
+	limits := apply.LimitsConfig{
+		NATSPayload:      "2M",
+		DispatchAttempts: 9,
+		DispatchTimeout:  "30m",
+		WorkflowTTL:      "48h",
+	}
+	updateClusterConfigWithLimits(t, kubernetesClient, limits, "orders")
+
+	waitForWorkflowTemplateTTL(t, dynamicClient, cfg.Namespace, "orders-manual", 48*time.Hour)
+	waitForDispatchLoop(t, service, dispatchKey(cfg))
+	if service.Attempts != limits.DispatchAttempts {
+		t.Errorf("dispatch attempts = %d, want %d", service.Attempts, limits.DispatchAttempts)
+	}
+	if service.Timeout != 30*time.Minute {
+		t.Errorf("dispatch timeout = %s, want 30m", service.Timeout)
+	}
+	assertConfigNotReconciled(t, dynamicClient, outside)
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+type logRecorder struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (r *logRecorder) Write(data []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.buffer.Write(data)
+}
+
+func (r *logRecorder) count(text string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.Count(r.buffer.String(), text)
+}
+
+func waitForLifecycleSubscription(t *testing.T, stream *lifecycleMessageStream, consumer string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if stream.subscription(consumer) != nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("consumer %q was not subscribed", consumer)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func waitForLogCount(t *testing.T, logs *logRecorder, text string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if count := logs.count(text); count >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log %q count = %d, want at least %d", text, logs.count(text), want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func updateClusterConfigData(t *testing.T, client *fake.Clientset, data string) {
+	t.Helper()
+	current, err := client.CoreV1().ConfigMaps("octoba").Get(
+		context.Background(),
+		bootstrap.ConfigMapName,
+		metav1.GetOptions{},
+	)
+	if err != nil {
+		t.Fatalf("get cluster ConfigMap: %v", err)
+	}
+	current.Data = map[string]string{bootstrap.ConfigMapKey: data}
+	if _, err := client.CoreV1().ConfigMaps("octoba").Update(
+		context.Background(),
+		current,
+		metav1.UpdateOptions{},
+	); err != nil {
+		t.Fatalf("update cluster ConfigMap: %v", err)
 	}
 }
 
