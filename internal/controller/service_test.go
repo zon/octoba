@@ -2,6 +2,8 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -437,6 +439,182 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 	}
 }
 
+func TestControllerRunReloadsLimits(t *testing.T) {
+	cfg := testConfig()
+
+	kubernetesClient := fake.NewSimpleClientset(
+		append([]runtime.Object{testClusterConfigMap(t)}, testControllerSecrets()...)...,
+	)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		storedConfig(t, cfg),
+	)
+	messages := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:   messages,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+	controller := &Controller{
+		Kubernetes:   kubernetesClient,
+		Dynamic:      dynamicClient,
+		Namespace:    "octoba",
+		ResyncPeriod: time.Hour,
+		Stream: &controllerStream{info: &nats.StreamInfo{
+			Created: fixedTime("2026-12-02T12:00:00Z"),
+			State:   nats.StreamState{LastSeq: 100},
+			Config:  nats.StreamConfig{Name: "octoba"},
+		}},
+		Consumers: newFakeConsumerClient(),
+		Dispatch:  service,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- controller.Run(ctx)
+	}()
+
+	waitForReconciledConfig(t, dynamicClient, cfg)
+	waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForLifecycleSubscriptions(t, messages, 1)
+
+	limits := apply.LimitsConfig{
+		NATSPayload:      "2M",
+		DispatchAttempts: 9,
+		DispatchTimeout:  "30m",
+		WorkflowTTL:      "48h",
+	}
+	updateClusterConfigWithLimits(t, kubernetesClient, limits, "orders")
+
+	waitForWorkflowTemplateTTL(t, dynamicClient, cfg.Namespace, "orders-manual", 48*time.Hour)
+	waitForDispatchLoop(t, service, dispatchKey(cfg))
+
+	if service.Attempts != limits.DispatchAttempts {
+		t.Errorf("dispatch attempts = %d, want %d", service.Attempts, limits.DispatchAttempts)
+	}
+	if service.Timeout != 30*time.Minute {
+		t.Errorf("dispatch timeout = %s, want 30m", service.Timeout)
+	}
+	if service.StreamName != "octoba" {
+		t.Errorf("stream name = %q, want octoba", service.StreamName)
+	}
+
+	template := mustWorkflowTemplate(t, dynamicClient, cfg.Namespace, "orders-manual")
+	env := workflowTemplateEnv(template)
+	wantEnv := map[string]string{
+		bootstrap.EnvNATSMaxPayload:   "2M",
+		bootstrap.EnvDispatchAttempts: "9",
+		bootstrap.EnvDispatchTimeout:  "30m",
+		bootstrap.EnvWorkflowTTL:      "48h",
+	}
+	for name, want := range wantEnv {
+		if env[name] != want {
+			t.Errorf("workflow environment %s = %q, want %q", name, env[name], want)
+		}
+	}
+
+	configMaps, err := kubernetesClient.CoreV1().ConfigMaps(cfg.Namespace).List(
+		context.Background(),
+		metav1.ListOptions{},
+	)
+	if err != nil {
+		t.Fatalf("list work ConfigMaps in %q: %v", cfg.Namespace, err)
+	}
+	if len(configMaps.Items) != 2 {
+		t.Errorf("work ConfigMaps in %q = %d, want 2", cfg.Namespace, len(configMaps.Items))
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func waitForWorkflowTemplateTTL(
+	t *testing.T,
+	client *dynamicfake.FakeDynamicClient,
+	namespace string,
+	name string,
+	want time.Duration,
+) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		template, err := getWorkflowTemplate(client, namespace, name)
+		if err == nil && template.Spec.TTLStrategy != nil &&
+			template.Spec.TTLStrategy.SecondsAfterCompletion != nil &&
+			time.Duration(*template.Spec.TTLStrategy.SecondsAfterCompletion)*time.Second == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("WorkflowTemplate %s/%s TTL did not become %s", namespace, name, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func mustWorkflowTemplate(
+	t *testing.T,
+	client *dynamicfake.FakeDynamicClient,
+	namespace string,
+	name string,
+) *apply.WorkflowTemplate {
+	t.Helper()
+	template, err := getWorkflowTemplate(client, namespace, name)
+	if err != nil {
+		t.Fatalf("get WorkflowTemplate %s/%s: %v", namespace, name, err)
+	}
+	return template
+}
+
+func getWorkflowTemplate(
+	client *dynamicfake.FakeDynamicClient,
+	namespace string,
+	name string,
+) (*apply.WorkflowTemplate, error) {
+	object, err := client.Resource(schema.GroupVersionResource{
+		Group:    "argoproj.io",
+		Version:  "v1alpha1",
+		Resource: "workflowtemplates",
+	}).Namespace(namespace).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(object.Object)
+	if err != nil {
+		return nil, err
+	}
+	template := &apply.WorkflowTemplate{}
+	if err := json.Unmarshal(data, template); err != nil {
+		return nil, err
+	}
+	return template, nil
+}
+
+func workflowTemplateEnv(template *apply.WorkflowTemplate) map[string]string {
+	env := make(map[string]string)
+	if template == nil || len(template.Spec.Templates) == 0 || template.Spec.Templates[0].Container == nil {
+		return env
+	}
+	for _, variable := range template.Spec.Templates[0].Container.Env {
+		env[variable.Name] = variable.Value
+	}
+	return env
+}
+
 func waitForObservedGeneration(
 	t *testing.T,
 	client *dynamicfake.FakeDynamicClient,
@@ -684,22 +862,31 @@ func testClusterConfigMap(t *testing.T) *corev1.ConfigMap {
 
 func testClusterConfigMapFor(t *testing.T, namespaces ...string) *corev1.ConfigMap {
 	t.Helper()
+	return testClusterConfigMapWithLimits(t, testLimits(), namespaces...)
+}
+
+func testClusterConfigMapWithLimits(
+	t *testing.T,
+	limits apply.LimitsConfig,
+	namespaces ...string,
+) *corev1.ConfigMap {
+	t.Helper()
 	data := "repoNamespaces:\n"
 	for _, namespace := range namespaces {
 		data += "- " + namespace + "\n"
 	}
-	data += `nats:
+	data += fmt.Sprintf(`nats:
   url: nats://nats.octoba.svc:4222
   secret: nats
   auth: basic
   tls: false
   stream: octoba
 limits:
-  natsPayload: 1M
-  dispatchAttempts: 5
-  dispatchTimeout: 1h
-  workflowTTL: 24h
-`
+  natsPayload: %s
+  dispatchAttempts: %d
+  dispatchTimeout: %s
+  workflowTTL: %s
+`, limits.NATSPayload, limits.DispatchAttempts, limits.DispatchTimeout, limits.WorkflowTTL)
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      bootstrap.ConfigMapName,
@@ -709,7 +896,26 @@ limits:
 	}
 }
 
+func testLimits() apply.LimitsConfig {
+	return apply.LimitsConfig{
+		NATSPayload:      "1M",
+		DispatchAttempts: 5,
+		DispatchTimeout:  "1h",
+		WorkflowTTL:      "24h",
+	}
+}
+
 func updateClusterConfig(t *testing.T, client *fake.Clientset, namespaces ...string) {
+	t.Helper()
+	updateClusterConfigWithLimits(t, client, testLimits(), namespaces...)
+}
+
+func updateClusterConfigWithLimits(
+	t *testing.T,
+	client *fake.Clientset,
+	limits apply.LimitsConfig,
+	namespaces ...string,
+) {
 	t.Helper()
 	current, err := client.CoreV1().ConfigMaps("octoba").Get(
 		context.Background(),
@@ -719,7 +925,7 @@ func updateClusterConfig(t *testing.T, client *fake.Clientset, namespaces ...str
 	if err != nil {
 		t.Fatalf("get cluster ConfigMap: %v", err)
 	}
-	current.Data = testClusterConfigMapFor(t, namespaces...).Data
+	current.Data = testClusterConfigMapWithLimits(t, limits, namespaces...).Data
 	if _, err := client.CoreV1().ConfigMaps("octoba").Update(
 		context.Background(),
 		current,

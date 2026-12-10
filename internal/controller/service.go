@@ -160,6 +160,9 @@ func (c *Controller) Run(ctx context.Context) error {
 				}
 				cluster = updated
 				reconciler.Cluster = updated
+				if dispatchSettingsChanged(previous, updated) {
+					service.Reload(updated)
+				}
 				c.stopRemovedNamespaces(ctx, previous.RepoNamespaces, updated.RepoNamespaces, reconciler, service)
 				c.reconcileAll(ctx, cluster, reconciler, service)
 				continue

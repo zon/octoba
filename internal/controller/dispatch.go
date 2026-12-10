@@ -168,6 +168,51 @@ func (s *DispatchService) StopAll() {
 	}
 }
 
+// Reload stops every dispatch loop and applies the cluster settings the service
+// reads.
+func (s *DispatchService) Reload(cluster *apply.ClusterConfig) {
+	if s == nil {
+		return
+	}
+	s.stopAllAndWait()
+	s.configure(cluster)
+}
+
+func dispatchSettingsChanged(previous, current *apply.ClusterConfig) bool {
+	if previous == nil || current == nil {
+		return true
+	}
+	return previous.NATS.Stream != current.NATS.Stream ||
+		previous.Limits.NATSPayload != current.Limits.NATSPayload ||
+		previous.Limits.DispatchAttempts != current.Limits.DispatchAttempts ||
+		previous.Limits.DispatchTimeout != current.Limits.DispatchTimeout
+}
+
+func (s *DispatchService) configure(cluster *apply.ClusterConfig) {
+	if cluster == nil {
+		return
+	}
+	s.StreamName = cluster.NATS.Stream
+	s.Attempts = cluster.Limits.DispatchAttempts
+	s.Timeout, _ = time.ParseDuration(cluster.Limits.DispatchTimeout)
+	if publisher, ok := s.DeadLetters.(*dispatcher.NATSDeadLetterPublisher); ok {
+		publisher.PayloadLimit = dispatchPayloadLimit(cluster, s.Messages)
+	}
+}
+
+func (s *DispatchService) stopAllAndWait() {
+	s.mu.Lock()
+	loops := s.loops
+	s.loops = nil
+	s.mu.Unlock()
+	for _, loop := range loops {
+		loop.cancel()
+	}
+	for _, loop := range loops {
+		<-loop.done
+	}
+}
+
 func (s *DispatchService) now() time.Time {
 	if s.Clock != nil {
 		return s.Clock.Now()
@@ -208,11 +253,7 @@ func (c *Controller) newDispatchService(
 		Clock:       c.Clock,
 		Logger:      c.Logger,
 	}
-	if cluster != nil {
-		service.StreamName = cluster.NATS.Stream
-		service.Attempts = cluster.Limits.DispatchAttempts
-		service.Timeout, _ = time.ParseDuration(cluster.Limits.DispatchTimeout)
-	}
+	service.configure(cluster)
 	return service
 }
 
