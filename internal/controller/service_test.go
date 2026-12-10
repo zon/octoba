@@ -384,7 +384,7 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 	}()
 
 	waitForReconciledConfig(t, dynamicClient, orders)
-	waitForDispatchLoop(t, service, dispatchKey(orders))
+	ordersLoop := waitForDispatchLoop(t, service, dispatchKey(orders))
 	assertConfigNotReconciled(t, dynamicClient, added)
 	waitForDispatchLoopCount(t, service, 1)
 
@@ -394,6 +394,31 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 	waitForLifecycleSubscriptions(t, messages, 2)
 	if subscription := messages.subscription(ConsumerName(added)); subscription == nil {
 		t.Errorf("consumer %q was not subscribed after its namespace joined repoNamespaces", ConsumerName(added))
+	}
+
+	waitForDispatchLoopDone(t, ordersLoop)
+	waitForReadyReason(t, dynamicClient, orders, "False", ReasonNamespaceNotAllowed)
+	waitForDispatchLoopCount(t, service, 1)
+	configMaps, err := kubernetesClient.CoreV1().ConfigMaps(orders.Namespace).List(
+		context.Background(),
+		metav1.ListOptions{},
+	)
+	if err != nil {
+		t.Fatalf("list work ConfigMaps in %q: %v", orders.Namespace, err)
+	}
+	if len(configMaps.Items) != 2 {
+		t.Errorf("work ConfigMaps in %q = %d, want the 2 from before the namespace left", orders.Namespace, len(configMaps.Items))
+	}
+	workflowTemplates, err := dynamicClient.Resource(schema.GroupVersionResource{
+		Group:    "argoproj.io",
+		Version:  "v1alpha1",
+		Resource: "workflowtemplates",
+	}).Namespace(orders.Namespace).List(context.Background(), metav1.ListOptions{})
+	if err != nil {
+		t.Fatalf("list WorkflowTemplates in %q: %v", orders.Namespace, err)
+	}
+	if len(workflowTemplates.Items) != 2 {
+		t.Errorf("WorkflowTemplates in %q = %d, want the 2 from before the namespace left", orders.Namespace, len(workflowTemplates.Items))
 	}
 
 	updateConfigGeneration(t, dynamicClient, orders, 1)
@@ -490,6 +515,36 @@ func waitForReconciledConfig(t *testing.T, client *dynamicfake.FakeDynamicClient
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("OctobaConfig %s/%s was not reconciled", cfg.Namespace, cfg.Name)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func waitForReadyReason(
+	t *testing.T,
+	client *dynamicfake.FakeDynamicClient,
+	cfg *apply.OctobaConfig,
+	status string,
+	reason string,
+) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		stored, err := apply.NewOctobaConfigStore(client).Get(context.Background(), cfg.Namespace, cfg.Name)
+		if err == nil {
+			condition, ok := ReadyCondition(stored)
+			if ok && condition.Status == status && condition.Reason == reason {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf(
+				"OctobaConfig %s/%s Ready did not become %s %s",
+				cfg.Namespace,
+				cfg.Name,
+				status,
+				reason,
+			)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

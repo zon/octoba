@@ -152,6 +152,7 @@ func (c *Controller) Run(ctx context.Context) error {
 				continue
 			}
 			if configMap.Name == bootstrap.ConfigMapName {
+				previous := cluster
 				updated, err := c.loadCluster(ctx)
 				if err != nil {
 					c.logf("controller: reload cluster config: %v", err)
@@ -159,6 +160,7 @@ func (c *Controller) Run(ctx context.Context) error {
 				}
 				cluster = updated
 				reconciler.Cluster = updated
+				c.stopRemovedNamespaces(ctx, previous.RepoNamespaces, updated.RepoNamespaces, reconciler, service)
 				c.reconcileAll(ctx, cluster, reconciler, service)
 				continue
 			}
@@ -183,6 +185,7 @@ func (c *Controller) applyConfigEvent(
 		return
 	}
 	if !namespaceAllowed(cfg.Namespace, cluster.RepoNamespaces) {
+		service.Stop(dispatchKey(cfg))
 		return
 	}
 	if event.deleted || cfg.DeletionTimestamp != nil {
@@ -215,6 +218,44 @@ func (c *Controller) reconcileAll(
 			continue
 		}
 		service.Sync(ctx, cfg)
+	}
+}
+
+func (c *Controller) stopRemovedNamespaces(
+	ctx context.Context,
+	previous []string,
+	current []string,
+	reconciler *Reconciler,
+	service *DispatchService,
+) {
+	configs, err := c.listConfigs(ctx, removedNamespaces(previous, current))
+	if err != nil {
+		c.logf("controller: list configs in removed namespaces: %v", err)
+		return
+	}
+	for _, cfg := range configs {
+		if cfg == nil {
+			continue
+		}
+		service.Stop(dispatchKey(cfg))
+		if cfg.DeletionTimestamp != nil {
+			continue
+		}
+		cfg.Status.ObservedGeneration = cfg.Generation
+		cfg.Status.Conditions = []apply.OctobaCondition{
+			newReadyCondition(
+				cfg,
+				ReasonNamespaceNotAllowed,
+				fmt.Sprintf(
+					"namespace %q is not in repoNamespaces %v",
+					cfg.Namespace,
+					current,
+				),
+			),
+		}
+		if err := reconciler.updateStatus(ctx, cfg); err != nil {
+			c.logf("controller: update status of %s/%s after namespace left: %v", cfg.Namespace, cfg.Name, err)
+		}
 	}
 }
 
@@ -438,6 +479,20 @@ func namespaceAllowed(namespace string, namespaces []string) bool {
 		}
 	}
 	return false
+}
+
+func removedNamespaces(previous []string, current []string) []string {
+	allowed := make(map[string]struct{}, len(current))
+	for _, namespace := range uniqueNamespaces(current) {
+		allowed[namespace] = struct{}{}
+	}
+	removed := make([]string, 0, len(previous))
+	for _, namespace := range uniqueNamespaces(previous) {
+		if _, ok := allowed[namespace]; !ok {
+			removed = append(removed, namespace)
+		}
+	}
+	return removed
 }
 
 func uniqueNamespaces(namespaces []string) []string {
