@@ -10,7 +10,7 @@ Consume the stream and create Argo Workflows for each [`OctobaConfig`](octoba-co
 
 `octoba controller` SHALL run the cluster-wide controller and dispatch service. It SHALL watch `OctobaConfig` resources across every namespace and process only those in a `repoNamespaces` entry. It SHALL watch the `cluster` ConfigMap and the `webhooks` ConfigMap.
 
-It SHALL reconcile on startup, on every watch event, on NATS reconnect, and on a periodic interval.
+It SHALL reconcile on startup, on every watch event, on NATS reconnect, and on a periodic interval. See [NATS Connection](nats-connection.md) for startup and reconnect behavior.
 
 When the `cluster` ConfigMap changes, it SHALL apply the new `repoNamespaces` and limits without a restart. A malformed `cluster` ConfigMap SHALL keep the last good config and retry on the next event or resync.
 
@@ -73,6 +73,8 @@ A failing config SHALL set `Ready=False` on that resource. It MUST NOT stop othe
 - GIVEN a running controller and a lost NATS connection
 - WHEN the connection returns
 - THEN it reconciles every config
+
+See [Reconnect](nats-connection.md#requirement-reconnect).
 
 #### Scenario: Missing setting stops startup
 

@@ -35,7 +35,7 @@ limits:
 
 [`octoba bootstrap`](commands.md#octoba-bootstrap) accepts `--nats-url` to override `url` for its own connection. The [controller](controller.md) reads its connection from the environment the chart renders. [`octoba apply`](commands.md#octoba-apply) and [`octoba delete`](commands.md#octoba-delete) do not connect to NATS.
 
-See [Secret](#secret) for the required keys.
+See [Secret](#secret) for the required keys. See [NATS Connection](nats-connection.md) for startup, reconnect, and loss behavior.
 
 ## Stream
 

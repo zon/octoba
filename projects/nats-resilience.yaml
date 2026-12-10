@@ -1,0 +1,12 @@
+- The gateway and controller wait for NATS when it is unreachable at startup, retrying until it is available or the process is told to stop, instead of exiting, and each retry logs that it is waiting, as the NATS Connection spec requires
+- The work step waits up to 1 minute for NATS at startup, then exits with code 1
+- A missing or invalid NATS Secret still makes the gateway and controller exit non-zero with the reason, without retrying
+- After the connection opens, the gateway and controller reconnect without a limit on attempts or time, and never close the connection because NATS stayed down
+- The gateway and controller log one line for each NATS disconnect and each reconnect
+- A gateway or controller whose connection closes for a reason retries cannot fix, such as an authentication failure, logs the reason and exits non-zero so Kubernetes restarts it
+- The gateway serves `GET /readyz` over plain HTTP on port 8081, returning 200 while its NATS connection is open and 503 otherwise
+- The chart uses `GET /readyz` on port 8081 as the gateway readiness probe instead of the TCP check on port 8443, and the chart version gets a semver patch bump
+- A signed request that arrives while the gateway cannot publish gets 503 and is never acknowledged with 202, while a filtered or ignored request still gets 202
+- A work step that loses NATS fails with exit code 1 and a clear error, keeps any output it already published, and a retry publishes only the outputs that are still missing
+- The tests cover starting while NATS is down, a long outage followed by recovery, an authentication failure, the readiness endpoint, and the 503 and 202 gateway responses during an outage
+- Write the `bump` file at the level the change needs
