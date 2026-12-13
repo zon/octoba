@@ -29,6 +29,8 @@ type DeadLetterFailure struct {
 	Attempt   int    `json:"attempt"`
 	Error     string `json:"error"`
 	Time      string `json:"time"`
+	Schedule  string `json:"schedule,omitempty"`
+	Run       string `json:"run,omitempty"`
 }
 
 // DeadLetterSource holds the source message in a dead letter.
@@ -41,10 +43,11 @@ type DeadLetterSource struct {
 	Body     json.RawMessage `json:"body,omitempty"`
 }
 
-// DeadLetterEnvelope is the JSON carried by a dead letter.
+// DeadLetterEnvelope is the JSON carried by a dead letter. A schedule omits the
+// source message.
 type DeadLetterEnvelope struct {
 	Failure DeadLetterFailure `json:"failure"`
-	Message DeadLetterSource  `json:"message"`
+	Message *DeadLetterSource `json:"message,omitempty"`
 }
 
 func publishWorkDeadLetter(ctx context.Context, publisher MessagePublisher, plan *Plan, failure error, now time.Time) error {
@@ -55,8 +58,14 @@ func publishWorkDeadLetter(ctx context.Context, publisher MessagePublisher, plan
 		return nil
 	}
 
-	source := deadLetterSource(plan.Source, plan.Args)
 	failed := newDeadLetterFailure(plan.Args, failure, now)
+	if plan.Args.Run != "" {
+		failed.Schedule = plan.Config.Cron
+		message := renderScheduleDeadLetter(plan.Config.DeadLetter.Subject, failed, plan.Settings.PayloadLimit)
+		return publishDeadLetter(ctx, publisher, message)
+	}
+
+	source := deadLetterSource(plan.Source, plan.Args)
 	message := renderWorkDeadLetter(plan.Config.DeadLetter.Subject, failed, source, plan.Settings.PayloadLimit, false)
 	return publishDeadLetter(ctx, publisher, message)
 }
@@ -80,7 +89,7 @@ func renderWorkDeadLetter(subject string, failed DeadLetterFailure, source DeadL
 		source.Body = nil
 	}
 
-	envelope := DeadLetterEnvelope{Failure: failed, Message: source}
+	envelope := DeadLetterEnvelope{Failure: failed, Message: &source}
 	data, _ := json.Marshal(envelope)
 	headerOnly := len(source.Body) == 0 || (payloadLimit > 0 && int64(len(data)) > payloadLimit)
 	if headerOnly {
@@ -93,6 +102,28 @@ func renderWorkDeadLetter(subject string, failed DeadLetterFailure, source DeadL
 		headers.Set(deadLetterBodyMissing, "true")
 	}
 	headers.Set(nats.MsgIdHdr, deadLetterMessageID(failed, source))
+
+	return &nats.Msg{
+		Subject: subject,
+		Header:  headers,
+		Data:    data,
+	}
+}
+
+func renderScheduleDeadLetter(subject string, failed DeadLetterFailure, payloadLimit int64) *nats.Msg {
+	envelope := DeadLetterEnvelope{Failure: failed}
+	data, _ := json.Marshal(envelope)
+	headerOnly := payloadLimit > 0 && int64(len(data)) > payloadLimit
+	if headerOnly {
+		data = nil
+	}
+
+	headers := make(nats.Header)
+	setScheduleDeadLetterHeaders(headers, failed)
+	if headerOnly {
+		headers.Set(deadLetterBodyMissing, "true")
+	}
+	headers.Set(nats.MsgIdHdr, deadLetterMessageID(failed, DeadLetterSource{}))
 
 	return &nats.Msg{
 		Subject: subject,
@@ -124,7 +155,22 @@ func setDeadLetterHeaders(headers nats.Header, failed DeadLetterFailure, source 
 	headers.Set(deadLetterHeaderPrefix+"Subject", source.Subject)
 }
 
+func setScheduleDeadLetterHeaders(headers nats.Header, failed DeadLetterFailure) {
+	headers.Set(deadLetterHeaderPrefix+"Phase", failed.Phase)
+	headers.Set(deadLetterHeaderPrefix+"Workflow", failed.Workflow)
+	headers.Set(deadLetterHeaderPrefix+"Namespace", failed.Namespace)
+	headers.Set(deadLetterHeaderPrefix+"Attempt", strconv.Itoa(failed.Attempt))
+	headers.Set(deadLetterHeaderPrefix+"Error", failed.Error)
+	headers.Set(deadLetterHeaderPrefix+"Time", failed.Time)
+	headers.Set(deadLetterHeaderPrefix+"Schedule", failed.Schedule)
+	headers.Set(deadLetterHeaderPrefix+"Run", failed.Run)
+}
+
 func deadLetterMessageID(failed DeadLetterFailure, source DeadLetterSource) string {
+	if failed.Run != "" {
+		return messageID(failed.Run, failed.Namespace, failed.Workflow, failed.Phase)
+	}
+
 	value := strings.Join([]string{
 		source.Stream,
 		source.Epoch,
@@ -173,6 +219,7 @@ func newDeadLetterFailure(args Args, failure error, now time.Time) DeadLetterFai
 		Attempt:   failedAttempt(args),
 		Error:     deadLetterErrorText(failure),
 		Time:      deadLetterTime(now),
+		Run:       args.Run,
 	}
 }
 
