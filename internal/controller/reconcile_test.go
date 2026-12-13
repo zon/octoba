@@ -144,6 +144,164 @@ func TestReconcileCreatesCronWorkflow(t *testing.T) {
 	}
 }
 
+func TestReconcileUpdatesCronWorkflow(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
+	store := newLifecycleStore()
+	store.cronWorkflows["weekday-report"] = testOwnedCronWorkflow(cfg, "weekday-report", "0 8 * * *")
+	status := &memoryStatus{}
+
+	if err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	updated := store.cronWorkflows["weekday-report"]
+	if updated == nil || !equalStrings(updated.Spec.Schedules, []string{"0 9 * * 1-5"}) {
+		t.Errorf("CronWorkflow schedules = %+v, want the new cron expression", updated)
+	}
+	if !hasOperation(store.updates, apply.CronWorkflowKind, "weekday-report") {
+		t.Errorf("updates = %+v, want the CronWorkflow", store.updates)
+	}
+}
+
+func TestReconcileDeletesCronWorkflowAfterScheduleIsRemoved(t *testing.T) {
+	cfg := testConfig()
+	store := newLifecycleStore()
+	store.cronWorkflows["weekday-report"] = testOwnedCronWorkflow(cfg, "weekday-report", "0 9 * * 1-5")
+	status := &memoryStatus{}
+
+	if err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	if _, ok := store.cronWorkflows["weekday-report"]; ok {
+		t.Error("CronWorkflow was not deleted after its schedule left the spec")
+	}
+	if !hasOperation(store.deletes, apply.CronWorkflowKind, "weekday-report") {
+		t.Errorf("deletes = %+v, want the CronWorkflow", store.deletes)
+	}
+}
+
+func TestReconcileRecreatesCronWorkflowDeletedOutsideOctoba(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
+	store := newLifecycleStore()
+	reconciler := testReconciler(store, testSecrets(cfg), &memoryStatus{})
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("first Reconcile() error = %v", err)
+	}
+	delete(store.cronWorkflows, "weekday-report")
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
+	}
+	if _, ok := store.cronWorkflows["weekday-report"]; !ok {
+		t.Error("CronWorkflow was not recreated after it was deleted outside Octoba")
+	}
+}
+
+func TestReconcileReportsCronWorkflowNameConflict(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
+	conflicting := testOwnedCronWorkflow(cfg, "weekday-report", "0 8 * * *")
+	conflicting.Labels[apply.PartOfLabel] = "github.com/zon/other"
+	conflicting.Annotations[apply.RepositoryAnnotation] = "github.com/zon/other"
+	store := newLifecycleStore()
+	store.cronWorkflows["weekday-report"] = conflicting
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want a name conflict")
+	}
+	var conflict *NameConflictError
+	if !errors.As(err, &conflict) {
+		t.Fatalf("Reconcile() error = %T %v, want NameConflictError", err, err)
+	}
+	assertReady(t, status.last, "False", ReasonNameConflict)
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
+func TestReconcileReportsInvalidWhenCronWorkflowWriteFails(t *testing.T) {
+	writeErr := errors.New("CronWorkflow write failed")
+	tests := []struct {
+		name    string
+		cfg     *apply.OctobaConfig
+		prepare func(*lifecycleStore)
+		fail    func(*lifecycleStore)
+	}{
+		{
+			name: "create",
+			cfg:  testScheduleConfig("weekday-report", "0 9 * * 1-5"),
+			fail: func(store *lifecycleStore) { store.cronCreateErr = writeErr },
+		},
+		{
+			name: "update",
+			cfg:  testScheduleConfig("weekday-report", "0 9 * * 1-5"),
+			prepare: func(store *lifecycleStore) {
+				store.cronWorkflows["weekday-report"] = testOwnedCronWorkflow(
+					testScheduleConfig("weekday-report", "0 9 * * 1-5"),
+					"weekday-report",
+					"0 8 * * *",
+				)
+			},
+			fail: func(store *lifecycleStore) { store.cronUpdateErr = writeErr },
+		},
+		{
+			name: "delete",
+			cfg:  testConfig(),
+			prepare: func(store *lifecycleStore) {
+				store.cronWorkflows["weekday-report"] = testOwnedCronWorkflow(
+					testConfig(),
+					"weekday-report",
+					"0 8 * * *",
+				)
+			},
+			fail: func(store *lifecycleStore) { store.cronDeleteErr = writeErr },
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newLifecycleStore()
+			if tt.prepare != nil {
+				tt.prepare(store)
+			}
+			tt.fail(store)
+			status := &memoryStatus{}
+
+			err := testReconciler(store, testSecrets(tt.cfg), status).Reconcile(context.Background(), tt.cfg)
+			if err == nil {
+				t.Fatal("Reconcile() error = nil, want the CronWorkflow write failure")
+			}
+			assertReady(t, status.last, "False", ReasonInvalid)
+			assertMessage(t, status.last, writeErr.Error())
+		})
+	}
+}
+
+func TestReconcileRetriesCronWorkflowWriteOnNextPass(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
+	store := newLifecycleStore()
+	store.cronCreateErr = errors.New("temporary failure")
+	status := &memoryStatus{}
+	reconciler := testReconciler(store, testSecrets(cfg), status)
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, cfg); err == nil {
+		t.Fatal("first Reconcile() error = nil, want a write failure")
+	}
+	store.cronCreateErr = nil
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
+	}
+	if _, ok := store.cronWorkflows["weekday-report"]; !ok {
+		t.Error("CronWorkflow was not created after the next reconcile")
+	}
+}
+
 func TestBuildPlanRejectsNameConflictBeforeChanges(t *testing.T) {
 	cfg := testConfig()
 	rendered, err := RenderResources(cfg, testCluster())
@@ -305,4 +463,105 @@ func (s *memoryStore) Update(_ context.Context, resource apply.Resource) error {
 func (s *memoryStore) Delete(_ context.Context, resource apply.Resource) error {
 	s.deletes = append(s.deletes, resource)
 	return nil
+}
+
+type lifecycleStore struct {
+	templates     map[string]*apply.WorkflowTemplate
+	configMaps    map[string]*corev1.ConfigMap
+	cronWorkflows map[string]*apply.CronWorkflow
+	creates       []apply.Resource
+	updates       []apply.Resource
+	deletes       []apply.Resource
+	cronCreateErr error
+	cronUpdateErr error
+	cronDeleteErr error
+}
+
+func newLifecycleStore() *lifecycleStore {
+	return &lifecycleStore{
+		templates:     make(map[string]*apply.WorkflowTemplate),
+		configMaps:    make(map[string]*corev1.ConfigMap),
+		cronWorkflows: make(map[string]*apply.CronWorkflow),
+	}
+}
+
+func (s *lifecycleStore) ListExisting(context.Context, []string) (apply.ExistingResources, error) {
+	var existing apply.ExistingResources
+	for _, template := range s.templates {
+		existing.WorkflowTemplates = append(existing.WorkflowTemplates, template)
+	}
+	for _, configMap := range s.configMaps {
+		existing.ConfigMaps = append(existing.ConfigMaps, configMap)
+	}
+	return existing, nil
+}
+
+func (s *lifecycleStore) ListCronWorkflows(context.Context, []string) ([]*apply.CronWorkflow, error) {
+	cronWorkflows := make([]*apply.CronWorkflow, 0, len(s.cronWorkflows))
+	for _, cronWorkflow := range s.cronWorkflows {
+		cronWorkflows = append(cronWorkflows, cronWorkflow)
+	}
+	return cronWorkflows, nil
+}
+
+func (s *lifecycleStore) Create(_ context.Context, resource apply.Resource) error {
+	s.creates = append(s.creates, resource)
+	if resource.Kind == apply.CronWorkflowKind {
+		if s.cronCreateErr != nil {
+			return s.cronCreateErr
+		}
+		s.cronWorkflows[resource.Name] = resource.Object.(*apply.CronWorkflow)
+		return nil
+	}
+	s.remember(resource)
+	return nil
+}
+
+func (s *lifecycleStore) Update(_ context.Context, resource apply.Resource) error {
+	s.updates = append(s.updates, resource)
+	if resource.Kind == apply.CronWorkflowKind {
+		if s.cronUpdateErr != nil {
+			return s.cronUpdateErr
+		}
+		s.cronWorkflows[resource.Name] = resource.Object.(*apply.CronWorkflow)
+		return nil
+	}
+	s.remember(resource)
+	return nil
+}
+
+func (s *lifecycleStore) Delete(_ context.Context, resource apply.Resource) error {
+	s.deletes = append(s.deletes, resource)
+	if resource.Kind == apply.CronWorkflowKind {
+		if s.cronDeleteErr != nil {
+			return s.cronDeleteErr
+		}
+		delete(s.cronWorkflows, resource.Name)
+		return nil
+	}
+	switch object := resource.Object.(type) {
+	case *apply.WorkflowTemplate:
+		delete(s.templates, object.Name)
+	case *corev1.ConfigMap:
+		delete(s.configMaps, object.Name)
+	}
+	return nil
+}
+
+func (s *lifecycleStore) remember(resource apply.Resource) {
+	switch object := resource.Object.(type) {
+	case *apply.WorkflowTemplate:
+		s.templates[object.Name] = object
+	case *corev1.ConfigMap:
+		s.configMaps[object.Name] = object
+	}
+}
+
+func hasOperation(operations []apply.Resource, kind, name string) bool {
+	for _, operation := range operations {
+		if operation.Kind == kind && operation.Name == name {
+			return true
+		}
+	}
+	return false
 }

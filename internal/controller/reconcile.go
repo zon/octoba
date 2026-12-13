@@ -131,13 +131,11 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	if err != nil {
 		return err
 	}
-	if len(rendered.CronWorkflows) > 0 {
-		cronWorkflows, err := r.listCronWorkflows(ctx, cfg.Namespace)
-		if err != nil {
-			return err
-		}
-		existing.CronWorkflows = append(existing.CronWorkflows, cronWorkflows...)
+	cronWorkflows, err := r.listCronWorkflowsForReconcile(ctx, cfg.Namespace, rendered)
+	if err != nil {
+		return err
 	}
+	existing.CronWorkflows = append(existing.CronWorkflows, cronWorkflows...)
 	plan, err := BuildPlan(cfg, rendered, existing)
 	if err != nil {
 		return err
@@ -150,6 +148,22 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 
 type cronWorkflowLister interface {
 	ListCronWorkflows(ctx context.Context, namespaces []string) ([]*apply.CronWorkflow, error)
+}
+
+// listCronWorkflowsForReconcile lists CronWorkflows so a deleted or removed
+// schedule is noticed on the next event or resync. Without a schedule it can
+// only find stale CronWorkflows when the CRD is installed.
+func (r *Reconciler) listCronWorkflowsForReconcile(
+	ctx context.Context,
+	namespace string,
+	rendered *Resources,
+) ([]*apply.CronWorkflow, error) {
+	if len(rendered.CronWorkflows) == 0 && r.CRDs != nil {
+		if err := r.CRDs.CheckCRD(ctx, cronWorkflowCRDName); err != nil {
+			return nil, nil
+		}
+	}
+	return r.listCronWorkflows(ctx, namespace)
 }
 
 func (r *Reconciler) listCronWorkflows(ctx context.Context, namespace string) ([]*apply.CronWorkflow, error) {

@@ -472,7 +472,7 @@ func TestReconcileWritesReadyStatus(t *testing.T) {
 	}
 }
 
-func testReconciler(store *memoryStore, secrets map[string]*corev1.Secret, status *memoryStatus) *Reconciler {
+func testReconciler(store apply.ResourceStore, secrets map[string]*corev1.Secret, status *memoryStatus) *Reconciler {
 	return &Reconciler{
 		Resources: store,
 		Cluster:   testCluster(),

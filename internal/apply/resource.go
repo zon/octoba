@@ -89,9 +89,9 @@ func (s *KubernetesResourceStore) ListExisting(ctx context.Context, namespaces [
 	return existing, nil
 }
 
-// ListCronWorkflows returns the CronWorkflows in the namespaces. The controller
-// calls it only when a config holds a schedule, so a trigger-only cluster needs
-// no CronWorkflow CRD.
+// ListCronWorkflows returns the CronWorkflows in the namespaces. A cluster
+// without the CronWorkflow CRD returns none, so trigger-only configs need no
+// CronWorkflow CRD.
 func (s *KubernetesResourceStore) ListCronWorkflows(ctx context.Context, namespaces []string) ([]*CronWorkflow, error) {
 	var cronWorkflows []*CronWorkflow
 	for _, namespace := range namespaces {
