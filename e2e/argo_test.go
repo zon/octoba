@@ -122,6 +122,34 @@ func TestWaitForWorkflowTemplateCRD(t *testing.T) {
 	}
 }
 
+func TestWaitForCronWorkflowCRD(t *testing.T) {
+	crd := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "apiextensions.k8s.io/v1",
+		"kind":       "CustomResourceDefinition",
+		"metadata": map[string]interface{}{
+			"name": cronWorkflowCRDName,
+		},
+		"status": map[string]interface{}{
+			"conditions": []interface{}{
+				map[string]interface{}{"type": "Established", "status": "True"},
+			},
+		},
+	}}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			customResourceDefinitionResource: "CustomResourceDefinitionList",
+		},
+		crd,
+	)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := waitForCronWorkflowCRD(ctx, client); err != nil {
+		t.Fatalf("wait for CronWorkflow CRD: %v", err)
+	}
+}
+
 func TestWaitForArgoController(t *testing.T) {
 	client := fake.NewSimpleClientset(&appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{

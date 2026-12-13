@@ -88,6 +88,27 @@ func TestWaitForOctobaConfigStatus(t *testing.T) {
 	}
 }
 
+func TestWaitForOctobaConfigReady(t *testing.T) {
+	config := renderedOctobaConfig(map[string]interface{}{
+		"conditions": []interface{}{
+			map[string]interface{}{"type": "Ready", "status": "True", "reason": "Reconciled"},
+		},
+	})
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{octobaConfigResource: "OctobaConfigList"},
+		config,
+	)
+
+	status, err := waitForOctobaConfigReady(context.Background(), client, "orders", "orders", time.Second)
+	if err != nil {
+		t.Fatalf("waitForOctobaConfigReady() error = %v", err)
+	}
+	if len(status.Conditions) != 1 || status.Conditions[0].Reason != "Reconciled" {
+		t.Errorf("waitForOctobaConfigReady() conditions = %+v, want Ready", status.Conditions)
+	}
+}
+
 func renderedOctobaConfig(status map[string]interface{}) *unstructured.Unstructured {
 	object := map[string]interface{}{
 		"apiVersion": apply.OctobaConfigAPIVersion,
