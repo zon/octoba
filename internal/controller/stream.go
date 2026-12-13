@@ -14,25 +14,23 @@ import (
 const ReasonStreamRejectedSubject = "StreamRejectedSubject"
 
 // ConfigStreamSubjects returns every subject one config needs on the stream:
-// workflow patterns, output subjects, and dead-letter subjects. It returns them
-// once each in sorted order.
+// trigger patterns and the output and dead-letter subjects of every trigger and
+// schedule. It returns them once each in sorted order.
 func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 	if cfg == nil {
 		return nil
 	}
 
 	seen := make(map[string]struct{})
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
 		for _, subject := range workflow.Subjects {
 			addStreamSubject(seen, subject)
 		}
-		for _, output := range workflow.Out {
-			addStreamSubject(seen, output.Subject)
-		}
-		if workflow.DeadLetter != nil {
-			addStreamSubject(seen, workflow.DeadLetter.Subject)
-		}
+		addWorkflowStreamSubjects(seen, workflow)
+	}
+	for index := range cfg.Spec.Schedule {
+		addWorkflowStreamSubjects(seen, &cfg.Spec.Schedule[index])
 	}
 
 	required := make([]string, 0, len(seen))
@@ -41,6 +39,15 @@ func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 	}
 	sort.Strings(required)
 	return required
+}
+
+func addWorkflowStreamSubjects(seen map[string]struct{}, workflow *apply.OctobaWorkflow) {
+	for _, output := range workflow.Out {
+		addStreamSubject(seen, output.Subject)
+	}
+	if workflow.DeadLetter != nil {
+		addStreamSubject(seen, workflow.DeadLetter.Subject)
+	}
 }
 
 func (r *Reconciler) reconcileStream(ctx context.Context, cfg *apply.OctobaConfig) (*nats.StreamInfo, error) {
@@ -83,9 +90,9 @@ func recordActivation(cfg *apply.OctobaConfig, info *nats.StreamInfo, registered
 		previous = nil
 	}
 
-	workflows := make(map[string][]string, len(cfg.Spec.Workflows))
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
+	workflows := make(map[string][]string, len(cfg.Spec.Triggers))
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
 		workflows[workflow.Name] = workflow.Subjects
 	}
 

@@ -167,7 +167,7 @@ image:
 secrets:
   - name: %s
     destDir: %s
-workflows:
+triggers:
   %s:
     name: %s
     secrets:

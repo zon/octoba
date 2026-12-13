@@ -75,27 +75,42 @@ func (c *Config) resolveSecrets() error {
 	}
 	c.Secrets = secrets
 
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		workflow := c.Workflows[pattern]
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}
 
-		own, err := c.resolveSecretList(
-			workflow.Secrets,
-			fmt.Sprintf("workflows.%s.secrets", pattern),
-		)
-		if err != nil {
+		if err := c.resolveWorkflowSecrets(workflow, fmt.Sprintf("triggers.%s", pattern)); err != nil {
 			return err
 		}
-
-		effective, fields := mergeSecretLists(c.Secrets, own, pattern)
-		if err := c.validateDuplicateSecretDestinations(effective, fields); err != nil {
-			return err
-		}
-		workflow.Secrets = effective
 	}
 
+	for _, expression := range scheduleExpressions(c.Schedule) {
+		workflow := c.Schedule[expression]
+		if workflow == nil {
+			continue
+		}
+
+		if err := c.resolveWorkflowSecrets(workflow, fmt.Sprintf("schedule.%s", expression)); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (c *Config) resolveWorkflowSecrets(workflow *Workflow, prefix string) error {
+	own, err := c.resolveSecretList(workflow.Secrets, prefix+".secrets")
+	if err != nil {
+		return err
+	}
+
+	effective, fields := mergeSecretLists(c.Secrets, own, prefix)
+	if err := c.validateDuplicateSecretDestinations(effective, fields); err != nil {
+		return err
+	}
+	workflow.Secrets = effective
 	return nil
 }
 
@@ -227,7 +242,7 @@ func (c *Config) validateSecretDestination(secret Secret, field string) error {
 	return nil
 }
 
-func mergeSecretLists(top, own []Secret, pattern string) ([]Secret, []string) {
+func mergeSecretLists(top, own []Secret, prefix string) ([]Secret, []string) {
 	if len(top) == 0 && len(own) == 0 {
 		return nil, nil
 	}
@@ -243,7 +258,7 @@ func mergeSecretLists(top, own []Secret, pattern string) ([]Secret, []string) {
 	}
 
 	for position, secret := range own {
-		field := fmt.Sprintf("workflows.%s.secrets[%d]", pattern, position)
+		field := fmt.Sprintf("%s.secrets[%d]", prefix, position)
 		if previous, ok := index[secret.Name]; ok {
 			merged[previous] = secret
 			fields[previous] = field

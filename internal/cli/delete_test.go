@@ -101,7 +101,7 @@ func TestDeleteRejectsNATSURL(t *testing.T) {
 
 func TestDeleteRemovesOctobaConfigAndOpenCodeSecret(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	identity, identityErr := repository.Resolve(".", "github.com/zon/orders")
 	if identityErr != nil {
@@ -161,7 +161,7 @@ func TestDeleteRemovesOctobaConfigAndOpenCodeSecret(t *testing.T) {
 
 func TestDeleteTimesOutWaitingForFinalizer(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	identity, identityErr := repository.Resolve(".", "github.com/zon/orders")
 	if identityErr != nil {

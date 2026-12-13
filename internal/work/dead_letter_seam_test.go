@@ -71,6 +71,152 @@ func TestExecutePublishesDeadLetterOnlyOnLastAttempt(t *testing.T) {
 	}
 }
 
+func TestExecuteScheduleDeadLetterOnlyOnLastAttempt(t *testing.T) {
+	tests := []struct {
+		name     string
+		retry    int
+		attempts int
+		want     int
+	}{
+		{
+			name:     "first attempt",
+			retry:    0,
+			attempts: 3,
+			want:     0,
+		},
+		{
+			name:     "middle attempt",
+			retry:    1,
+			attempts: 3,
+			want:     0,
+		},
+		{
+			name:     "last attempt",
+			retry:    2,
+			attempts: 3,
+			want:     1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakePublisher{}
+			plan := newScheduleDeadLetterPlan(tt.attempts, tt.retry)
+
+			err := (&Executor{
+				Filesystem: newFakeFilesystem(),
+				Clock:      fakeClock{now: deadLetterNow},
+				Runner:     &fakeRunner{err: &CommandFailure{Code: 7}},
+				Publisher:  publisher,
+			}).Execute(context.Background(), plan)
+			if err == nil {
+				t.Fatal("Execute() error = nil, want a command failure")
+			}
+			if code := ExitCode(err); code != 1 {
+				t.Errorf("ExitCode() = %d, want 1", code)
+			}
+			if len(publisher.messages) != tt.want {
+				t.Fatalf("published %d dead letters, want %d", len(publisher.messages), tt.want)
+			}
+			if tt.want == 0 {
+				return
+			}
+
+			published := publisher.messages[0]
+			if got := published.Header.Get(deadLetterHeaderPrefix + "Attempt"); got != "3" {
+				t.Errorf("Octoba-Attempt = %q, want the failed attempt 3", got)
+			}
+		})
+	}
+}
+
+func TestExecuteScheduleDeadLetterEnvelopeAndHeaders(t *testing.T) {
+	publisher := &fakePublisher{}
+	plan := newScheduleDeadLetterPlan(2, 1)
+
+	err := (&Executor{
+		Filesystem: newFakeFilesystem(),
+		Clock:      fakeClock{now: deadLetterNow},
+		Runner:     &fakeRunner{err: &CommandFailure{Code: 9}},
+		Publisher:  publisher,
+	}).Execute(context.Background(), plan)
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a command failure")
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("published %d dead letters, want 1", len(publisher.messages))
+	}
+
+	published := publisher.messages[0]
+	if published.Subject != "schedule.failed" {
+		t.Errorf("dead-letter subject = %q, want schedule.failed", published.Subject)
+	}
+
+	var envelope DeadLetterEnvelope
+	if err := json.Unmarshal(published.Data, &envelope); err != nil {
+		t.Fatalf("decode envelope: %v\n%s", err, published.Data)
+	}
+	if envelope.Message != nil {
+		t.Errorf("message = %+v, want no source message", envelope.Message)
+	}
+	if envelope.Failure.Phase != DeadLetterPhaseWork {
+		t.Errorf("phase = %q, want work", envelope.Failure.Phase)
+	}
+	if envelope.Failure.Workflow != "weekday-report" || envelope.Failure.Namespace != "orders" {
+		t.Errorf("failure = %+v, want weekday-report in orders", envelope.Failure)
+	}
+	if envelope.Failure.Schedule != "0 9 * * 1-5" || envelope.Failure.Run != "weekday-report-4k2p9" {
+		t.Errorf("failure schedule/run = %q/%q", envelope.Failure.Schedule, envelope.Failure.Run)
+	}
+	if envelope.Failure.Attempt != 2 {
+		t.Errorf("attempt = %d, want the failed attempt 2", envelope.Failure.Attempt)
+	}
+	if !strings.Contains(envelope.Failure.Error, "9") {
+		t.Errorf("error = %q, want the command exit code", envelope.Failure.Error)
+	}
+	if envelope.Failure.Time != deadLetterNow.Format(time.RFC3339) {
+		t.Errorf("time = %q, want %q", envelope.Failure.Time, deadLetterNow.Format(time.RFC3339))
+	}
+
+	for _, header := range []string{"Phase", "Workflow", "Namespace", "Attempt", "Error", "Time", "Schedule", "Run"} {
+		if published.Header.Get(deadLetterHeaderPrefix+header) == "" {
+			t.Errorf("%s%s is empty", deadLetterHeaderPrefix, header)
+		}
+	}
+	for _, header := range []string{"Stream", "Epoch", "Sequence", "Subject"} {
+		if got := published.Header.Get(deadLetterHeaderPrefix + header); got != "" {
+			t.Errorf("%s%s = %q, want no source header", deadLetterHeaderPrefix, header, got)
+		}
+	}
+	if got, want := published.Header.Get(nats.MsgIdHdr), deadLetterMessageID(envelope.Failure, DeadLetterSource{}); got != want {
+		t.Errorf("Nats-Msg-Id = %q, want %q", got, want)
+	}
+}
+
+func TestExecuteScheduleDeadLetterDuplicateSuppression(t *testing.T) {
+	publisher := &fakePublisher{}
+	plan := newScheduleDeadLetterPlan(1, 0)
+	executor := &Executor{
+		Filesystem: newFakeFilesystem(),
+		Clock:      fakeClock{now: deadLetterNow},
+		Runner:     &fakeRunner{err: &CommandFailure{Code: 1}},
+		Publisher:  publisher,
+	}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := executor.Execute(context.Background(), plan); err == nil {
+			t.Fatalf("Execute() attempt %d error = nil, want a command failure", attempt)
+		}
+	}
+
+	if publisher.publishes != 2 {
+		t.Errorf("publish calls = %d, want two attempts", publisher.publishes)
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("stored %d dead letters, want the duplicate window to keep one", len(publisher.messages))
+	}
+}
+
 func TestExecuteDeadLetterEnvelopeAndHeaders(t *testing.T) {
 	publisher := &fakePublisher{}
 	plan := newDeadLetterPlan(1, 0)
@@ -155,7 +301,7 @@ func TestExecuteDeadLetterEnvelopeAndHeaders(t *testing.T) {
 	if got := published.Header.Get(deadLetterBodyMissing); got != "" {
 		t.Errorf("%s = %q, want an envelope body", deadLetterBodyMissing, got)
 	}
-	if got, want := published.Header.Get(nats.MsgIdHdr), deadLetterMessageID(envelope.Failure, envelope.Message); got != want {
+	if got, want := published.Header.Get(nats.MsgIdHdr), deadLetterMessageID(envelope.Failure, *envelope.Message); got != want {
 		t.Errorf("Nats-Msg-Id = %q, want %q", got, want)
 	}
 }
@@ -365,6 +511,24 @@ func TestPublishNothingWithoutDeadLetter(t *testing.T) {
 			t.Errorf("published %d dead letters, want none", len(publisher.messages))
 		}
 	})
+}
+
+func newScheduleDeadLetterPlan(attempts, retry int) *Plan {
+	return &Plan{
+		Args: Args{
+			Run:       "weekday-report-4k2p9",
+			Namespace: "orders",
+			Name:      "weekday-report",
+			Retry:     retry,
+		},
+		Config: Config{
+			Cron:       "0 9 * * 1-5",
+			Command:    []string{"run"},
+			DeadLetter: &config.DeadLetter{Subject: "schedule.failed", Attempts: attempts},
+			Attempts:   attempts,
+		},
+		Settings: Settings{PayloadLimit: 1 << 20},
+	}
 }
 
 func newDeadLetterPlan(attempts, retry int) *Plan {

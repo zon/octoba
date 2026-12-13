@@ -17,7 +17,7 @@ func TestLoadResolvesDeadLetters(t *testing.T) {
 			config: `deadLetter:
   subject: failures.orders
   attempts: 3
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -27,7 +27,7 @@ workflows:
 		{
 			name: "top-level string is the default",
 			config: `deadLetter: failures.orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -39,7 +39,7 @@ workflows:
 			config: `deadLetter:
   subject: failures.orders
   attempts: 2
-workflows:
+triggers:
   orders.created:
     command: [run]
     deadLetter:
@@ -52,7 +52,7 @@ workflows:
 		{
 			name: "workflow string overrides the default",
 			config: `deadLetter: failures.orders
-workflows:
+triggers:
   orders.created:
     command: [run]
     deadLetter: failures.review
@@ -62,7 +62,7 @@ workflows:
 		},
 		{
 			name: "workflow object defaults attempts",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     deadLetter:
@@ -74,7 +74,7 @@ workflows:
 		{
 			name: "workflow disables the default",
 			config: `deadLetter: failures.orders
-workflows:
+triggers:
   orders.created:
     command: [run]
     deadLetter: null
@@ -82,7 +82,7 @@ workflows:
 		},
 		{
 			name: "no dead letter",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
 `,
@@ -99,7 +99,7 @@ workflows:
 				t.Fatalf("Load() error = %v", err)
 			}
 
-			deadLetter := set.Configs[0].Workflows["orders.created"].DeadLetter
+			deadLetter := set.Configs[0].Triggers["orders.created"].DeadLetter
 			if tt.wantSubject == "" {
 				if deadLetter != nil {
 					t.Errorf("dead letter = %#v, want nil", deadLetter)
@@ -130,7 +130,7 @@ func TestLoadRejectsInvalidDeadLetters(t *testing.T) {
 			name: "top-level subject is required",
 			config: `deadLetter:
   attempts: 2
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -139,13 +139,13 @@ workflows:
 		},
 		{
 			name: "workflow subject is required",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     deadLetter:
       attempts: 2
 `,
-			wantField: "workflows.orders.created.deadLetter.subject",
+			wantField: "triggers.orders.created.deadLetter.subject",
 			contains:  "required",
 		},
 		{
@@ -153,7 +153,7 @@ workflows:
 			config: `deadLetter:
   subject: failures.orders
   attempts: 0
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -162,20 +162,20 @@ workflows:
 		},
 		{
 			name: "workflow attempts below one",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     deadLetter:
       subject: failures.orders
       attempts: -1
 `,
-			wantField: "workflows.orders.created.deadLetter.attempts",
+			wantField: "triggers.orders.created.deadLetter.attempts",
 			contains:  "1",
 		},
 		{
 			name: "top-level wildcard subject",
 			config: `deadLetter: failures.*
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -184,43 +184,43 @@ workflows:
 		},
 		{
 			name: "workflow wildcard subject",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     deadLetter: failures.>
 `,
-			wantField: "workflows.orders.created.deadLetter.subject",
+			wantField: "triggers.orders.created.deadLetter.subject",
 			contains:  "literal",
 		},
 		{
 			name: "workflow dead letter matches its mapped trigger",
-			config: `workflows:
+			config: `triggers:
   "orders.*":
     command: [run]
     deadLetter: orders.failed
 `,
-			wantField: "workflows.orders.*.deadLetter.subject",
+			wantField: "triggers.orders.*.deadLetter.subject",
 			contains:  "orders.*",
 		},
 		{
 			name: "inherited dead letter matches its trigger",
 			config: `deadLetter: orders.failed
-workflows:
+triggers:
   "orders.*":
     command: [run]
 `,
-			wantField: "workflows.orders.*.deadLetter.subject",
+			wantField: "triggers.orders.*.deadLetter.subject",
 			contains:  "orders.*",
 		},
 		{
 			name: "workflow dead letter matches an additional trigger",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     subjects: [shipped.*]
     deadLetter: shipped.failed
 `,
-			wantField: "workflows.orders.created.deadLetter.subject",
+			wantField: "triggers.orders.created.deadLetter.subject",
 			contains:  "shipped.*",
 		},
 		{
@@ -228,7 +228,7 @@ workflows:
 			config: `deadLetter:
   subject: failures.orders
   attempts: 0
-workflows:
+triggers:
   orders.created:
     command: [run]
     deadLetter: failures.review

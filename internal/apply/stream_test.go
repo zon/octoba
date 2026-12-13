@@ -19,7 +19,7 @@ import (
 func TestStreamSubjects(t *testing.T) {
 	set := &config.Set{Configs: []*config.Config{
 		{
-			Workflows: map[string]*config.Workflow{
+			Triggers: map[string]*config.Workflow{
 				"orders.created": {
 					Subjects:   []string{"orders.created", "orders.new"},
 					Out:        []config.Output{{Subject: "orders.reviewed"}, {Subject: "orders.shipped"}},
@@ -32,7 +32,7 @@ func TestStreamSubjects(t *testing.T) {
 			},
 		},
 		{
-			Workflows: map[string]*config.Workflow{
+			Triggers: map[string]*config.Workflow{
 				"billing.created": {
 					Subjects:   []string{"billing.created"},
 					DeadLetter: &config.DeadLetter{Subject: "orders.failed"},

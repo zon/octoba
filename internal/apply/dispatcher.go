@@ -52,7 +52,7 @@ func RenderDispatcherConfigMap(cfg *config.Config, identity repository.Identity,
 
 	rendered := DispatcherConfig{
 		Epoch:     state.Epoch,
-		Workflows: make(map[string]DispatcherWorkflow, len(cfg.Workflows)),
+		Workflows: make(map[string]DispatcherWorkflow, len(cfg.Triggers)),
 	}
 	for _, workflow := range sortedWorkflows(cfg) {
 		patterns := make(map[string]uint64, len(workflow.Subjects))
@@ -131,7 +131,7 @@ func UpdateDispatcherState(previous DispatcherState, stream *nats.StreamInfo, cf
 		sequences = nil
 	}
 
-	workflows := make(map[string][]string, len(cfg.Workflows))
+	workflows := make(map[string][]string, len(cfg.Triggers))
 	for _, workflow := range sortedWorkflows(cfg) {
 		workflows[workflow.Name] = workflow.Subjects
 	}

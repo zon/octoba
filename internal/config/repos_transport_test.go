@@ -26,7 +26,7 @@ func TestLoadResolvesRepoTransportAndDirectory(t *testing.T) {
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: `+tt.uri+`
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -63,7 +63,7 @@ func TestLoadAcceptsHTTPSRepoWithInstallationID(t *testing.T) {
 repos:
   - uri: https://github.com/zon/octoba.git
     githubInstallationId: `+tt.value+`
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -105,7 +105,7 @@ func TestLoadRejectsUnsupportedRepoURIScheme(t *testing.T) {
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: `+tt.uri+`
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -139,7 +139,7 @@ func TestLoadRejectsInvalidGitHubInstallationID(t *testing.T) {
 repos:
   - uri: https://github.com/zon/octoba
     githubInstallationId: `+tt.value+`
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -169,7 +169,7 @@ func TestLoadRejectsGitHubInstallationIDOnSSHRepo(t *testing.T) {
 repos:
   - uri: `+uri+`
     githubInstallationId: "7890"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)

@@ -69,6 +69,58 @@ func waitForOctobaConfigStatus(
 	return status, nil
 }
 
+// waitForOctobaConfigReady waits until the controller reports Ready=True. A
+// schedule-only config has no consumer, dispatch state, or trigger patterns.
+func waitForOctobaConfigReady(
+	ctx context.Context,
+	client dynamic.Interface,
+	namespace, name string,
+	timeout time.Duration,
+) (apply.OctobaConfigStatus, error) {
+	var status apply.OctobaConfigStatus
+	var last error
+	err := wait.PollUntilContextTimeout(ctx, dispatchPollInterval, timeout, true, func(ctx context.Context) (bool, error) {
+		config, err := client.Resource(octobaConfigResource).Namespace(namespace).Get(ctx, name, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		current, err := octobaConfigStatus(config)
+		if err != nil {
+			last = err
+			return false, nil
+		}
+		status = current
+		for _, condition := range current.Conditions {
+			if condition.Type == "Ready" {
+				return condition.Status == "True", nil
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		if last != nil {
+			return apply.OctobaConfigStatus{}, fmt.Errorf(
+				"wait for OctobaConfig %q readiness in namespace %q: %w (last decode error: %v)",
+				name,
+				namespace,
+				err,
+				last,
+			)
+		}
+		return apply.OctobaConfigStatus{}, fmt.Errorf(
+			"wait for OctobaConfig %q readiness in namespace %q: %w (conditions: %+v)",
+			name,
+			namespace,
+			err,
+			status.Conditions,
+		)
+	}
+	return status, nil
+}
+
 // dumpControllerLogs writes the controller pod logs so a failed wait shows why
 // the controller did not finish reconciling.
 func dumpControllerLogs(t *testing.T, ctx context.Context, namespace string) {

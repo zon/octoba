@@ -21,7 +21,7 @@ repos:
     dir: other
     workingDir: true
     githubInstallationId: "42"
-workflows:
+triggers:
   orders.created:
     name: Orders Created
     command: [./run.sh]
@@ -147,7 +147,7 @@ workflows:
 		t.Errorf("second output = %#v, want the output object", orders.Out[1])
 	}
 
-	billing := octobaConfigWorkflow(t, got, "config-billing-paid")
+	billing := octobaConfigWorkflow(t, got, "zon-orders-1a2b3c4d-billing-paid")
 	if billing.Prompt != "summarize {{body.total}}" {
 		t.Errorf("prompt = %q, want the workflow prompt", billing.Prompt)
 	}
@@ -177,7 +177,7 @@ image: ghcr.io/zon/octoba:1.2.3
 deadLetter: orders.failed
 secrets: [shared]
 repos: [github.com/zon/octoba]
-workflows:
+triggers:
   orders.created:
     command: [run]
     out: [review.created]
@@ -209,30 +209,183 @@ workflows:
 			t.Errorf("spec.%s = %#v, want the expanded %s value", field, object, want)
 		}
 	}
-	workflows, ok := spec["workflows"].([]any)
-	if !ok || len(workflows) != 1 {
-		t.Fatalf("spec.workflows = %#v, want one workflow", spec["workflows"])
+	triggers, ok := spec["triggers"].([]any)
+	if !ok || len(triggers) != 1 {
+		t.Fatalf("spec.triggers = %#v, want one trigger", spec["triggers"])
 	}
-	workflow, ok := workflows[0].(map[string]any)
+	trigger, ok := triggers[0].(map[string]any)
 	if !ok {
-		t.Fatalf("workflow = %#v, want an object", workflows[0])
+		t.Fatalf("trigger = %#v, want an object", triggers[0])
 	}
-	if _, ok := workflow["image"].(map[string]any); !ok {
-		t.Errorf("workflow image = %#v, want an object", workflow["image"])
+	if _, ok := trigger["image"].(map[string]any); !ok {
+		t.Errorf("trigger image = %#v, want an object", trigger["image"])
 	}
-	outputs, ok := workflow["out"].([]any)
+	outputs, ok := trigger["out"].([]any)
 	if !ok || len(outputs) != 1 {
-		t.Fatalf("workflow out = %#v, want one output", workflow["out"])
+		t.Fatalf("trigger out = %#v, want one output", trigger["out"])
 	}
 	if _, ok := outputs[0].(map[string]any); !ok {
 		t.Errorf("output = %#v, want an object", outputs[0])
 	}
 }
 
+func TestConvertConfigConvertsSchedules(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: shop
+octobaNamespace: system
+image: ghcr.io/zon/octoba:1.2.3
+deadLetter: orders.failed
+secrets: [shared]
+repos: [github.com/zon/octoba]
+schedule:
+  "0 9 * * 1-5":
+    name: weekday-report
+    prompt: summarize orders
+    model: openai/gpt-5
+    image: registry.example.com/zon/report:v2
+    deadLetter:
+      subject: schedule.dead
+      attempts: 2
+    ttl: 12h
+    mutex: report-lock
+    secrets: [report-token]
+    out:
+      - report.created
+      - subject: audit.created
+        default: '{"ok":true}'
+  "@hourly":
+    command: [./sync.sh]
+    args: [--fast]
+`)
+
+	got, err := ConvertConfig(cfg, renderTestIdentity())
+	if err != nil {
+		t.Fatalf("ConvertConfig() error = %v", err)
+	}
+	if len(got.Spec.Schedule) != 2 {
+		t.Fatalf("schedule = %#v, want two schedules", got.Spec.Schedule)
+	}
+
+	report := octobaConfigSchedule(t, got, "weekday-report")
+	if report.Cron != "0 9 * * 1-5" {
+		t.Errorf("cron = %q, want the mapped cron expression", report.Cron)
+	}
+	if len(report.Subjects) != 0 {
+		t.Errorf("subjects = %v, want none on a schedule", report.Subjects)
+	}
+	if report.Prompt != "summarize orders" {
+		t.Errorf("prompt = %q, want the schedule prompt", report.Prompt)
+	}
+	if report.Model != "openai/gpt-5" {
+		t.Errorf("model = %q, want the schedule override", report.Model)
+	}
+	if report.Image == nil || report.Image.Repository != "registry.example.com/zon/report" || report.Image.Tag != "v2" {
+		t.Errorf("image = %#v, want the expanded schedule image", report.Image)
+	}
+	if report.DeadLetter == nil || report.DeadLetter.Subject != "schedule.dead" || report.DeadLetter.Attempts != 2 {
+		t.Errorf("deadLetter = %#v, want the schedule override", report.DeadLetter)
+	}
+	if report.TTL != "12h" {
+		t.Errorf("ttl = %q, want 12h", report.TTL)
+	}
+	if report.Mutex != "report-lock" {
+		t.Errorf("mutex = %q, want report-lock", report.Mutex)
+	}
+	if len(report.Secrets) != 2 || report.Secrets[0].Name != "shared" || report.Secrets[1].Name != "report-token" {
+		t.Errorf("secrets = %#v, want the effective Secret mounts", report.Secrets)
+	}
+	if len(report.Out) != 2 {
+		t.Fatalf("out = %#v, want two outputs", report.Out)
+	}
+	if report.Out[0].Subject != "report.created" || report.Out[0].Env != "OUTPUT_REPORT_CREATED" {
+		t.Errorf("first output = %#v, want the expanded output object", report.Out[0])
+	}
+	if report.Out[1].Subject != "audit.created" || report.Out[1].Default != `{"ok":true}` {
+		t.Errorf("second output = %#v, want the output object", report.Out[1])
+	}
+
+	hourly := octobaConfigSchedule(t, got, "zon-orders-1a2b3c4d-schedule-hourly")
+	if hourly.Cron != "@hourly" {
+		t.Errorf("cron = %q, want @hourly", hourly.Cron)
+	}
+	if len(hourly.Command) != 1 || hourly.Command[0] != "./sync.sh" {
+		t.Errorf("command = %v, want ./sync.sh", hourly.Command)
+	}
+	if len(hourly.Args) != 1 || hourly.Args[0] != "--fast" {
+		t.Errorf("args = %v, want --fast", hourly.Args)
+	}
+	if hourly.Image == nil || hourly.Image.Repository != "ghcr.io/zon/octoba" || hourly.Image.Tag != "1.2.3" {
+		t.Errorf("image = %#v, want the top-level default", hourly.Image)
+	}
+	if hourly.DeadLetter == nil || hourly.DeadLetter.Subject != "orders.failed" {
+		t.Errorf("deadLetter = %#v, want the top-level default", hourly.DeadLetter)
+	}
+	if len(hourly.Secrets) != 1 || hourly.Secrets[0].Name != "shared" {
+		t.Errorf("secrets = %#v, want the top-level default", hourly.Secrets)
+	}
+}
+
+func TestConvertConfigMarshalsScheduleWithoutSubjects(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: shop
+schedule:
+  "@hourly":
+    command: [run]
+`)
+
+	got, err := ConvertConfig(cfg, renderTestIdentity())
+	if err != nil {
+		t.Fatalf("ConvertConfig() error = %v", err)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("json.Unmarshal() error = %v", err)
+	}
+	spec := raw["spec"].(map[string]any)
+	schedules, ok := spec["schedule"].([]any)
+	if !ok || len(schedules) != 1 {
+		t.Fatalf("spec.schedule = %#v, want one schedule", spec["schedule"])
+	}
+	schedule := schedules[0].(map[string]any)
+	if schedule["cron"] != "@hourly" {
+		t.Errorf("cron = %#v, want @hourly", schedule["cron"])
+	}
+	if _, ok := schedule["subjects"]; ok {
+		t.Errorf("schedule = %#v, want no subjects", schedule)
+	}
+	if _, ok := spec["triggers"]; ok {
+		t.Errorf("spec = %#v, want no triggers", spec)
+	}
+}
+
+func TestConvertConfigScheduleModelSetsOpenCodeSecret(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: shop
+schedule:
+  "@hourly":
+    prompt: summarize orders
+    model: openai/gpt-5
+`)
+
+	got, err := ConvertConfig(cfg, renderTestIdentity())
+	if err != nil {
+		t.Fatalf("ConvertConfig() error = %v", err)
+	}
+	want := RenderOpenCodeSecretName(renderTestIdentity().Identifier, "config")
+	if got.Spec.OpenCodeSecret != want {
+		t.Errorf("openCodeSecret = %q, want %q", got.Spec.OpenCodeSecret, want)
+	}
+}
+
 func TestConvertConfigWithoutModelLeavesOpenCodeSecretEmpty(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -249,7 +402,7 @@ workflows:
 func TestConvertConfigKeepsMappedPatternFirst(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     subjects: [orders.shipped, orders.created, orders.shipped]
@@ -260,7 +413,7 @@ workflows:
 		t.Fatalf("ConvertConfig() error = %v", err)
 	}
 
-	workflow := octobaConfigWorkflow(t, got, "config-orders-created")
+	workflow := octobaConfigWorkflow(t, got, "zon-orders-1a2b3c4d-orders-created")
 	want := []string{"orders.created", "orders.shipped"}
 	if len(workflow.Subjects) != len(want) {
 		t.Fatalf("subjects = %v, want %v", workflow.Subjects, want)
@@ -277,7 +430,7 @@ func TestConvertConfigKeepsDisabledDeadLetterAsNull(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: shop
 deadLetter: orders.failed
-workflows:
+triggers:
   orders.created:
     command: [run]
     deadLetter: null
@@ -288,7 +441,7 @@ workflows:
 		t.Fatalf("ConvertConfig() error = %v", err)
 	}
 
-	workflow := octobaConfigWorkflow(t, got, "config-orders-created")
+	workflow := octobaConfigWorkflow(t, got, "zon-orders-1a2b3c4d-orders-created")
 	if workflow.DeadLetter != nil {
 		t.Errorf("deadLetter = %#v, want it disabled", workflow.DeadLetter)
 	}
@@ -305,7 +458,7 @@ func TestConvertConfigUsesExplicitOpenCodeSecret(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: shop
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -328,11 +481,23 @@ func TestConvertConfigRejectsMissingConfig(t *testing.T) {
 func octobaConfigWorkflow(t *testing.T, cfg *OctobaConfig, name string) OctobaWorkflow {
 	t.Helper()
 
-	for _, workflow := range cfg.Spec.Workflows {
+	for _, workflow := range cfg.Spec.Triggers {
 		if workflow.Name == name {
 			return workflow
 		}
 	}
-	t.Fatalf("workflow %q not found in %#v", name, cfg.Spec.Workflows)
+	t.Fatalf("workflow %q not found in %#v", name, cfg.Spec.Triggers)
 	return OctobaWorkflow{}
+}
+
+func octobaConfigSchedule(t *testing.T, cfg *OctobaConfig, name string) OctobaSchedule {
+	t.Helper()
+
+	for _, schedule := range cfg.Spec.Schedule {
+		if schedule.Name == name {
+			return schedule
+		}
+	}
+	t.Fatalf("schedule %q not found in %#v", name, cfg.Spec.Schedule)
+	return OctobaSchedule{}
 }

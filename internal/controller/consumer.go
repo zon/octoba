@@ -40,9 +40,9 @@ func ConfigFilters(cfg *apply.OctobaConfig) []string {
 		return nil
 	}
 
-	patterns := make([]string, 0, len(cfg.Spec.Workflows))
-	for index := range cfg.Spec.Workflows {
-		patterns = append(patterns, cfg.Spec.Workflows[index].Subjects...)
+	patterns := make([]string, 0, len(cfg.Spec.Triggers))
+	for index := range cfg.Spec.Triggers {
+		patterns = append(patterns, cfg.Spec.Triggers[index].Subjects...)
 	}
 	return subjects.ReduceFilters(patterns)
 }
@@ -93,14 +93,15 @@ func (r *Reconciler) reconcileConsumer(
 	}
 
 	name := ConsumerName(cfg)
-	cfg.Status.Consumer = name
 	filters := ConfigFilters(cfg)
 	streamName := r.Cluster.NATS.Stream
 
 	if len(filters) == 0 {
+		cfg.Status.Consumer = ""
 		r.stopDispatch(cfg)
 		return r.deleteConsumer(streamName, name)
 	}
+	cfg.Status.Consumer = name
 
 	info, err := client.ConsumerInfo(streamName, name)
 	if err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {

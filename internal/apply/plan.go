@@ -47,6 +47,7 @@ type ConfigResources struct {
 // ExistingResources are the cluster resources apply found for the repository.
 type ExistingResources struct {
 	WorkflowTemplates []*WorkflowTemplate
+	CronWorkflows     []*CronWorkflow
 	ConfigMaps        []*corev1.ConfigMap
 	RoleBindings      []*rbacv1.RoleBinding
 	Secrets           []*corev1.Secret

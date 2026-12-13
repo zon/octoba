@@ -17,7 +17,7 @@ repos:
     workingDir: true
   - uri: https://gitlab.com/group/project.git
   - uri: git@github.com:zon/other.git
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -51,7 +51,7 @@ func TestLoadSharesReposWithEveryWorkflow(t *testing.T) {
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
   orders.shipped:
@@ -64,7 +64,7 @@ workflows:
 	}
 
 	config := set.Configs[0]
-	for _, workflow := range config.Workflows {
+	for _, workflow := range config.Triggers {
 		if !slices.Equal(workflow.Repos, config.Repos) {
 			t.Errorf("workflow %q repos = %+v, want %+v", workflow.Name, workflow.Repos, config.Repos)
 		}
@@ -74,7 +74,7 @@ workflows:
 func TestLoadAcceptsConfigWithoutRepos(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -111,7 +111,7 @@ func TestLoadRejectsInvalidRepoDir(t *testing.T) {
 repos:
   - uri: `+tt.uri+`
     `+tt.dirLine+`
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -173,7 +173,7 @@ func TestLoadRejectsDuplicateRepoDir(t *testing.T) {
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
 `+tt.repos+`
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -202,7 +202,7 @@ repos:
     workingDir: true
   - uri: `+second+`
     workingDir: true
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -258,7 +258,7 @@ func TestLoadRejectsInvalidRepoURI(t *testing.T) {
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - uri: "`+tt.uri+`"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)

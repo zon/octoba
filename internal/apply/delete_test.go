@@ -12,7 +12,10 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -105,6 +108,37 @@ func TestDeleteOctobaConfigIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestOctobaConfigStoreDeleteUsesBackgroundPropagation(t *testing.T) {
+	object := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": OctobaConfigAPIVersion,
+		"kind":       OctobaConfigKind,
+		"metadata": map[string]interface{}{
+			"name":      "zon-orders-1a2b3c4d",
+			"namespace": "orders",
+		},
+	}}
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+		},
+		object,
+	)
+	store := NewOctobaConfigStore(dynamicClient)
+
+	if err := store.Delete(context.Background(), "orders", "zon-orders-1a2b3c4d"); err != nil {
+		t.Fatalf("Delete() error = %v", err)
+	}
+	if _, err := dynamicClient.Resource(octobaConfigResource).Namespace("orders").Get(
+		context.Background(),
+		"zon-orders-1a2b3c4d",
+		metav1.GetOptions{},
+	); !apierrors.IsNotFound(err) {
+		t.Errorf("OctobaConfig still exists or get error = %v", err)
+	}
+	assertBackgroundDelete(t, dynamicClient.Actions(), octobaConfigResource.Resource)
+}
+
 func TestDeleteOctobaConfigTimesOutWaitingForFinalizer(t *testing.T) {
 	cfg := deleteTestConfig(t, "config", "orders")
 	identity := renderTestIdentity()
@@ -185,7 +219,7 @@ namespace: `+namespace+`
 octobaNamespace: flows
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   `+name+`.created:
     command: [run]
 `)

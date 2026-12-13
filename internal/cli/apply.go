@@ -114,12 +114,15 @@ func applyConfigSetWith(
 	if err != nil {
 		return fmt.Errorf("cluster config in namespace %q: %w", set.OctobaNamespace, err)
 	}
-	set, err = config.Load(root, config.WithWorkflowTTL(ttl))
+	identity, err := repository.Resolve(root, options.Repo)
 	if err != nil {
 		return err
 	}
-
-	identity, err := repository.Resolve(root, options.Repo)
+	set, err = config.Load(
+		root,
+		config.WithWorkflowTTL(ttl),
+		config.WithRepositoryIdentifier(identity.Identifier),
+	)
 	if err != nil {
 		return err
 	}

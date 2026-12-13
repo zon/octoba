@@ -54,6 +54,14 @@ Keep the controller and webhook gateway on the same version after the upgrade.
 
 The chart updates the `OctobaConfig` CRD. The CRD is alpha and may change fields. Re-run `octoba apply` in every repository after the upgrade to rewrite each config.
 
+## Config Changes
+
+The repository config `workflows` map is now `triggers`. Rename it before you re-apply. A config that still uses `workflows` fails with an error naming `triggers`.
+
+Add `schedule` entries for cron workflows. See [Config Schedule](design/config.md#schedule) and [Schedule](design/schedule.md).
+
+A schedule needs the Argo `CronWorkflow` CRD. Install Argo Workflows with that CRD before you apply a schedule. The controller creates and owns the CronWorkflows.
+
 ## Flag Changes
 
 `octoba apply` no longer accepts `--image-repository`, `--image-tag`, or `--nats-url`. Set the workflow image in `.octoba/config.yaml` with the [Config Image](design/config.md#image) fields. `octoba apply` writes the `OctobaConfig` and waits for `Ready`. Octoba removes the `octoba webhooks` command. The controller adds the webhook subjects. `octoba bootstrap` no longer takes image flags or changes resources. It checks the NATS Secret and stream.

@@ -618,7 +618,7 @@ octobaNamespace: %s
 image:
   repository: ghcr.io/zon/work
   tag: 1.0.0
-workflows:
+triggers:
 %s`, workflowNamespace, octobaNamespace, workflows)
 	if err := os.WriteFile(path, []byte(contents), 0o644); err != nil {
 		t.Fatalf("WriteFile(%q) error = %v", path, err)

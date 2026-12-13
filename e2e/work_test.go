@@ -146,7 +146,7 @@ octobaNamespace: %s
 image:
   repository: %s
   tag: %q
-workflows:
+triggers:
   %s:
     name: orders-created
     command:

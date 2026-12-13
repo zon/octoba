@@ -25,7 +25,7 @@ image:
 deadLetter:
   subject: orders.failed
   attempts: 3
-workflows:
+triggers:
   orders.created:
     command: [run, --mode, fast]
     args: ["{{body.order}}"]
@@ -34,7 +34,7 @@ workflows:
       - review.created
 `)
 
-	workflow := cfg.Workflows["orders.created"]
+	workflow := cfg.Triggers["orders.created"]
 	template, err := RenderWorkflowTemplate(
 		cfg.Namespace,
 		workflow,
@@ -137,7 +137,7 @@ func TestRenderWorkflowTemplateMutex(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
     mutex: orders-deploy
@@ -145,7 +145,7 @@ workflows:
 
 	template, err := RenderWorkflowTemplate(
 		cfg.Namespace,
-		cfg.Workflows["orders.created"],
+		cfg.Triggers["orders.created"],
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
@@ -185,14 +185,14 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
 
 	template, err := RenderWorkflowTemplate(
 		cfg.Namespace,
-		cfg.Workflows["orders.created"],
+		cfg.Triggers["orders.created"],
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
@@ -217,7 +217,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
   orders.shipped:
@@ -262,7 +262,7 @@ func TestRenderWorkflowResourcesOmitsOpenCodeWithoutModel(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     prompt: review the order
   orders.shipped:
@@ -299,7 +299,7 @@ secrets:
   - name: shared
     destDir: /run/shared
   - name: default-token
-workflows:
+triggers:
   orders.created:
     command: [run]
     secrets:
@@ -309,7 +309,7 @@ workflows:
 
 	template, err := RenderWorkflowTemplate(
 		cfg.Namespace,
-		cfg.Workflows["orders.created"],
+		cfg.Triggers["orders.created"],
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
@@ -353,7 +353,7 @@ workflows:
 		})
 	}
 
-	configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Workflows["orders.created"], renderTestIdentity(), cfg.Name)
+	configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
 	var work map[string]interface{}
 	if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
 		t.Fatalf("decode work ConfigMap: %v", err)
@@ -379,14 +379,14 @@ secrets:
   - name: orders-token
   - name: `+longPrefix+`x
   - name: `+longPrefix+`y
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
 
 	template, err := RenderWorkflowTemplate(
 		cfg.Namespace,
-		cfg.Workflows["orders.created"],
+		cfg.Triggers["orders.created"],
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
@@ -426,14 +426,14 @@ func TestRenderWorkflowTemplateWithoutDeadLetter(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
 
 	template, err := RenderWorkflowTemplate(
 		cfg.Namespace,
-		cfg.Workflows["orders.created"],
+		cfg.Triggers["orders.created"],
 		renderTestIdentity(),
 		cfg.Name,
 		renderTestClusterConfig(),
@@ -466,7 +466,7 @@ repos:
 deadLetter:
   subject: orders.failed
   attempts: 4
-workflows:
+triggers:
   orders.created:
     command: [run, "{{subject}}"]
     args: ["{{body.order}}"]
@@ -477,7 +477,7 @@ workflows:
         default: "{{body.review}}"
 `)
 
-	workflow := cfg.Workflows["orders.created"]
+	workflow := cfg.Triggers["orders.created"]
 	configMap := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name)
 
 	if want := workflow.Name + "-work"; configMap.Name != want {
@@ -560,7 +560,7 @@ func TestRenderWorkConfigMapCommand(t *testing.T) {
 			name: "root model",
 			contents: `
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `,
@@ -571,7 +571,7 @@ workflows:
 			name: "workflow model overrides the root model",
 			contents: `
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     model: openai/gpt-5
     prompt: review the order
@@ -582,7 +582,7 @@ workflows:
 		{
 			name: "no model",
 			contents: `
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `,
@@ -593,7 +593,7 @@ workflows:
 			name: "prompt keeps input mapping",
 			contents: `
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review order {{body.order.id}}
 `,
@@ -603,7 +603,7 @@ workflows:
 		{
 			name: "command workflow is unchanged",
 			contents: `
-workflows:
+triggers:
   orders.created:
     command: [run, --mode, fast]
     args: ["{{body.order}}"]
@@ -621,7 +621,7 @@ image:
   repository: ghcr.io/zon/work
 `+tt.contents)
 
-			configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Workflows["orders.created"], renderTestIdentity(), cfg.Name)
+			configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
 			var work WorkConfig
 			if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
 				t.Fatalf("decode work ConfigMap: %v", err)
@@ -728,7 +728,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
     name: orders-created

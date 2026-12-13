@@ -20,14 +20,14 @@ func TestLoadNormalizesWorkflowName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    name: "+tt.raw+"\n")
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n    name: "+tt.raw+"\n")
 
 			set, err := Load(root)
 			if err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
 
-			if got := set.Configs[0].Workflows["orders.created"].Name; got != tt.want {
+			if got := set.Configs[0].Triggers["orders.created"].Name; got != tt.want {
 				t.Errorf("workflow name = %q, want %q", got, tt.want)
 			}
 		})
@@ -37,14 +37,14 @@ func TestLoadNormalizesWorkflowName(t *testing.T) {
 func TestLoadAcceptsWorkflowNameAtLabelLimit(t *testing.T) {
 	root := t.TempDir()
 	name := strings.Repeat("a", 63) + "!"
-	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    name: "+name+"\n")
+	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n    name: "+name+"\n")
 
 	set, err := Load(root)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	if got := len(set.Configs[0].Workflows["orders.created"].Name); got != 63 {
+	if got := len(set.Configs[0].Triggers["orders.created"].Name); got != 63 {
 		t.Errorf("workflow name length = %d, want 63", got)
 	}
 }
@@ -62,7 +62,7 @@ func TestLoadRejectsInvalidWorkflowName(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    name: "+tt.value+"\n")
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n    name: "+tt.value+"\n")
 
 			_, err := Load(root)
 			if err == nil {
@@ -76,8 +76,8 @@ func TestLoadRejectsInvalidWorkflowName(t *testing.T) {
 			if configErr.File != ".octoba/config.yaml" {
 				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 			}
-			if configErr.Field != "workflows.orders.created.name" {
-				t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.name")
+			if configErr.Field != "triggers.orders.created.name" {
+				t.Errorf("error field = %q, want %q", configErr.Field, "triggers.orders.created.name")
 			}
 			if !strings.Contains(err.Error(), tt.contains) {
 				t.Errorf("error %q does not contain %q", err, tt.contains)
@@ -88,15 +88,15 @@ func TestLoadRejectsInvalidWorkflowName(t *testing.T) {
 
 func TestLoadDefaultsWorkflowName(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n")
 
-	set, err := Load(root)
+	set, err := Load(root, WithRepositoryIdentifier("zon-octoba-1a2b3c4d"))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	if got := set.Configs[0].Workflows["orders.created"].Name; got != "config-orders-created" {
-		t.Errorf("workflow name = %q, want %q", got, "config-orders-created")
+	if got := set.Configs[0].Triggers["orders.created"].Name; got != "zon-octoba-1a2b3c4d-orders-created" {
+		t.Errorf("workflow name = %q, want %q", got, "zon-octoba-1a2b3c4d-orders-created")
 	}
 }
 
@@ -104,24 +104,24 @@ func TestLoadTruncatesLongDefaultWorkflowName(t *testing.T) {
 	root := t.TempDir()
 	patternA := strings.Repeat("b", 70) + "a"
 	patternB := strings.Repeat("b", 70) + "b"
-	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  "+patternA+": {command: [run]}\n  "+patternB+": {command: [run]}\n")
+	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  "+patternA+": {command: [run]}\n  "+patternB+": {command: [run]}\n")
 
-	first, err := Load(root)
+	first, err := Load(root, WithRepositoryIdentifier("zon-octoba-1a2b3c4d"))
 	if err != nil {
 		t.Fatalf("first Load() error = %v", err)
 	}
-	second, err := Load(root)
+	second, err := Load(root, WithRepositoryIdentifier("zon-octoba-1a2b3c4d"))
 	if err != nil {
 		t.Fatalf("second Load() error = %v", err)
 	}
 
-	nameA := first.Configs[0].Workflows[patternA].Name
-	nameB := first.Configs[0].Workflows[patternB].Name
+	nameA := first.Configs[0].Triggers[patternA].Name
+	nameB := first.Configs[0].Triggers[patternB].Name
 	if len(nameA) > 63 {
 		t.Errorf("workflow name length = %d, want at most 63", len(nameA))
 	}
-	if nameA != second.Configs[0].Workflows[patternA].Name {
-		t.Errorf("workflow name is not stable across loads: %q then %q", nameA, second.Configs[0].Workflows[patternA].Name)
+	if nameA != second.Configs[0].Triggers[patternA].Name {
+		t.Errorf("workflow name is not stable across loads: %q then %q", nameA, second.Configs[0].Triggers[patternA].Name)
 	}
 	if nameA == nameB {
 		t.Errorf("different raw names produced the same workflow name %q", nameA)
@@ -136,18 +136,18 @@ func TestLoadRejectsWorkflowNameCollision(t *testing.T) {
 	}{
 		{
 			name:      "explicit names in one file",
-			config:    "namespace: shop\nworkflows:\n  orders.created: {command: [run], name: Shared}\n  orders.shipped: {command: [run], name: SHARED}\n",
-			wantField: "workflows.orders.shipped.name",
+			config:    "namespace: shop\ntriggers:\n  orders.created: {command: [run], name: Shared}\n  orders.shipped: {command: [run], name: SHARED}\n",
+			wantField: "triggers.orders.shipped.name",
 		},
 		{
 			name:      "explicit name collides with a default",
-			config:    "namespace: shop\nworkflows:\n  orders.created: {command: [run]}\n  orders.shipped: {command: [run], name: config-orders-created}\n",
-			wantField: "workflows.orders.shipped.name",
+			config:    "namespace: shop\ntriggers:\n  orders.created: {command: [run]}\n  orders.shipped: {command: [run], name: config-orders-created}\n",
+			wantField: "triggers.orders.shipped.name",
 		},
 		{
 			name:      "defaults collide after normalization",
-			config:    "namespace: shop\nworkflows:\n  Created: {command: [run]}\n  created: {command: [run]}\n",
-			wantField: "workflows.created.name",
+			config:    "namespace: shop\ntriggers:\n  Created: {command: [run]}\n  created: {command: [run]}\n",
+			wantField: "triggers.created.name",
 		},
 	}
 

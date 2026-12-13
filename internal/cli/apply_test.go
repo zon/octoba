@@ -180,7 +180,7 @@ func TestApplyRejectsRemovedFlags(t *testing.T) {
 
 func TestApplyWritesOctobaConfigWithoutGeneratedResources(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(
 		applyClusterConfigMap("octoba"),
@@ -216,8 +216,8 @@ func TestApplyWritesOctobaConfigWithoutGeneratedResources(t *testing.T) {
 	if got := cfg.Annotations[apply.RepositoryAnnotation]; got != "github.com/zon/orders" {
 		t.Errorf("repository annotation = %q, want github.com/zon/orders", got)
 	}
-	if len(cfg.Spec.Workflows) != 1 || cfg.Spec.Workflows[0].Subjects[0] != "orders.created" {
-		t.Errorf("workflows = %+v, want the converted orders.created workflow", cfg.Spec.Workflows)
+	if len(cfg.Spec.Triggers) != 1 || cfg.Spec.Triggers[0].Subjects[0] != "orders.created" {
+		t.Errorf("triggers = %+v, want the converted orders.created trigger", cfg.Spec.Triggers)
 	}
 
 	configMaps, err := client.CoreV1().ConfigMaps("orders").List(context.Background(), metav1.ListOptions{})
@@ -238,7 +238,7 @@ func TestApplyWritesOctobaConfigWithoutGeneratedResources(t *testing.T) {
 
 func TestApplyFailsWhenRepoNamespaceLacksNATSSecret(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"), applyNATSSecret("octoba"))
 	dynamicClient := fakeApplyDynamicClient()
@@ -258,7 +258,7 @@ func TestApplyFailsWhenRepoNamespaceLacksNATSSecret(t *testing.T) {
 
 func TestApplyFailsWhenRepoNamespaceLacksGitSecret(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(
 		applyClusterConfigMap("octoba"),
@@ -282,7 +282,7 @@ func TestApplyFailsWhenRepoNamespaceLacksGitSecret(t *testing.T) {
 
 func TestApplyCreatesGitSecretFromFiles(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 	writeApplyFile(t, root, "id_ed25519", "private-key")
 	writeApplyFile(t, root, "known_hosts", "known-hosts")
 
@@ -320,7 +320,7 @@ func TestApplyCreatesGitSecretFromFiles(t *testing.T) {
 
 func TestApplyFillsGitSecretFromPrivateKey(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 	writeApplyFile(t, root, "id_ed25519", "private-key")
 
 	client := fake.NewSimpleClientset(
@@ -360,7 +360,7 @@ func TestApplyFillsGitSecretFromPrivateKey(t *testing.T) {
 
 func TestApplyCreatesGitHubAppSecretFromFiles(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: https://github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: https://github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 	writeApplyFile(t, root, "app.pem", "private-key")
 
 	client := fake.NewSimpleClientset(
@@ -397,7 +397,7 @@ func TestApplyCreatesGitHubAppSecretFromFiles(t *testing.T) {
 
 func TestApplyFailsWhenGitHubAppCredentialsAreMissing(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: https://github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: https://github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(
 		applyClusterConfigMap("octoba"),
@@ -421,7 +421,7 @@ func TestApplyFailsWhenGitHubAppCredentialsAreMissing(t *testing.T) {
 
 func TestApplyRejectsUnreadableGitHubAppPrivateKey(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: https://github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: https://github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(
 		applyClusterConfigMap("octoba"),
@@ -451,7 +451,7 @@ func TestApplyRejectsUnreadableGitHubAppPrivateKey(t *testing.T) {
 
 func TestApplyKeepsCompleteGitSecret(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 	writeApplyFile(t, root, "id_ed25519", "new-key")
 
 	client := fake.NewSimpleClientset(
@@ -489,7 +489,7 @@ func TestApplyKeepsCompleteGitSecret(t *testing.T) {
 
 func TestApplyRejectsUnreadableGitPrivateKey(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(
 		applyClusterConfigMap("octoba"),
@@ -515,7 +515,7 @@ func TestApplyRejectsUnreadableGitPrivateKey(t *testing.T) {
 
 func TestApplyReadsModelAPIKeyFromFile(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\nworkflows:\n  orders.created:\n    prompt: review the order\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\ntriggers:\n  orders.created:\n    prompt: review the order\n")
 	writeApplyFile(t, root, "anthropic.key", "key-from-file")
 
 	client := fake.NewSimpleClientset(
@@ -539,7 +539,7 @@ func TestApplyReadsModelAPIKeyFromFile(t *testing.T) {
 
 func TestApplyFailsWithoutModelAPIKey(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\nworkflows:\n  orders.created:\n    prompt: review the order\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\ntriggers:\n  orders.created:\n    prompt: review the order\n")
 
 	client := fake.NewSimpleClientset(
 		applyClusterConfigMap("octoba"),
@@ -563,7 +563,7 @@ func TestApplyFailsWithoutModelAPIKey(t *testing.T) {
 
 func TestApplyRejectsUnreadableModelAPIKey(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\nworkflows:\n  orders.created:\n    prompt: review the order\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nmodel: anthropic/claude-sonnet-5-5\ntriggers:\n  orders.created:\n    prompt: review the order\n")
 
 	client := fake.NewSimpleClientset(
 		applyClusterConfigMap("octoba"),
@@ -594,7 +594,7 @@ func TestApplyRejectsUnreadableModelAPIKey(t *testing.T) {
 
 func TestApplyMissingClusterConfig(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\ntriggers:\n  orders.created:\n    command: [run]\n")
 	client := fake.NewSimpleClientset()
 	options := applyOptions{}
 
@@ -613,7 +613,7 @@ func TestApplyMissingClusterConfig(t *testing.T) {
 
 func TestApplyInvalidConfigChangesNothing(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nworkflows:\n  orders.created:\n    args: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\ntriggers:\n  orders.created:\n    args: [run]\n")
 
 	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"))
 	options := applyOptions{}
@@ -623,7 +623,7 @@ func TestApplyInvalidConfigChangesNothing(t *testing.T) {
 	if err == nil {
 		t.Fatal("applyRepositoryAt() error = nil, want an error")
 	}
-	for _, part := range []string{".octoba/config.yaml", "workflows.orders.created.command"} {
+	for _, part := range []string{".octoba/config.yaml", "triggers.orders.created.command"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error = %q, want it to contain %q", err, part)
 		}
@@ -639,9 +639,29 @@ func TestApplyInvalidConfigChangesNothing(t *testing.T) {
 	}
 }
 
-func TestApplyInvalidClusterConfigChangesNothing(t *testing.T) {
+func TestApplyRejectsFormerWorkflowsMap(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"))
+	options := applyOptions{}
+
+	err := applyRepositoryAt(context.Background(), client, root, options)
+
+	if err == nil {
+		t.Fatal("applyRepositoryAt() error = nil, want an error")
+	}
+	for _, part := range []string{".octoba/config.yaml", "triggers"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+	assertNoApplyMutations(t, client)
+}
+
+func TestApplyInvalidClusterConfigChangesNothing(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(&corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: bootstrap.ConfigMapName, Namespace: "octoba"},
@@ -662,7 +682,7 @@ func TestApplyInvalidClusterConfigChangesNothing(t *testing.T) {
 
 func TestApplyRejectsNamespaceOutsideRepoNamespaces(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	cluster := applyClusterConfigMap("octoba")
 	cluster.Data[bootstrap.ConfigMapKey] = strings.Replace(applyClusterConfigData, "  - orders", "  - billing", 1)
@@ -684,7 +704,7 @@ func TestApplyRejectsNamespaceOutsideRepoNamespaces(t *testing.T) {
 
 func TestApplyRejectsMissingOctobaConfigCRD(t *testing.T) {
 	root := t.TempDir()
-	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\nworkflows:\n  orders.created:\n    command: [run]\n")
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nrepos:\n  - uri: github.com/zon/octoba\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(
 		applyClusterConfigMap("octoba"),

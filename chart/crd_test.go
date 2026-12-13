@@ -53,30 +53,81 @@ func TestChartRendersOctobaConfigCRD(t *testing.T) {
 		t.Errorf("root required = %v, want it to contain spec", rootRequired)
 	}
 	required := chartCRDNestedStrings(t, version, "schema", "openAPIV3Schema", "properties", "spec", "required")
-	for _, want := range []string{"octobaNamespace", "workflows"} {
+	for _, want := range []string{"octobaNamespace"} {
 		if !contains(required, want) {
 			t.Errorf("spec.required = %v, want it to contain %q", required, want)
 		}
 	}
+	for _, unwanted := range []string{"workflows", "triggers", "schedule"} {
+		if contains(required, unwanted) {
+			t.Errorf("spec.required = %v, want it not to contain %q", required, unwanted)
+		}
+	}
 }
 
-func TestChartOctobaConfigCRDRequiresFields(t *testing.T) {
+func TestChartOctobaConfigCRDRequiresWorkflowFields(t *testing.T) {
 	resources := render(t, baseValues("shop"))
 	version := chartCRDVersion(t, find(t, resources, "CustomResourceDefinition", "", "octobaconfigs.octoba.io"))
 
-	required := chartCRDNestedStrings(t, version, "schema", "openAPIV3Schema", "properties", "spec", "required")
-	if !contains(required, "workflows") {
-		t.Errorf("spec.required = %v, want it to contain workflows", required)
-	}
-
-	workflowRequired := chartCRDNestedStrings(
+	triggerRequired := chartCRDNestedStrings(
 		t,
 		version,
-		"schema", "openAPIV3Schema", "properties", "spec", "properties", "workflows", "items", "required",
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "triggers", "items", "required",
 	)
 	for _, want := range []string{"name", "subjects"} {
-		if !contains(workflowRequired, want) {
-			t.Errorf("workflow required = %v, want it to contain %q", workflowRequired, want)
+		if !contains(triggerRequired, want) {
+			t.Errorf("trigger required = %v, want it to contain %q", triggerRequired, want)
+		}
+	}
+
+	scheduleRequired := chartCRDNestedStrings(
+		t,
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "schedule", "items", "required",
+	)
+	for _, want := range []string{"name", "cron"} {
+		if !contains(scheduleRequired, want) {
+			t.Errorf("schedule required = %v, want it to contain %q", scheduleRequired, want)
+		}
+	}
+}
+
+func TestChartOctobaConfigCRDListsTriggersAndSchedule(t *testing.T) {
+	resources := render(t, baseValues("shop"))
+	version := chartCRDVersion(t, find(t, resources, "CustomResourceDefinition", "", "octobaconfigs.octoba.io"))
+
+	specProperties, found, err := unstructured.NestedMap(
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties",
+	)
+	if err != nil || !found {
+		t.Fatalf("spec properties: found=%t err=%v", found, err)
+	}
+	if _, ok := specProperties["workflows"]; ok {
+		t.Error("spec still has a workflows property")
+	}
+	for _, list := range []string{"triggers", "schedule"} {
+		entry, ok := specProperties[list].(map[string]any)
+		if !ok {
+			t.Errorf("spec.%s = %T, want an object", list, specProperties[list])
+			continue
+		}
+		if got, _, _ := unstructured.NestedString(entry, "type"); got != "array" {
+			t.Errorf("spec.%s.type = %q, want array", list, got)
+		}
+
+		itemProperties, found, err := unstructured.NestedMap(entry, "items", "properties")
+		if err != nil || !found {
+			t.Errorf("spec.%s.items.properties: found=%t err=%v", list, found, err)
+			continue
+		}
+		for _, field := range []string{
+			"name", "prompt", "command", "args", "image", "model",
+			"deadLetter", "ttl", "mutex", "out", "secrets",
+		} {
+			if _, ok := itemProperties[field]; !ok {
+				t.Errorf("spec.%s.items.properties has no %s", list, field)
+			}
 		}
 	}
 }
@@ -90,10 +141,14 @@ func TestChartOctobaConfigCRDUsesObjectForms(t *testing.T) {
 		{"deadLetter"},
 		{"secrets", "items"},
 		{"repos", "items"},
-		{"workflows", "items", "properties", "image"},
-		{"workflows", "items", "properties", "deadLetter"},
-		{"workflows", "items", "properties", "out", "items"},
-		{"workflows", "items", "properties", "secrets", "items"},
+		{"triggers", "items", "properties", "image"},
+		{"triggers", "items", "properties", "deadLetter"},
+		{"triggers", "items", "properties", "out", "items"},
+		{"triggers", "items", "properties", "secrets", "items"},
+		{"schedule", "items", "properties", "image"},
+		{"schedule", "items", "properties", "deadLetter"},
+		{"schedule", "items", "properties", "out", "items"},
+		{"schedule", "items", "properties", "secrets", "items"},
 	} {
 		fields := append([]string{"schema", "openAPIV3Schema", "properties", "spec", "properties"}, append(path, "type")...)
 		if got := chartCRDNestedString(t, version, fields...); got != "object" {

@@ -10,22 +10,40 @@ func (c *Config) resolveModels() error {
 		return err
 	}
 
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		workflow := c.Workflows[pattern]
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}
 
-		if err := validateModel(workflow.Model, c.File, fmt.Sprintf("workflows.%s.model", pattern)); err != nil {
+		if err := c.resolveWorkflowModel(workflow, fmt.Sprintf("triggers.%s.model", pattern)); err != nil {
 			return err
-		}
-
-		workflow.EffectiveModel = workflow.Model
-		if workflow.EffectiveModel == "" {
-			workflow.EffectiveModel = c.Model
 		}
 	}
 
+	for _, expression := range scheduleExpressions(c.Schedule) {
+		workflow := c.Schedule[expression]
+		if workflow == nil {
+			continue
+		}
+
+		if err := c.resolveWorkflowModel(workflow, fmt.Sprintf("schedule.%s.model", expression)); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (c *Config) resolveWorkflowModel(workflow *Workflow, field string) error {
+	if err := validateModel(workflow.Model, c.File, field); err != nil {
+		return err
+	}
+
+	workflow.EffectiveModel = workflow.Model
+	if workflow.EffectiveModel == "" {
+		workflow.EffectiveModel = c.Model
+	}
 	return nil
 }
 

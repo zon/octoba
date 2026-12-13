@@ -624,6 +624,7 @@ func assertControllerAccess(t *testing.T, ctx context.Context, expectation expec
 	}
 	assertRule(t, clusterRole.Rules, "argoproj.io", "workflowtemplates", []string{"create", "update", "delete"})
 	assertRule(t, clusterRole.Rules, "argoproj.io", "workflows", []string{"create", "get"})
+	assertRule(t, clusterRole.Rules, "argoproj.io", "cronworkflows", []string{"create", "get", "list", "update", "delete"})
 	assertRule(t, clusterRole.Rules, "", "configmaps", []string{"list", "watch", "create", "get", "update", "delete"})
 	assertRule(t, clusterRole.Rules, "rbac.authorization.k8s.io", "rolebindings", []string{"get", "list", "watch"})
 	assertNoRule(t, clusterRole.Rules, "octoba.io", "octobaconfigs")

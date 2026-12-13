@@ -30,7 +30,7 @@ func TestLoadAcceptsImageShorthand(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nimage: "+tt.image+"\nworkflows:\n  orders.created:\n    command: [run]\n")
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nimage: "+tt.image+"\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 			set, err := Load(root)
 			if err != nil {
@@ -47,7 +47,7 @@ func TestLoadAcceptsImageShorthand(t *testing.T) {
 			if config.Image.Tag != tt.wantTag {
 				t.Errorf("image tag = %q, want %q", config.Image.Tag, tt.wantTag)
 			}
-			workflow := config.Workflows["orders.created"]
+			workflow := config.Triggers["orders.created"]
 			if workflow.Image != config.Image {
 				t.Errorf("workflow image = %#v, want the top-level image", workflow.Image)
 			}
@@ -59,7 +59,7 @@ func TestLoadAcceptsWorkflowImageShorthand(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 image: ghcr.io/zon/octoba:1.2.3
-workflows:
+triggers:
   orders.created:
     command: [run]
     image: registry.example.com/zon/review:v2
@@ -70,7 +70,7 @@ workflows:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	image := set.Configs[0].Workflows["orders.created"].Image
+	image := set.Configs[0].Triggers["orders.created"].Image
 	if image.Repository != "registry.example.com/zon/review" || image.Tag != "v2" {
 		t.Errorf("workflow image = %#v, want the workflow shorthand", image)
 	}
@@ -81,7 +81,7 @@ func TestLoadAcceptsRepositoryShorthand(t *testing.T) {
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 repos:
   - github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -111,7 +111,7 @@ func TestLoadAcceptsSecretShorthand(t *testing.T) {
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 secrets:
   - shared
-workflows:
+triggers:
   orders.created:
     command: [run]
     secrets:
@@ -131,7 +131,7 @@ workflows:
 		t.Errorf("top-level secret destination = %q", got)
 	}
 
-	workflow := config.Workflows["orders.created"]
+	workflow := config.Triggers["orders.created"]
 	if len(workflow.Secrets) != 2 {
 		t.Fatalf("workflow secrets = %#v, want the top-level and workflow entries", workflow.Secrets)
 	}
@@ -147,7 +147,7 @@ func TestLoadAcceptsOutputAndDeadLetterShorthands(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 deadLetter: orders.failed
-workflows:
+triggers:
   orders.created:
     command: [run]
     out:
@@ -159,7 +159,7 @@ workflows:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	workflow := set.Configs[0].Workflows["orders.created"]
+	workflow := set.Configs[0].Triggers["orders.created"]
 	if workflow.DeadLetter == nil {
 		t.Fatal("deadLetter = nil, want the top-level shorthand")
 	}

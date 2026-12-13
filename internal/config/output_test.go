@@ -30,7 +30,7 @@ func TestLoadDerivesOutputNames(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     out: [`+tt.subject+`]
@@ -41,7 +41,7 @@ workflows:
 				t.Fatalf("Load() error = %v", err)
 			}
 
-			output := set.Configs[0].Workflows["orders.created"].Out[0]
+			output := set.Configs[0].Triggers["orders.created"].Out[0]
 			if output.Env != tt.wantEnv {
 				t.Errorf("output env = %q, want %q", output.Env, tt.wantEnv)
 			}
@@ -55,7 +55,7 @@ workflows:
 func TestLoadOutputObjectOverridesNames(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     out:
@@ -70,7 +70,7 @@ workflows:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	output := set.Configs[0].Workflows["orders.created"].Out[0]
+	output := set.Configs[0].Triggers["orders.created"].Out[0]
 	if output.Env != "REVIEW_PATH" {
 		t.Errorf("output env = %q, want %q", output.Env, "REVIEW_PATH")
 	}
@@ -91,12 +91,12 @@ func TestLoadRejectsOutputWithoutSubject(t *testing.T) {
 		{
 			name:      "empty string",
 			output:    `      - ""`,
-			wantField: "workflows.orders.created.out[0]",
+			wantField: "triggers.orders.created.out[0]",
 		},
 		{
 			name:      "object without subject",
 			output:    "      - env: REVIEW_PATH",
-			wantField: "workflows.orders.created.out[0].subject",
+			wantField: "triggers.orders.created.out[0].subject",
 		},
 	}
 
@@ -104,7 +104,7 @@ func TestLoadRejectsOutputWithoutSubject(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     out:
@@ -134,7 +134,7 @@ func TestLoadRejectsDuplicateOutputs(t *testing.T) {
 			outputs: `      - review.created
       - review_created
 `,
-			wantField:  "workflows.orders.created.out[1].env",
+			wantField:  "triggers.orders.created.out[1].env",
 			wantValues: []string{"review.created", "review_created"},
 		},
 		{
@@ -143,7 +143,7 @@ func TestLoadRejectsDuplicateOutputs(t *testing.T) {
       - subject: order.created
         env: OUTPUT_REVIEW_CREATED
 `,
-			wantField:  "workflows.orders.created.out[1].env",
+			wantField:  "triggers.orders.created.out[1].env",
 			wantValues: []string{"review.created", "order.created"},
 		},
 		{
@@ -153,7 +153,7 @@ func TestLoadRejectsDuplicateOutputs(t *testing.T) {
       - subject: REVIEW.CREATED
         env: REVIEW_B
 `,
-			wantField:  "workflows.orders.created.out[1].file",
+			wantField:  "triggers.orders.created.out[1].file",
 			wantValues: []string{"review.created", "REVIEW.CREATED"},
 		},
 		{
@@ -162,7 +162,7 @@ func TestLoadRejectsDuplicateOutputs(t *testing.T) {
       - subject: order.created
         file: /outputs/review-created.json
 `,
-			wantField:  "workflows.orders.created.out[1].file",
+			wantField:  "triggers.orders.created.out[1].file",
 			wantValues: []string{"review.created", "order.created"},
 		},
 	}
@@ -171,7 +171,7 @@ func TestLoadRejectsDuplicateOutputs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     out:
@@ -205,14 +205,14 @@ func TestLoadRejectsOutputMatchingWorkflowTrigger(t *testing.T) {
 		{
 			name:      "mapped trigger",
 			output:    "      - subject: orders.created\n",
-			wantField: "workflows.orders.created.out[0].subject",
+			wantField: "triggers.orders.created.out[0].subject",
 			contains:  "orders.created",
 		},
 		{
 			name:      "additional wildcard trigger",
 			subjects:  "    subjects: [shipped.*]\n",
 			output:    "      - shipped.created\n",
-			wantField: "workflows.orders.created.out[0]",
+			wantField: "triggers.orders.created.out[0]",
 			contains:  "shipped.*",
 		},
 	}
@@ -221,7 +221,7 @@ func TestLoadRejectsOutputMatchingWorkflowTrigger(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
 `+tt.subjects+`    out:
@@ -245,7 +245,7 @@ workflows:
 func TestLoadValidatesAllOutputsTogether(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     out:
@@ -259,15 +259,15 @@ workflows:
 	if configErr.File != ".octoba/config.yaml" {
 		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
 	}
-	if configErr.Field != "workflows.orders.created.out[1].subject" {
-		t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.out[1].subject")
+	if configErr.Field != "triggers.orders.created.out[1].subject" {
+		t.Errorf("error field = %q, want %q", configErr.Field, "triggers.orders.created.out[1].subject")
 	}
 }
 
 func TestLoadAcceptsOutputOutsideWorkflowTriggers(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     out: [review.created]
@@ -278,7 +278,7 @@ workflows:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	if got := set.Configs[0].Workflows["orders.created"].Out[0].Subject; got != "review.created" {
+	if got := set.Configs[0].Triggers["orders.created"].Out[0].Subject; got != "review.created" {
 		t.Errorf("output subject = %q, want %q", got, "review.created")
 	}
 }

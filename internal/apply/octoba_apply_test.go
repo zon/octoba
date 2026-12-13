@@ -25,7 +25,7 @@ image: ghcr.io/zon/work:1.0.0
 model: anthropic/claude-sonnet-5-5
 repos:
   - github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -105,7 +105,7 @@ workflows:
 func TestApplyOctobaConfigWaitsForAppliedGeneration(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -141,7 +141,7 @@ workflows:
 func TestApplyOctobaConfigTimesOutWithLastCondition(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -185,7 +185,7 @@ func TestApplyOctobaConfigFailsOnFinalReadyReason(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			cfg := renderTestConfig(t, "config", `
 namespace: orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -230,7 +230,7 @@ func TestApplyOctobaConfigWaitsOnTransientReadyReason(t *testing.T) {
 		t.Run(reason, func(t *testing.T) {
 			cfg := renderTestConfig(t, "config", `
 namespace: orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -266,7 +266,7 @@ workflows:
 func TestApplyOctobaConfigIgnoresFinalConditionForOlderGeneration(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -302,7 +302,7 @@ func TestApplyOctobaConfigReusesExistingOpenCodeKey(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -337,7 +337,7 @@ func TestApplyOctobaConfigFailsWithoutOpenCodeKey(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -365,7 +365,7 @@ workflows:
 func TestApplyOctobaConfigWithoutModelWritesNoOpenCodeSecret(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -403,7 +403,7 @@ workflows:
 func TestApplyOctobaConfigRejectsNamespaceOutsideRepoNamespaces(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -432,7 +432,7 @@ workflows:
 func TestApplyOctobaConfigRejectsMissingCRD(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)

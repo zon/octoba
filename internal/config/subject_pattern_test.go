@@ -33,14 +33,14 @@ func TestLoadAddsMappedSubjectPattern(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n"+tt.subjects)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n"+tt.subjects)
 
 			set, err := Load(root)
 			if err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
 
-			got := set.Configs[0].Workflows["orders.created"].Subjects
+			got := set.Configs[0].Triggers["orders.created"].Subjects
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("workflow subjects = %v, want %v", got, tt.want)
 			}
@@ -51,7 +51,7 @@ func TestLoadAddsMappedSubjectPattern(t *testing.T) {
 func TestLoadSharesSubjectPatternAcrossWorkflows(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     subjects: [orders.shared]
@@ -66,7 +66,7 @@ workflows:
 	}
 
 	for _, pattern := range []string{"orders.created", "orders.shipped"} {
-		workflow, ok := set.Configs[0].Workflows[pattern]
+		workflow, ok := set.Configs[0].Triggers[pattern]
 		if !ok {
 			t.Fatalf("workflow %q is missing", pattern)
 		}
@@ -87,27 +87,27 @@ func TestLoadRejectsInvalidSubjectPatterns(t *testing.T) {
 		{
 			name:      "empty token in mapped pattern",
 			pattern:   "orders..created",
-			wantField: "workflows.orders..created",
+			wantField: "triggers.orders..created",
 			contains:  "empty token",
 		},
 		{
 			name:      "rest wildcard before the end in mapped pattern",
 			pattern:   "orders.>.created",
-			wantField: "workflows.orders.>.created",
+			wantField: "triggers.orders.>.created",
 			contains:  "before the end",
 		},
 		{
 			name:      "empty subject",
 			pattern:   "orders.created",
 			subjects:  "    subjects: [\"\"]\n",
-			wantField: "workflows.orders.created.subjects[0]",
+			wantField: "triggers.orders.created.subjects[0]",
 			contains:  "empty",
 		},
 		{
 			name:      "rest wildcard before the end in subjects",
 			pattern:   "orders.created",
 			subjects:  "    subjects: [orders.>.created]\n",
-			wantField: "workflows.orders.created.subjects[0]",
+			wantField: "triggers.orders.created.subjects[0]",
 			contains:  "before the end",
 		},
 	}
@@ -115,7 +115,7 @@ func TestLoadRejectsInvalidSubjectPatterns(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  "+tt.pattern+":\n    command: [run]\n"+tt.subjects)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  "+tt.pattern+":\n    command: [run]\n"+tt.subjects)
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)

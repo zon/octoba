@@ -16,7 +16,7 @@ func TestUpdateDispatcherStateFirstApplyRecordsStreamEpoch(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -29,7 +29,7 @@ workflows:
 	if state.Epoch != "2026-12-02T12:00:00Z" {
 		t.Errorf("epoch = %q, want 2026-12-02T12:00:00Z", state.Epoch)
 	}
-	name := cfg.Workflows["orders.created"].Name
+	name := cfg.Triggers["orders.created"].Name
 	if got := state.Sequences[name]["orders.created"]; got != 101 {
 		t.Errorf("orders.created activation = %d, want 101", got)
 	}
@@ -40,7 +40,7 @@ func TestUpdateDispatcherStateKeepsUnchangedSequences(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
   orders.shipped:
@@ -49,9 +49,9 @@ workflows:
     command: [refund]
 `)
 
-	created := cfg.Workflows["orders.created"].Name
-	shipped := cfg.Workflows["orders.shipped"].Name
-	refunded := cfg.Workflows["orders.refunded"].Name
+	created := cfg.Triggers["orders.created"].Name
+	shipped := cfg.Triggers["orders.shipped"].Name
+	refunded := cfg.Triggers["orders.refunded"].Name
 	state, err := UpdateDispatcherState(DispatcherState{
 		Epoch: "2026-12-02T12:00:00Z",
 		Sequences: subjects.Sequences{
@@ -79,7 +79,7 @@ func TestUpdateDispatcherStateChangedPatternStartsAtNextSequence(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -88,14 +88,14 @@ workflows:
 	state, err := UpdateDispatcherState(DispatcherState{
 		Epoch: "2026-12-02T12:00:00Z",
 		Sequences: subjects.Sequences{
-			cfg.Workflows["orders.created"].Name: {"orders.old": 101},
+			cfg.Triggers["orders.created"].Name: {"orders.old": 101},
 		},
 	}, streamInfo("2026-12-02T12:00:00Z", 149), cfg)
 	if err != nil {
 		t.Fatalf("UpdateDispatcherState() error = %v", err)
 	}
 
-	patterns := state.Sequences[cfg.Workflows["orders.created"].Name]
+	patterns := state.Sequences[cfg.Triggers["orders.created"].Name]
 	if got := patterns["orders.created"]; got != 150 {
 		t.Errorf("changed orders.created activation = %d, want 150", got)
 	}
@@ -109,15 +109,15 @@ func TestUpdateDispatcherStateResetsOnStreamEpochChange(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
   orders.shipped:
     command: [ship]
 `)
 
-	created := cfg.Workflows["orders.created"].Name
-	shipped := cfg.Workflows["orders.shipped"].Name
+	created := cfg.Triggers["orders.created"].Name
+	shipped := cfg.Triggers["orders.shipped"].Name
 	state, err := UpdateDispatcherState(DispatcherState{
 		Epoch: "2026-12-01T09:00:00Z",
 		Sequences: subjects.Sequences{
@@ -145,7 +145,7 @@ func TestUpdateDispatcherStateRejectsMissingConfigOrStream(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -163,12 +163,12 @@ func TestReadDispatcherState(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
 
-	name := cfg.Workflows["orders.created"].Name
+	name := cfg.Triggers["orders.created"].Name
 	want := DispatcherState{
 		Epoch:     "2026-12-02T12:00:00Z",
 		Sequences: subjects.Sequences{name: {"orders.created": 101}},

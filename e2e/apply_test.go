@@ -178,7 +178,7 @@ image:
   repository: %s
   tag: %q
 model: %s
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -236,26 +236,26 @@ func assertRepositoryApplyConfig(
 func assertRepositoryApplyWorkflowSubjects(t *testing.T, config *unstructured.Unstructured, want []string) {
 	t.Helper()
 
-	workflows, found, err := unstructured.NestedSlice(config.Object, "spec", "workflows")
+	triggers, found, err := unstructured.NestedSlice(config.Object, "spec", "triggers")
 	if err != nil || !found {
-		t.Fatalf("OctobaConfig %q has no workflows", config.GetName())
+		t.Fatalf("OctobaConfig %q has no triggers", config.GetName())
 	}
 	got := make([]string, 0, len(want))
-	for _, raw := range workflows {
-		workflow, ok := raw.(map[string]interface{})
+	for _, raw := range triggers {
+		trigger, ok := raw.(map[string]interface{})
 		if !ok {
-			t.Fatalf("OctobaConfig %q workflow is not an object", config.GetName())
+			t.Fatalf("OctobaConfig %q trigger is not an object", config.GetName())
 		}
-		entry, _ := workflow["subjects"].([]interface{})
+		entry, _ := trigger["subjects"].([]interface{})
 		if len(entry) != 1 {
-			t.Errorf("OctobaConfig %q workflow %v has subjects %v, want one", config.GetName(), workflow["name"], workflow["subjects"])
+			t.Errorf("OctobaConfig %q trigger %v has subjects %v, want one", config.GetName(), trigger["name"], trigger["subjects"])
 			continue
 		}
 		subject, _ := entry[0].(string)
 		got = append(got, subject)
 	}
 	if !slices.Equal(got, want) {
-		t.Errorf("OctobaConfig %q workflow subjects = %v, want %v", config.GetName(), got, want)
+		t.Errorf("OctobaConfig %q trigger subjects = %v, want %v", config.GetName(), got, want)
 	}
 }
 

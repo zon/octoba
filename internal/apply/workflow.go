@@ -137,6 +137,7 @@ type WorkConfig struct {
 	Out        []config.Output    `yaml:"out,omitempty"`
 	DeadLetter *config.DeadLetter `yaml:"deadLetter,omitempty"`
 	Attempts   int                `yaml:"attempts"`
+	Cron       string             `yaml:"cron,omitempty"`
 }
 
 // WorkflowResources are the resources apply renders for one config file.
@@ -160,6 +161,9 @@ func RenderWorkflowResources(
 	}
 	if cluster == nil {
 		return nil, fmt.Errorf("render workflow resources: cluster config is nil")
+	}
+	if err := cfg.ResolveNames(identity.Identifier); err != nil {
+		return nil, err
 	}
 
 	resources := &WorkflowResources{}
@@ -420,15 +424,31 @@ func hasEffectiveModel(cfg *config.Config) bool {
 }
 
 func sortedWorkflows(cfg *config.Config) []*config.Workflow {
-	names := make([]string, 0, len(cfg.Workflows))
-	for pattern := range cfg.Workflows {
+	names := make([]string, 0, len(cfg.Triggers))
+	for pattern := range cfg.Triggers {
 		names = append(names, pattern)
 	}
 	sort.Strings(names)
 
 	workflows := make([]*config.Workflow, 0, len(names))
 	for _, pattern := range names {
-		if workflow := cfg.Workflows[pattern]; workflow != nil {
+		if workflow := cfg.Triggers[pattern]; workflow != nil {
+			workflows = append(workflows, workflow)
+		}
+	}
+	return workflows
+}
+
+func sortedScheduleWorkflows(cfg *config.Config) []*config.Workflow {
+	expressions := make([]string, 0, len(cfg.Schedule))
+	for expression := range cfg.Schedule {
+		expressions = append(expressions, expression)
+	}
+	sort.Strings(expressions)
+
+	workflows := make([]*config.Workflow, 0, len(expressions))
+	for _, expression := range expressions {
+		if workflow := cfg.Schedule[expression]; workflow != nil {
 			workflows = append(workflows, workflow)
 		}
 	}

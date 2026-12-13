@@ -321,6 +321,7 @@ func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
 		Cluster:      cluster,
 		Secrets:      &KubernetesSecretReader{Client: c.Kubernetes},
 		Status:       &KubernetesStatusStore{Dynamic: c.Dynamic},
+		CRDs:         &KubernetesCRDChecker{Dynamic: c.Dynamic},
 		Stream:       c.Stream,
 		Consumers:    consumers,
 		Leases:       c.Leases,

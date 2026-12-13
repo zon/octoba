@@ -23,9 +23,15 @@ const DefaultWorkflowTTL = 168 * time.Hour
 
 const (
 	// ConfigFile is the repository config path relative to the repository root.
-	ConfigFile            = ".octoba/config.yaml"
+	ConfigFile = ".octoba/config.yaml"
+	// MaxWorkflowNameLength is the longest trigger workflow name.
+	MaxWorkflowNameLength = 63
+	// MaxScheduleNameLength is the longest schedule workflow name.
+	MaxScheduleNameLength = 52
+
 	configName            = "config"
-	maxWorkflowNameLength = 63
+	maxWorkflowNameLength = MaxWorkflowNameLength
+	maxScheduleNameLength = MaxScheduleNameLength
 	workflowHashLength    = 8
 )
 
@@ -41,7 +47,8 @@ type Config struct {
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
-	Workflows       map[string]*Workflow `yaml:"workflows"`
+	Triggers        map[string]*Workflow `yaml:"triggers"`
+	Schedule        map[string]*Workflow `yaml:"schedule"`
 }
 
 // Image configures the container image a workflow uses.
@@ -103,6 +110,9 @@ type Workflow struct {
 
 	deadLetterSet bool
 	promptSet     bool
+	subjectsSet   bool
+	explicitName  string
+	nameResolved  bool
 }
 
 // Set holds the repository config.
@@ -130,7 +140,8 @@ func (e *Error) Error() string {
 type LoadOption func(*loadOptions)
 
 type loadOptions struct {
-	workflowTTL time.Duration
+	workflowTTL          time.Duration
+	repositoryIdentifier string
 }
 
 // WithWorkflowTTL sets the cluster config limits.workflowTTL default.
@@ -140,17 +151,27 @@ func WithWorkflowTTL(ttl time.Duration) LoadOption {
 	}
 }
 
+// WithRepositoryIdentifier sets the identifier that prefixes default workflow names.
+func WithRepositoryIdentifier(identifier string) LoadOption {
+	return func(options *loadOptions) {
+		options.repositoryIdentifier = identifier
+	}
+}
+
 // Load reads and validates .octoba/config.yaml under root.
 func Load(root string, options ...LoadOption) (*Set, error) {
-	load := loadOptions{workflowTTL: DefaultWorkflowTTL}
+	load := loadOptions{workflowTTL: DefaultWorkflowTTL, repositoryIdentifier: configName}
 	for _, option := range options {
 		option(&load)
 	}
 	if load.workflowTTL == 0 {
 		load.workflowTTL = DefaultWorkflowTTL
 	}
+	if load.repositoryIdentifier == "" {
+		load.repositoryIdentifier = configName
+	}
 
-	config, err := loadFile(root, load.workflowTTL)
+	config, err := loadFile(root, load)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +188,7 @@ func Load(root string, options ...LoadOption) (*Set, error) {
 	return set, nil
 }
 
-func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
+func loadFile(root string, load loadOptions) (*Config, error) {
 	data, err := os.ReadFile(filepath.Join(root, ConfigFile))
 	if err != nil {
 		return nil, &Error{File: ConfigFile, Message: err.Error()}
@@ -176,6 +197,17 @@ func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
 	var config Config
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return nil, &Error{File: ConfigFile, Message: fmt.Sprintf("parse config: %v", err)}
+	}
+	var fields map[string]yaml.Node
+	if err := yaml.Unmarshal(data, &fields); err != nil {
+		return nil, &Error{File: ConfigFile, Message: fmt.Sprintf("parse config: %v", err)}
+	}
+	if _, ok := fields["workflows"]; ok {
+		return nil, &Error{
+			File:    ConfigFile,
+			Field:   "workflows",
+			Message: "has been replaced by triggers",
+		}
 	}
 
 	config.File = ConfigFile
@@ -195,7 +227,7 @@ func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
 	if err := config.validateSubjectPatterns(); err != nil {
 		return nil, err
 	}
-	if err := config.resolveWorkflowNames(); err != nil {
+	if err := config.resolveWorkflowNames(load.repositoryIdentifier); err != nil {
 		return nil, err
 	}
 	if err := config.resolveModels(); err != nil {
@@ -204,7 +236,10 @@ func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
 	if err := config.resolveSecrets(); err != nil {
 		return nil, err
 	}
-	if err := config.validateWorkflows(workflowTTL); err != nil {
+	if err := config.validateWorkflows(load.workflowTTL); err != nil {
+		return nil, err
+	}
+	if err := config.validateWorkflowSources(); err != nil {
 		return nil, err
 	}
 
@@ -212,16 +247,16 @@ func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
 }
 
 func (c *Config) validateSubjectPatterns() error {
-	for _, pattern := range workflowPatterns(c.Workflows) {
+	for _, pattern := range triggerPatterns(c.Triggers) {
 		if err := subjects.ValidatePattern(pattern); err != nil {
 			return &Error{
 				File:    c.File,
-				Field:   fmt.Sprintf("workflows.%s", pattern),
+				Field:   fmt.Sprintf("triggers.%s", pattern),
 				Message: err.Error(),
 			}
 		}
 
-		workflow := c.Workflows[pattern]
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}
@@ -229,13 +264,24 @@ func (c *Config) validateSubjectPatterns() error {
 			if err := subjects.ValidatePattern(subject); err != nil {
 				return &Error{
 					File:    c.File,
-					Field:   fmt.Sprintf("workflows.%s.subjects[%d]", pattern, index),
+					Field:   fmt.Sprintf("triggers.%s.subjects[%d]", pattern, index),
 					Message: err.Error(),
 				}
 			}
 		}
 	}
 	return nil
+}
+
+func (c *Config) validateWorkflowSources() error {
+	if len(c.Triggers) > 0 || len(c.Schedule) > 0 {
+		return nil
+	}
+	return &Error{
+		File:    c.File,
+		Field:   "triggers",
+		Message: "at least one trigger or schedule is required",
+	}
 }
 
 func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
@@ -246,21 +292,42 @@ func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
 		return err
 	}
 
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		if err := c.validateWorkflow(pattern, c.Workflows[pattern], workflowTTL); err != nil {
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		if err := c.validateTrigger(pattern, c.Triggers[pattern], workflowTTL); err != nil {
+			return err
+		}
+	}
+	for _, expression := range scheduleExpressions(c.Schedule) {
+		if err := c.validateSchedule(expression, c.Schedule[expression], workflowTTL); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTTL time.Duration) error {
-	field := func(name string) string {
-		return fmt.Sprintf("workflows.%s.%s", pattern, name)
+func (c *Config) validateTrigger(pattern string, workflow *Workflow, workflowTTL time.Duration) error {
+	if workflow == nil {
+		workflow = &Workflow{}
+		c.Triggers[pattern] = workflow
 	}
 
 	workflow.Subjects = subjects.AddPattern(workflow.Subjects, pattern)
 	workflow.Repos = c.Repos
+
+	prefix := fmt.Sprintf("triggers.%s", pattern)
+	if err := c.validateWorkflowFields(prefix, workflow, workflowTTL); err != nil {
+		return err
+	}
+	if err := c.validateWorkflowDeadLetter(prefix, workflow); err != nil {
+		return err
+	}
+	return c.validateOutputs(prefix, workflow, workflow.Subjects)
+}
+
+func (c *Config) validateWorkflowFields(prefix string, workflow *Workflow, workflowTTL time.Duration) error {
+	field := func(name string) string {
+		return prefix + "." + name
+	}
 
 	commandSet := len(workflow.Command) > 0
 	if commandSet && workflow.promptSet {
@@ -299,15 +366,7 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 	}
 	workflow.EffectiveTTL = ttl
 
-	if err := validateWorkflowMutex(workflow.Mutex, c.File, field("mutex")); err != nil {
-		return err
-	}
-
-	if err := c.validateWorkflowDeadLetter(pattern, workflow); err != nil {
-		return err
-	}
-
-	return c.validateOutputs(pattern, workflow)
+	return validateWorkflowMutex(workflow.Mutex, c.File, field("mutex"))
 }
 
 func validateImage(image *Image, file, field string) error {
@@ -343,15 +402,37 @@ func validateWorkflowMutex(mutex *string, file, field string) error {
 	return nil
 }
 
-func (c *Config) resolveWorkflowNames() error {
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		workflow := c.Workflows[pattern]
+// ResolveNames sets every trigger and schedule name from an explicit name or
+// the repository identifier, then checks that the names are unique.
+func (c *Config) ResolveNames(identifier string) error {
+	if err := c.resolveWorkflowNames(identifier); err != nil {
+		return err
+	}
+	return checkWorkflowNames(&Set{Configs: []*Config{c}})
+}
+
+func (c *Config) resolveWorkflowNames(identifier string) error {
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			workflow = &Workflow{}
-			c.Workflows[pattern] = workflow
+			c.Triggers[pattern] = workflow
 		}
 
-		name, err := c.workflowName(pattern, workflow.Name)
+		name, err := c.workflowName(identifier, pattern, workflow)
+		if err != nil {
+			return err
+		}
+		workflow.Name = name
+	}
+	for _, expression := range scheduleExpressions(c.Schedule) {
+		workflow := c.Schedule[expression]
+		if workflow == nil {
+			workflow = &Workflow{}
+			c.Schedule[expression] = workflow
+		}
+
+		name, err := c.scheduleName(identifier, expression, workflow)
 		if err != nil {
 			return err
 		}
@@ -360,13 +441,14 @@ func (c *Config) resolveWorkflowNames() error {
 	return nil
 }
 
-func (c *Config) workflowName(pattern, explicit string) (string, error) {
+func (c *Config) workflowName(identifier, pattern string, workflow *Workflow) (string, error) {
+	explicit := workflow.takeExplicitName()
 	if explicit != "" {
 		return explicitWorkflowName(c.File, pattern, explicit)
 	}
 
-	raw := c.Name + ":" + pattern
-	name := normalizeWorkflowName(c.Name + "-" + pattern)
+	raw := identifier + ":" + pattern
+	name := normalizeWorkflowName(identifier + "-" + pattern)
 	if len(name) > maxWorkflowNameLength {
 		name = truncateWorkflowName(name, raw)
 	}
@@ -376,17 +458,51 @@ func (c *Config) workflowName(pattern, explicit string) (string, error) {
 	return name, nil
 }
 
+func (c *Config) scheduleName(identifier, expression string, workflow *Workflow) (string, error) {
+	explicit := workflow.takeExplicitName()
+	if explicit != "" {
+		return explicitScheduleName(c.File, expression, explicit)
+	}
+
+	raw := identifier + ":schedule:" + expression
+	name := normalizeWorkflowName(identifier) + "-schedule-" + normalizeWorkflowName(expression)
+	name = strings.Trim(name, "-")
+	if len(name) > maxScheduleNameLength {
+		name = truncateScheduleName(name, raw)
+	}
+	if name == "" {
+		return "", scheduleNameError(c.File, expression, "workflow name is empty after normalization")
+	}
+	return name, nil
+}
+
+func (w *Workflow) takeExplicitName() string {
+	if !w.nameResolved {
+		w.explicitName = w.Name
+		w.nameResolved = true
+	}
+	return w.explicitName
+}
+
 func explicitWorkflowName(file, pattern, explicit string) (string, error) {
+	return explicitName(file, triggerNameField(pattern), explicit, maxWorkflowNameLength)
+}
+
+func explicitScheduleName(file, expression, explicit string) (string, error) {
+	return explicitName(file, scheduleNameField(expression), explicit, maxScheduleNameLength)
+}
+
+func explicitName(file, field, explicit string, maxLength int) (string, error) {
 	name := normalizeWorkflowName(explicit)
 	if name == "" {
-		return "", workflowNameError(file, pattern, "workflow name is empty after normalization")
+		return "", &Error{File: file, Field: field, Message: "workflow name is empty after normalization"}
 	}
-	if len(name) > maxWorkflowNameLength {
-		return "", workflowNameError(
-			file,
-			pattern,
-			fmt.Sprintf("workflow name %q is longer than %d characters after normalization", name, maxWorkflowNameLength),
-		)
+	if len(name) > maxLength {
+		return "", &Error{
+			File:    file,
+			Field:   field,
+			Message: fmt.Sprintf("workflow name %q is longer than %d characters after normalization", name, maxLength),
+		}
 	}
 	return name, nil
 }
@@ -407,7 +523,15 @@ func normalizeWorkflowName(value string) string {
 }
 
 func truncateWorkflowName(normalized, raw string) string {
-	maxPrefixLength := maxWorkflowNameLength - 1 - workflowHashLength
+	return truncateName(normalized, raw, maxWorkflowNameLength)
+}
+
+func truncateScheduleName(normalized, raw string) string {
+	return truncateName(normalized, raw, maxScheduleNameLength)
+}
+
+func truncateName(normalized, raw string, maxLength int) string {
+	maxPrefixLength := maxLength - 1 - workflowHashLength
 	prefix := strings.TrimRight(normalized[:maxPrefixLength], "-")
 	return prefix + "-" + shortHash(raw)
 }
@@ -420,13 +544,13 @@ func shortHash(value string) string {
 func checkWorkflowNames(set *Set) error {
 	owners := make(map[string]string)
 	for _, config := range set.Configs {
-		for _, pattern := range workflowPatterns(config.Workflows) {
-			workflow := config.Workflows[pattern]
+		for _, pattern := range triggerPatterns(config.Triggers) {
+			workflow := config.Triggers[pattern]
 			if workflow == nil {
 				continue
 			}
 
-			owner := fmt.Sprintf("%s (%s)", config.File, pattern)
+			owner := fmt.Sprintf("%s (trigger %s)", config.File, pattern)
 			if previous, ok := owners[workflow.Name]; ok {
 				return workflowNameError(
 					config.File,
@@ -436,13 +560,29 @@ func checkWorkflowNames(set *Set) error {
 			}
 			owners[workflow.Name] = owner
 		}
+		for _, expression := range scheduleExpressions(config.Schedule) {
+			workflow := config.Schedule[expression]
+			if workflow == nil {
+				continue
+			}
+
+			owner := fmt.Sprintf("%s (schedule %s)", config.File, expression)
+			if previous, ok := owners[workflow.Name]; ok {
+				return scheduleNameError(
+					config.File,
+					expression,
+					fmt.Sprintf("workflow name %q conflicts with %s; set an explicit name on one workflow", workflow.Name, previous),
+				)
+			}
+			owners[workflow.Name] = owner
+		}
 	}
 	return nil
 }
 
-func workflowPatterns(workflows map[string]*Workflow) []string {
-	patterns := make([]string, 0, len(workflows))
-	for pattern := range workflows {
+func triggerPatterns(triggers map[string]*Workflow) []string {
+	patterns := make([]string, 0, len(triggers))
+	for pattern := range triggers {
 		patterns = append(patterns, pattern)
 	}
 	sort.Strings(patterns)
@@ -452,7 +592,23 @@ func workflowPatterns(workflows map[string]*Workflow) []string {
 func workflowNameError(file, pattern, message string) *Error {
 	return &Error{
 		File:    file,
-		Field:   fmt.Sprintf("workflows.%s.name", pattern),
+		Field:   triggerNameField(pattern),
 		Message: message,
 	}
+}
+
+func scheduleNameError(file, expression, message string) *Error {
+	return &Error{
+		File:    file,
+		Field:   scheduleNameField(expression),
+		Message: message,
+	}
+}
+
+func triggerNameField(pattern string) string {
+	return fmt.Sprintf("triggers.%s.name", pattern)
+}
+
+func scheduleNameField(expression string) string {
+	return fmt.Sprintf("schedule.%s.name", expression)
 }

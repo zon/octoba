@@ -72,7 +72,7 @@ func TestApplyConfigSetLeavesResourcesUnchangedWhenStreamFails(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -113,7 +113,7 @@ func TestApplyConfigSetRequiresNATSSecretInEveryRepoNamespace(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -121,7 +121,7 @@ workflows:
 namespace: billing
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   billing.created:
     command: [run]
 `)
@@ -166,7 +166,7 @@ image:
 secrets:
   - name: shared
     destDir: /run/shared
-workflows:
+triggers:
   orders.created:
     command: [run]
     secrets:
@@ -219,7 +219,7 @@ repos:
 secrets:
   - name: shared
     destDir: /run/shared
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -247,7 +247,7 @@ workflows:
 	if err == nil {
 		t.Fatal("ApplyConfigSet() error = nil, want a missing mounted Secret error")
 	}
-	workflow := cfg.Workflows["orders.created"]
+	workflow := cfg.Triggers["orders.created"]
 	for _, part := range []string{cfg.File, workflow.Name, "shared"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error = %q, want it to contain %q", err, part)
@@ -266,7 +266,7 @@ func TestApplyConfigSetRequiresMountedSecretKey(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
     secrets:
@@ -300,7 +300,7 @@ workflows:
 	if err == nil {
 		t.Fatal("ApplyConfigSet() error = nil, want a missing mounted key error")
 	}
-	workflow := cfg.Workflows["orders.created"]
+	workflow := cfg.Triggers["orders.created"]
 	for _, part := range []string{cfg.File, workflow.Name, "orders-token", "token.txt"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("error = %q, want it to contain %q", err, part)
@@ -321,7 +321,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -331,7 +331,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   billing.created:
     command: [run]
 `)
@@ -380,7 +380,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -425,7 +425,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -467,7 +467,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -520,7 +520,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -562,7 +562,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -623,7 +623,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -690,7 +690,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: https://github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -750,7 +750,7 @@ image:
 repos:
   - uri: github.com/zon/octoba
   - uri: https://github.com/zon/other
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -810,7 +810,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: https://github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -857,7 +857,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: https://github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -904,7 +904,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: https://github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -947,7 +947,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: https://github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -1005,7 +1005,7 @@ image:
 repos:
   - uri: github.com/zon/octoba
   - uri: https://github.com/zon/other
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -1077,7 +1077,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: https://github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -1087,7 +1087,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: https://github.com/zon/octoba
-workflows:
+triggers:
   billing.created:
     command: [run]
 `)
@@ -1138,7 +1138,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -1148,7 +1148,7 @@ image:
   repository: ghcr.io/zon/work
 repos:
   - uri: github.com/zon/octoba
-workflows:
+triggers:
   billing.created:
     command: [run]
 `)
@@ -1204,7 +1204,7 @@ func TestApplyConfigSetCreatesNoRoleBindingsOrSecretCopies(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -1248,7 +1248,7 @@ func TestApplyConfigSetReapplyConverges(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -1308,7 +1308,7 @@ func TestApplyConfigSetPrunesRemovedResources(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -1320,7 +1320,7 @@ workflows:
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]

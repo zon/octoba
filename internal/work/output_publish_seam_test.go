@@ -218,3 +218,56 @@ func (p *fakePublisher) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*
 	p.messages = append(p.messages, message)
 	return &nats.PubAck{Stream: "octoba", Sequence: uint64(len(p.messages))}, nil
 }
+
+func TestExecuteScheduleOutputDuplicateSuppression(t *testing.T) {
+	output := config.Output{Subject: "review.created"}
+	data := []byte(`{"review":"created"}`)
+	files := newFakeFilesystem()
+	files.files[output.FilePath()] = data
+	publisher := &fakePublisher{}
+	plan := &Plan{
+		Args: Args{
+			Run:       "weekday-report-4k2p9",
+			Namespace: "orders",
+			Name:      "weekday-report",
+		},
+		Config: Config{
+			Cron:    "0 9 * * 1-5",
+			Command: []string{"run"},
+			Out:     []config.Output{output},
+		},
+	}
+	executor := &Executor{
+		Filesystem: files,
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := executor.Execute(context.Background(), plan); err != nil {
+			t.Fatalf("Execute() attempt %d error = %v", attempt, err)
+		}
+	}
+
+	if publisher.publishes != 2 {
+		t.Errorf("publish calls = %d, want two attempts", publisher.publishes)
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("stored %d outputs, want the duplicate window to keep one", len(publisher.messages))
+	}
+
+	plan.Args.Run = "weekday-report-5m3q8"
+	if err := executor.Execute(context.Background(), plan); err != nil {
+		t.Fatalf("Execute() later run error = %v", err)
+	}
+
+	if publisher.publishes != 3 {
+		t.Errorf("publish calls = %d, want three attempts", publisher.publishes)
+	}
+	if len(publisher.messages) != 2 {
+		t.Fatalf("stored %d outputs, want a later run to publish again", len(publisher.messages))
+	}
+	if string(publisher.messages[1].Data) != string(data) {
+		t.Errorf("later output data = %q, want %q", publisher.messages[1].Data, data)
+	}
+}

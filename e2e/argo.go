@@ -29,6 +29,7 @@ const (
 	argoInstallTimeout       = 10 * time.Minute
 	argoReadyTimeout         = 5 * time.Minute
 	argoPollInterval         = 200 * time.Millisecond
+	cronWorkflowCRDName      = "cronworkflows.argoproj.io"
 )
 
 var customResourceDefinitionResource = schema.GroupVersionResource{
@@ -83,6 +84,9 @@ func waitForArgo(c cluster) error {
 	if err := waitForWorkflowTemplateCRD(ctx, c.dynamic); err != nil {
 		return fmt.Errorf("wait for WorkflowTemplate CRD: %w", err)
 	}
+	if err := waitForCronWorkflowCRD(ctx, c.dynamic); err != nil {
+		return fmt.Errorf("wait for CronWorkflow CRD: %w", err)
+	}
 	if err := waitForArgoController(ctx, c.client); err != nil {
 		return fmt.Errorf("wait for Argo workflow controller: %w", err)
 	}
@@ -90,8 +94,16 @@ func waitForArgo(c cluster) error {
 }
 
 func waitForWorkflowTemplateCRD(ctx context.Context, client dynamic.Interface) error {
+	return waitForCRD(ctx, client, "workflowtemplates.argoproj.io")
+}
+
+func waitForCronWorkflowCRD(ctx context.Context, client dynamic.Interface) error {
+	return waitForCRD(ctx, client, cronWorkflowCRDName)
+}
+
+func waitForCRD(ctx context.Context, client dynamic.Interface, name string) error {
 	return wait.PollUntilContextTimeout(ctx, argoPollInterval, argoReadyTimeout, true, func(ctx context.Context) (bool, error) {
-		crd, err := client.Resource(customResourceDefinitionResource).Get(ctx, "workflowtemplates.argoproj.io", metav1.GetOptions{})
+		crd, err := client.Resource(customResourceDefinitionResource).Get(ctx, name, metav1.GetOptions{})
 		if apierrors.IsNotFound(err) {
 			return false, nil
 		}

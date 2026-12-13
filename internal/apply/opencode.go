@@ -41,7 +41,8 @@ func OpenCodeProviders(cfg *config.Config) []string {
 	}
 
 	seen := make(map[string]struct{})
-	for _, workflow := range sortedWorkflows(cfg) {
+	workflows := append(sortedWorkflows(cfg), sortedScheduleWorkflows(cfg)...)
+	for _, workflow := range workflows {
 		provider, _, _ := strings.Cut(workflow.EffectiveModel, "/")
 		if provider != "" {
 			seen[provider] = struct{}{}

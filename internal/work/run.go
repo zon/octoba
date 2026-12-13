@@ -106,13 +106,19 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 		}
 	}
 
-	source, err := FetchSource(ctx, jetstream, args)
-	if err != nil {
-		return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, err)
-	}
-	plan, err := BuildPlan(args, work, settings, source, runtime.InputDir)
-	if err != nil {
-		return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, err)
+	var plan *Plan
+	if work.Cron == "" {
+		source, fetchErr := FetchSource(ctx, jetstream, args)
+		if fetchErr != nil {
+			return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, fetchErr)
+		}
+		built, buildErr := BuildPlan(args, work, settings, source, runtime.InputDir)
+		if buildErr != nil {
+			return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, buildErr)
+		}
+		plan = built
+	} else {
+		plan = BuildSchedulePlan(args, work, settings)
 	}
 
 	executor := &Executor{

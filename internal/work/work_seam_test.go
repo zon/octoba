@@ -89,6 +89,107 @@ func TestRunWritesMessageInputs(t *testing.T) {
 	}
 }
 
+func TestRunScheduleSkipsSourceAndMapping(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	jetstream := &fakeJetStream{}
+	files := newFakeFilesystem()
+	runner := &fakeRunner{}
+
+	err := Run(context.Background(), Args{
+		Run:       "weekday-report-4k2p9",
+		Namespace: "orders",
+		Name:      "weekday-report",
+		Retry:     1,
+	}, Runtime{
+		ConfigPath: writeConfig(t, `
+cron: "0 9 * * 1-5"
+command: [run, "{{body.order}}"]
+args: ["{{header.tenant}}"]
+attempts: 1
+`),
+		InputDir:   "/inputs",
+		Getenv:     workEnvironment(),
+		Filesystem: files,
+		JetStream:  jetstream,
+		Clock:      fakeClock{now: created},
+		Runner:     runner,
+		Secret:     &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	if jetstream.getStream != "" || jetstream.getSequence != 0 {
+		t.Errorf("fetched %q/%d, want no source message", jetstream.getStream, jetstream.getSequence)
+	}
+	if files.writes != 0 {
+		t.Errorf("wrote %d files, want no inputs", files.writes)
+	}
+	if runner.calls != 1 {
+		t.Fatalf("runner calls = %d, want one command", runner.calls)
+	}
+	command := runner.commands[0]
+	if got := strings.Join(command.Args, " "); got != "{{body.order}} {{header.tenant}}" {
+		t.Errorf("command args = %q, want unresolved input mappings", got)
+	}
+}
+
+func TestRunScheduleCommandFailurePublishesDeadLetter(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	jetstream := &fakeJetStream{}
+	files := newFakeFilesystem()
+	runner := &fakeRunner{err: &CommandFailure{Code: 7}}
+	publisher := &fakePublisher{}
+
+	err := Run(context.Background(), Args{
+		Run:       "weekday-report-4k2p9",
+		Namespace: "orders",
+		Name:      "weekday-report",
+		Retry:     1,
+	}, Runtime{
+		ConfigPath: writeConfig(t, `
+cron: "0 9 * * 1-5"
+command: [run]
+attempts: 2
+deadLetter:
+  subject: schedule.failed
+  attempts: 2
+`),
+		InputDir:   "/inputs",
+		Getenv:     workEnvironment(),
+		Filesystem: files,
+		JetStream:  jetstream,
+		Clock:      fakeClock{now: created},
+		Runner:     runner,
+		Publisher:  publisher,
+		Secret:     &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a command failure")
+	}
+	if InputExitCode(err) {
+		t.Error("schedule failure was reported as an input failure")
+	}
+	if code := ExitCode(err); code != 1 {
+		t.Errorf("ExitCode() = %d, want 1", code)
+	}
+	if jetstream.getStream != "" || jetstream.getSequence != 0 {
+		t.Errorf("fetched %q/%d, want no source message", jetstream.getStream, jetstream.getSequence)
+	}
+	if files.writes != 0 {
+		t.Errorf("wrote %d files, want no inputs", files.writes)
+	}
+	if runner.calls != 1 {
+		t.Errorf("runner calls = %d, want one command", runner.calls)
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("published %d dead letters, want 1", len(publisher.messages))
+	}
+	if got := publisher.messages[0].Header.Get(deadLetterHeaderPrefix + "Run"); got != "weekday-report-4k2p9" {
+		t.Errorf("Octoba-Run = %q, want the run name", got)
+	}
+}
+
 func TestRunExecutesResolvedCommand(t *testing.T) {
 	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	runner := &fakeRunner{run: func(_ context.Context, command Command) error {

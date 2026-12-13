@@ -50,6 +50,7 @@ func (w *Workflow) UnmarshalYAML(value *yaml.Node) error {
 	*w = Workflow(parsed)
 	w.deadLetterSet = hasMappingKey(value, "deadLetter")
 	w.promptSet = hasMappingKey(value, "prompt")
+	w.subjectsSet = hasMappingKey(value, "subjects")
 	return nil
 }
 
@@ -72,7 +73,7 @@ func (c *Config) validateTopLevelDeadLetter() error {
 	return validateDeadLetter(c.DeadLetter, c.File, "deadLetter")
 }
 
-func (c *Config) validateWorkflowDeadLetter(pattern string, workflow *Workflow) error {
+func (c *Config) validateWorkflowDeadLetter(prefix string, workflow *Workflow) error {
 	if !workflow.deadLetterSet && workflow.DeadLetter == nil {
 		workflow.DeadLetter = c.DeadLetter
 	}
@@ -80,7 +81,7 @@ func (c *Config) validateWorkflowDeadLetter(pattern string, workflow *Workflow) 
 		return nil
 	}
 
-	field := fmt.Sprintf("workflows.%s.deadLetter", pattern)
+	field := prefix + ".deadLetter"
 	if err := validateDeadLetter(workflow.DeadLetter, c.File, field); err != nil {
 		return err
 	}

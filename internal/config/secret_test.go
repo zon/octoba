@@ -14,7 +14,7 @@ secrets:
     destDir: /run/shared
   - name: orders-token
     destDir: /run/orders
-workflows:
+triggers:
   orders.created:
     command: [run]
     secrets:
@@ -60,7 +60,7 @@ workflows:
 
 	for _, tt := range tests {
 		t.Run(tt.pattern, func(t *testing.T) {
-			got := config.Workflows[tt.pattern].Secrets
+			got := config.Triggers[tt.pattern].Secrets
 			if !slices.Equal(got, tt.want) {
 				t.Errorf("workflow secrets = %+v, want %+v", got, tt.want)
 			}
@@ -109,7 +109,7 @@ func TestLoadResolvesSecretDestinations(t *testing.T) {
 			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 secrets:
   - `+tt.mount+`
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -122,7 +122,7 @@ workflows:
 			if got := set.Configs[0].Secrets[0]; got != tt.want {
 				t.Errorf("secret = %+v, want %+v", got, tt.want)
 			}
-			if got := set.Configs[0].Workflows["orders.created"].Secrets[0]; got != tt.want {
+			if got := set.Configs[0].Triggers["orders.created"].Secrets[0]; got != tt.want {
 				t.Errorf("workflow secret = %+v, want %+v", got, tt.want)
 			}
 			if tt.wantKey != "" {
@@ -160,13 +160,13 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
 		},
 		{
 			name: "workflow missing name",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     secrets:
       - destFile: /run/secrets/token
 `,
-			wantField: "workflows.orders.created.secrets[0]",
+			wantField: "triggers.orders.created.secrets[0]",
 			contains:  []string{"name"},
 		},
 		{
@@ -182,7 +182,7 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
 		},
 		{
 			name: "workflow repeated name",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     secrets:
@@ -191,7 +191,7 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
       - name: orders-token
         destDir: /run/two
 `,
-			wantField: "workflows.orders.created.secrets[1]",
+			wantField: "triggers.orders.created.secrets[1]",
 			contains:  []string{"orders-token", "already"},
 		},
 		{
@@ -206,7 +206,7 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
 		},
 		{
 			name: "workflow both destinations",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     secrets:
@@ -214,7 +214,7 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
         destFile: /run/secrets/token
         destDir: /run/secrets
 `,
-			wantField: "workflows.orders.created.secrets[0]",
+			wantField: "triggers.orders.created.secrets[0]",
 			contains:  []string{"destFile", "destDir"},
 		},
 		{
@@ -230,7 +230,7 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
 		},
 		{
 			name: "workflow duplicate destination",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     secrets:
@@ -239,7 +239,7 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
       - name: two
         destDir: /run/secrets
 `,
-			wantField: "workflows.orders.created.secrets[1]",
+			wantField: "triggers.orders.created.secrets[1]",
 			contains:  []string{"/run/secrets", "already"},
 		},
 		{
@@ -247,14 +247,14 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
 			config: `secrets:
   - name: one
     destDir: /run/secrets
-workflows:
+triggers:
   orders.created:
     command: [run]
     secrets:
       - name: two
         destDir: /run/secrets
 `,
-			wantField: "workflows.orders.created.secrets[0]",
+			wantField: "triggers.orders.created.secrets[0]",
 			contains:  []string{"/run/secrets", "already"},
 		},
 		{
@@ -265,7 +265,7 @@ workflows:
 secrets:
   - name: shared
     destDir: /workspace/service
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -280,7 +280,7 @@ workflows:
 secrets:
   - name: shared
     destDir: /workspace/service/secrets
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -295,7 +295,7 @@ workflows:
 secrets:
   - name: shared
     destDir: service/secrets
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -330,14 +330,14 @@ workflows:
 		},
 		{
 			name: "mapping in workflow directory destination",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     secrets:
       - name: shared
         destDir: "{{body.path}}"
 `,
-			wantField: "workflows.orders.created.secrets[0]",
+			wantField: "triggers.orders.created.secrets[0]",
 			contains:  []string{"mapping"},
 		},
 	}
