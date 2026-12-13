@@ -30,6 +30,7 @@ var workVolumeNames = []string{"work", "nats", "git", openCodeVolumeName, "input
 type Resources struct {
 	WorkflowTemplates []*apply.WorkflowTemplate
 	WorkConfigMaps    []*corev1.ConfigMap
+	CronWorkflows     []*apply.CronWorkflow
 }
 
 // WorkflowResources is the generated resource set for one config.
@@ -53,8 +54,8 @@ func ResourceAnnotations(cfg *apply.OctobaConfig) map[string]string {
 	return map[string]string{apply.RepositoryAnnotation: repository}
 }
 
-// RenderResources renders the WorkflowTemplates and work ConfigMaps for an
-// OctobaConfig.
+// RenderResources renders the WorkflowTemplates, work ConfigMaps, and
+// CronWorkflows for an OctobaConfig.
 func RenderResources(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) (*Resources, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("render OctobaConfig resources: config is nil")
@@ -64,11 +65,21 @@ func RenderResources(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) (*Re
 	}
 
 	resources := &Resources{}
+	if err := renderTriggers(cfg, cluster, resources); err != nil {
+		return nil, err
+	}
+	if err := renderSchedules(cfg, cluster, resources); err != nil {
+		return nil, err
+	}
+	return resources, nil
+}
+
+func renderTriggers(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig, resources *Resources) error {
 	for index := range cfg.Spec.Triggers {
 		workflow := &cfg.Spec.Triggers[index]
-		template, err := renderWorkflowTemplate(cfg, workflow, cluster)
+		template, err := renderWorkflowTemplate(cfg, workflow, cluster, false)
 		if err != nil {
-			return nil, fmt.Errorf("workflow %q: %w", workflow.Name, err)
+			return fmt.Errorf("workflow %q: %w", workflow.Name, err)
 		}
 		resources.WorkflowTemplates = append(resources.WorkflowTemplates, template)
 		resources.WorkConfigMaps = append(
@@ -76,11 +87,28 @@ func RenderResources(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) (*Re
 			renderWorkConfigMap(cfg, workflow),
 		)
 	}
-	return resources, nil
+	return nil
 }
 
-// RenderWorkflowResources renders the WorkflowTemplates and work ConfigMaps
-// for an OctobaConfig.
+func renderSchedules(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig, resources *Resources) error {
+	for index := range cfg.Spec.Schedule {
+		workflow := &cfg.Spec.Schedule[index]
+		template, err := renderWorkflowTemplate(cfg, workflow, cluster, true)
+		if err != nil {
+			return fmt.Errorf("schedule %q: %w", workflow.Name, err)
+		}
+		resources.WorkflowTemplates = append(resources.WorkflowTemplates, template)
+		resources.WorkConfigMaps = append(
+			resources.WorkConfigMaps,
+			renderWorkConfigMap(cfg, workflow),
+		)
+		resources.CronWorkflows = append(resources.CronWorkflows, renderCronWorkflow(cfg, workflow))
+	}
+	return nil
+}
+
+// RenderWorkflowResources renders the WorkflowTemplates, work ConfigMaps, and
+// CronWorkflows for an OctobaConfig.
 func RenderWorkflowResources(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) (*Resources, error) {
 	return RenderResources(cfg, cluster)
 }
@@ -89,6 +117,7 @@ func renderWorkflowTemplate(
 	cfg *apply.OctobaConfig,
 	workflow *apply.OctobaWorkflow,
 	cluster *apply.ClusterConfig,
+	schedule bool,
 ) (*apply.WorkflowTemplate, error) {
 	if workflow == nil {
 		return nil, fmt.Errorf("workflow is nil")
@@ -106,6 +135,12 @@ func renderWorkflowTemplate(
 	mounts := workflowSecretMounts(secrets)
 	git := len(cfg.Spec.Repos) > 0
 	image := workflowImage(cfg, workflow)
+	parameters := workParameters()
+	arguments := workArguments()
+	if schedule {
+		parameters = scheduleParameters()
+		arguments = scheduleArguments()
+	}
 
 	template := &apply.WorkflowTemplate{
 		TypeMeta: metav1.TypeMeta{
@@ -120,7 +155,7 @@ func renderWorkflowTemplate(
 			OwnerReferences: []metav1.OwnerReference{ownerReference(cfg)},
 		},
 		Spec: apply.WorkflowTemplateSpec{
-			Arguments:       &apply.Arguments{Parameters: workParameters()},
+			Arguments:       &apply.Arguments{Parameters: parameters},
 			Entrypoint:      "main",
 			Synchronization: workflowSynchronization(workflow),
 			TTLStrategy: &apply.TTLStrategy{
@@ -128,7 +163,7 @@ func renderWorkflowTemplate(
 			},
 			Templates: []apply.Template{{
 				Name:   "main",
-				Inputs: apply.Inputs{Parameters: workParameters()},
+				Inputs: apply.Inputs{Parameters: parameters},
 				RetryStrategy: &apply.RetryStrategy{
 					Limit:       retryLimit(workflow.DeadLetter),
 					RetryPolicy: "OnFailure",
@@ -140,6 +175,7 @@ func renderWorkflowTemplate(
 					git,
 					mounts,
 					cfg.Spec.OpenCodeSecret,
+					arguments,
 				),
 				Volumes: workVolumes(workflow.Name+"-work", git, mounts, cfg.Spec.OpenCodeSecret),
 			}},
@@ -164,6 +200,7 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 		Out:        workflow.Out,
 		DeadLetter: workflow.DeadLetter,
 		Attempts:   attempts,
+		Cron:       workflow.Cron,
 	})
 
 	return &corev1.ConfigMap{
@@ -175,6 +212,37 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 			OwnerReferences: []metav1.OwnerReference{ownerReference(cfg)},
 		},
 		Data: map[string]string{apply.WorkConfigMapKey: string(data)},
+	}
+}
+
+func renderCronWorkflow(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) *apply.CronWorkflow {
+	labels := ResourceLabels(cfg)
+	labels[apply.ComponentLabel] = apply.ScheduleComponent
+
+	return &apply.CronWorkflow{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: apply.CronWorkflowAPIVersion,
+			Kind:       apply.CronWorkflowKind,
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            workflow.Name,
+			Namespace:       cfg.Namespace,
+			Labels:          labels,
+			Annotations:     ResourceAnnotations(cfg),
+			OwnerReferences: []metav1.OwnerReference{ownerReference(cfg)},
+		},
+		Spec: apply.CronWorkflowSpec{
+			Schedules:         []string{workflow.Cron},
+			Timezone:          apply.CronWorkflowTimezone,
+			ConcurrencyPolicy: apply.CronWorkflowConcurrencyPolicy,
+			WorkflowSpec: apply.CronWorkflowWorkflowSpec{
+				WorkflowTemplateRef: &apply.WorkflowTemplateRef{Name: workflow.Name},
+				Arguments: &apply.Arguments{Parameters: []apply.Parameter{
+					{Name: "namespace", Value: cfg.Namespace},
+					{Name: "name", Value: workflow.Name},
+				}},
+			},
+		},
 	}
 }
 
@@ -196,6 +264,7 @@ func workContainer(
 	git bool,
 	secrets []workflowSecretMount,
 	openCodeSecret string,
+	arguments []string,
 ) *corev1.Container {
 	mounts := []corev1.VolumeMount{
 		{Name: "work", MountPath: "/etc/octoba/work.yaml", SubPath: apply.WorkConfigMapKey, ReadOnly: true},
@@ -228,7 +297,7 @@ func workContainer(
 		Name:         "main",
 		Image:        image,
 		Command:      []string{"octoba", "work"},
-		Args:         workArguments(),
+		Args:         arguments,
 		Env:          workEnvironment(cluster),
 		VolumeMounts: mounts,
 	}
@@ -318,6 +387,22 @@ func workArguments() []string {
 		"{{inputs.parameters.epoch}}",
 		"{{inputs.parameters.sequence}}",
 		"{{inputs.parameters.subject}}",
+		"{{inputs.parameters.namespace}}",
+		"{{inputs.parameters.name}}",
+		"{{retries}}",
+	}
+}
+
+func scheduleParameters() []apply.Parameter {
+	return []apply.Parameter{
+		{Name: "namespace"},
+		{Name: "name"},
+	}
+}
+
+func scheduleArguments() []string {
+	return []string{
+		"{{workflow.name}}",
 		"{{inputs.parameters.namespace}}",
 		"{{inputs.parameters.name}}",
 		"{{retries}}",

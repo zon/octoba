@@ -131,6 +131,13 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	if err != nil {
 		return err
 	}
+	if len(rendered.CronWorkflows) > 0 {
+		cronWorkflows, err := r.listCronWorkflows(ctx, cfg.Namespace)
+		if err != nil {
+			return err
+		}
+		existing.CronWorkflows = append(existing.CronWorkflows, cronWorkflows...)
+	}
 	plan, err := BuildPlan(cfg, rendered, existing)
 	if err != nil {
 		return err
@@ -141,6 +148,18 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	return r.reconcileConsumer(ctx, cfg, previous, stream)
 }
 
+type cronWorkflowLister interface {
+	ListCronWorkflows(ctx context.Context, namespaces []string) ([]*apply.CronWorkflow, error)
+}
+
+func (r *Reconciler) listCronWorkflows(ctx context.Context, namespace string) ([]*apply.CronWorkflow, error) {
+	lister, ok := r.Resources.(cronWorkflowLister)
+	if !ok {
+		return nil, nil
+	}
+	return lister.ListCronWorkflows(ctx, []string{namespace})
+}
+
 func (r *Reconciler) updateStatus(ctx context.Context, cfg *apply.OctobaConfig) error {
 	if cfg.Namespace == "" || r.Status == nil {
 		return nil
@@ -149,7 +168,7 @@ func (r *Reconciler) updateStatus(ctx context.Context, cfg *apply.OctobaConfig) 
 }
 
 func reconciledMessage(cfg *apply.OctobaConfig) string {
-	count := len(cfg.Spec.Triggers)
+	count := len(cfg.Spec.Triggers) + len(cfg.Spec.Schedule)
 	if count == 1 {
 		return "Applied 1 workflow"
 	}
@@ -261,7 +280,7 @@ func desiredResources(rendered *Resources) ([]apply.Resource, error) {
 		return nil, fmt.Errorf("build controller plan: rendered resources are nil")
 	}
 
-	resources := make([]apply.Resource, 0, len(rendered.WorkflowTemplates)+len(rendered.WorkConfigMaps))
+	resources := make([]apply.Resource, 0, len(rendered.WorkflowTemplates)+len(rendered.WorkConfigMaps)+len(rendered.CronWorkflows))
 	for _, template := range rendered.WorkflowTemplates {
 		if template == nil {
 			return nil, fmt.Errorf("build controller plan: WorkflowTemplate is nil")
@@ -274,6 +293,20 @@ func desiredResources(rendered *Resources) ([]apply.Resource, error) {
 			Labels:      template.Labels,
 			Annotations: template.Annotations,
 			Object:      template,
+		})
+	}
+	for _, cronWorkflow := range rendered.CronWorkflows {
+		if cronWorkflow == nil {
+			return nil, fmt.Errorf("build controller plan: CronWorkflow is nil")
+		}
+		resources = append(resources, apply.Resource{
+			APIVersion:  apply.CronWorkflowAPIVersion,
+			Kind:        apply.CronWorkflowKind,
+			Namespace:   cronWorkflow.Namespace,
+			Name:        cronWorkflow.Name,
+			Labels:      cronWorkflow.Labels,
+			Annotations: cronWorkflow.Annotations,
+			Object:      cronWorkflow,
 		})
 	}
 	for _, configMap := range rendered.WorkConfigMaps {
@@ -294,7 +327,7 @@ func desiredResources(rendered *Resources) ([]apply.Resource, error) {
 }
 
 func existingIndex(existing apply.ExistingResources) map[resourceKey]apply.Resource {
-	index := make(map[resourceKey]apply.Resource, len(existing.WorkflowTemplates)+len(existing.ConfigMaps))
+	index := make(map[resourceKey]apply.Resource, len(existing.WorkflowTemplates)+len(existing.CronWorkflows)+len(existing.ConfigMaps))
 	for _, template := range existing.WorkflowTemplates {
 		if template == nil {
 			continue
@@ -307,6 +340,21 @@ func existingIndex(existing apply.ExistingResources) map[resourceKey]apply.Resou
 			Labels:      template.Labels,
 			Annotations: template.Annotations,
 			Object:      template,
+		}
+		index[keyFor(resource)] = resource
+	}
+	for _, cronWorkflow := range existing.CronWorkflows {
+		if cronWorkflow == nil {
+			continue
+		}
+		resource := apply.Resource{
+			APIVersion:  apply.CronWorkflowAPIVersion,
+			Kind:        apply.CronWorkflowKind,
+			Namespace:   cronWorkflow.Namespace,
+			Name:        cronWorkflow.Name,
+			Labels:      cronWorkflow.Labels,
+			Annotations: cronWorkflow.Annotations,
+			Object:      cronWorkflow,
 		}
 		index[keyFor(resource)] = resource
 	}
@@ -351,7 +399,7 @@ func prunable(cfg *apply.OctobaConfig, resource apply.Resource) bool {
 		return false
 	}
 	switch resource.Kind {
-	case apply.WorkflowTemplateKind:
+	case apply.WorkflowTemplateKind, apply.CronWorkflowKind:
 		return true
 	case apply.ConfigMapKind:
 		return resource.Labels[apply.ComponentLabel] == apply.WorkComponent

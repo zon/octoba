@@ -137,6 +137,7 @@ type WorkConfig struct {
 	Out        []config.Output    `yaml:"out,omitempty"`
 	DeadLetter *config.DeadLetter `yaml:"deadLetter,omitempty"`
 	Attempts   int                `yaml:"attempts"`
+	Cron       string             `yaml:"cron,omitempty"`
 }
 
 // WorkflowResources are the resources apply renders for one config file.

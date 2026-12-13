@@ -111,6 +111,136 @@ func TestRenderResourcesBuildsTemplatesAndWorkConfigMaps(t *testing.T) {
 	}
 }
 
+func TestRenderResourcesBuildsScheduleResources(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+		Name:       "weekday-report",
+		Cron:       "0 9 * * 1-5",
+		Command:    []string{"./report.sh"},
+		Args:       []string{"daily"},
+		DeadLetter: &config.DeadLetter{Subject: "orders.failed", Attempts: 3},
+		Out:        []config.Output{{Subject: "orders.done"}},
+	}}
+
+	rendered, err := RenderResources(cfg, testCluster())
+	if err != nil {
+		t.Fatalf("RenderResources() error = %v", err)
+	}
+	if len(rendered.WorkflowTemplates) != 3 {
+		t.Fatalf("WorkflowTemplates = %d, want 3", len(rendered.WorkflowTemplates))
+	}
+	if len(rendered.WorkConfigMaps) != 3 {
+		t.Fatalf("Work ConfigMaps = %d, want 3", len(rendered.WorkConfigMaps))
+	}
+	if len(rendered.CronWorkflows) != 1 {
+		t.Fatalf("CronWorkflows = %d, want 1", len(rendered.CronWorkflows))
+	}
+
+	template := findWorkflowTemplate(t, rendered, "weekday-report")
+	if template.Namespace != "orders" {
+		t.Errorf("schedule template namespace = %q, want orders", template.Namespace)
+	}
+	assertLabels(t, template.Labels)
+	assertAnnotations(t, template.Annotations)
+	assertOwnerReference(t, template.OwnerReferences, cfg)
+	if got := parameterNames(template.Spec.Arguments.Parameters); !equalStrings(got, []string{"namespace", "name"}) {
+		t.Errorf("schedule template arguments = %v, want [namespace name]", got)
+	}
+	if got := parameterNames(template.Spec.Templates[0].Inputs.Parameters); !equalStrings(got, []string{"namespace", "name"}) {
+		t.Errorf("schedule template inputs = %v, want [namespace name]", got)
+	}
+	wantArgs := []string{
+		"{{workflow.name}}",
+		"{{inputs.parameters.namespace}}",
+		"{{inputs.parameters.name}}",
+		"{{retries}}",
+	}
+	if got := template.Spec.Templates[0].Container.Args; !equalStrings(got, wantArgs) {
+		t.Errorf("schedule work args = %v, want %v", got, wantArgs)
+	}
+
+	work := findWorkConfigMap(t, rendered, "weekday-report-work")
+	if work.Labels[apply.ComponentLabel] != apply.WorkComponent {
+		t.Errorf("schedule work component = %q, want %q", work.Labels[apply.ComponentLabel], apply.WorkComponent)
+	}
+	assertOwnerReference(t, work.OwnerReferences, cfg)
+	workConfig := readWorkConfig(t, work)
+	if workConfig.Cron != "0 9 * * 1-5" {
+		t.Errorf("schedule work cron = %q, want 0 9 * * 1-5", workConfig.Cron)
+	}
+	if !equalStrings(workConfig.Command, []string{"./report.sh"}) {
+		t.Errorf("schedule work command = %v", workConfig.Command)
+	}
+	if !equalStrings(workConfig.Args, []string{"daily"}) {
+		t.Errorf("schedule work args = %v", workConfig.Args)
+	}
+	if workConfig.Attempts != 3 {
+		t.Errorf("schedule work attempts = %d, want 3", workConfig.Attempts)
+	}
+	if len(workConfig.Out) != 1 || workConfig.Out[0].Subject != "orders.done" {
+		t.Errorf("schedule work outputs = %+v", workConfig.Out)
+	}
+
+	cronWorkflow := rendered.CronWorkflows[0]
+	if cronWorkflow.Name != "weekday-report" || cronWorkflow.Namespace != "orders" {
+		t.Errorf("CronWorkflow = %s/%s, want orders/weekday-report", cronWorkflow.Namespace, cronWorkflow.Name)
+	}
+	if cronWorkflow.Labels[apply.ComponentLabel] != apply.ScheduleComponent {
+		t.Errorf("CronWorkflow component = %q, want %q", cronWorkflow.Labels[apply.ComponentLabel], apply.ScheduleComponent)
+	}
+	assertLabels(t, cronWorkflow.Labels)
+	assertAnnotations(t, cronWorkflow.Annotations)
+	assertOwnerReference(t, cronWorkflow.OwnerReferences, cfg)
+	if !equalStrings(cronWorkflow.Spec.Schedules, []string{"0 9 * * 1-5"}) {
+		t.Errorf("CronWorkflow schedules = %v", cronWorkflow.Spec.Schedules)
+	}
+	if cronWorkflow.Spec.Timezone != "UTC" {
+		t.Errorf("CronWorkflow timezone = %q, want UTC", cronWorkflow.Spec.Timezone)
+	}
+	if cronWorkflow.Spec.ConcurrencyPolicy != "Forbid" {
+		t.Errorf("CronWorkflow concurrencyPolicy = %q, want Forbid", cronWorkflow.Spec.ConcurrencyPolicy)
+	}
+	if cronWorkflow.Spec.WorkflowSpec.WorkflowTemplateRef == nil ||
+		cronWorkflow.Spec.WorkflowSpec.WorkflowTemplateRef.Name != "weekday-report" {
+		t.Errorf("CronWorkflow template ref = %+v", cronWorkflow.Spec.WorkflowSpec.WorkflowTemplateRef)
+	}
+	parameters := cronWorkflow.Spec.WorkflowSpec.Arguments.Parameters
+	if len(parameters) != 2 {
+		t.Fatalf("CronWorkflow arguments = %+v, want namespace and name", parameters)
+	}
+	if parameters[0].Name != "namespace" || parameters[0].Value != "orders" {
+		t.Errorf("CronWorkflow namespace argument = %+v", parameters[0])
+	}
+	if parameters[1].Name != "name" || parameters[1].Value != "weekday-report" {
+		t.Errorf("CronWorkflow name argument = %+v", parameters[1])
+	}
+}
+
+func TestRenderResourcesBuildsScheduleWithoutTriggers(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+		Name:    "weekday-report",
+		Cron:    "0 9 * * 1-5",
+		Command: []string{"run"},
+	}}
+
+	rendered, err := RenderResources(cfg, testCluster())
+	if err != nil {
+		t.Fatalf("RenderResources() error = %v", err)
+	}
+	if len(rendered.WorkflowTemplates) != 1 ||
+		len(rendered.WorkConfigMaps) != 1 ||
+		len(rendered.CronWorkflows) != 1 {
+		t.Errorf(
+			"resources = %d templates, %d ConfigMaps, %d CronWorkflows, want 1 each",
+			len(rendered.WorkflowTemplates),
+			len(rendered.WorkConfigMaps),
+			len(rendered.CronWorkflows),
+		)
+	}
+}
+
 func TestRenderResourcesUsesRootDefaults(t *testing.T) {
 	cfg := testConfig()
 	cfg.Spec.Triggers = []apply.OctobaWorkflow{{
@@ -307,6 +437,36 @@ func readWorkConfig(t *testing.T, configMap *corev1.ConfigMap) apply.WorkConfig 
 		t.Fatalf("parse work ConfigMap %q: %v", configMap.Name, err)
 	}
 	return work
+}
+
+func findWorkflowTemplate(t *testing.T, rendered *Resources, name string) *apply.WorkflowTemplate {
+	t.Helper()
+	for _, template := range rendered.WorkflowTemplates {
+		if template.Name == name {
+			return template
+		}
+	}
+	t.Fatalf("WorkflowTemplate %q not found", name)
+	return nil
+}
+
+func findWorkConfigMap(t *testing.T, rendered *Resources, name string) *corev1.ConfigMap {
+	t.Helper()
+	for _, configMap := range rendered.WorkConfigMaps {
+		if configMap.Name == name {
+			return configMap
+		}
+	}
+	t.Fatalf("work ConfigMap %q not found", name)
+	return nil
+}
+
+func parameterNames(parameters []apply.Parameter) []string {
+	names := make([]string, 0, len(parameters))
+	for _, parameter := range parameters {
+		names = append(names, parameter.Name)
+	}
+	return names
 }
 
 func repoURIs(repos []config.Repo) []string {

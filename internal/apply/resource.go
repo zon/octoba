@@ -7,6 +7,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -15,11 +16,18 @@ import (
 	"k8s.io/client-go/kubernetes"
 )
 
-var workflowTemplateResource = schema.GroupVersionResource{
-	Group:    "argoproj.io",
-	Version:  "v1alpha1",
-	Resource: "workflowtemplates",
-}
+var (
+	workflowTemplateResource = schema.GroupVersionResource{
+		Group:    "argoproj.io",
+		Version:  "v1alpha1",
+		Resource: "workflowtemplates",
+	}
+	cronWorkflowResource = schema.GroupVersionResource{
+		Group:    "argoproj.io",
+		Version:  "v1alpha1",
+		Resource: "cronworkflows",
+	}
+)
 
 // ResourceStore reads the cluster resources apply plans against and writes
 // the resources in an apply plan.
@@ -81,11 +89,28 @@ func (s *KubernetesResourceStore) ListExisting(ctx context.Context, namespaces [
 	return existing, nil
 }
 
+// ListCronWorkflows returns the CronWorkflows in the namespaces. The controller
+// calls it only when a config holds a schedule, so a trigger-only cluster needs
+// no CronWorkflow CRD.
+func (s *KubernetesResourceStore) ListCronWorkflows(ctx context.Context, namespaces []string) ([]*CronWorkflow, error) {
+	var cronWorkflows []*CronWorkflow
+	for _, namespace := range namespaces {
+		found, err := s.listCronWorkflows(ctx, namespace)
+		if err != nil {
+			return nil, err
+		}
+		cronWorkflows = append(cronWorkflows, found...)
+	}
+	return cronWorkflows, nil
+}
+
 // Create creates one resource in the cluster.
 func (s *KubernetesResourceStore) Create(ctx context.Context, resource Resource) error {
 	switch object := resource.Object.(type) {
 	case *WorkflowTemplate:
 		return s.createWorkflowTemplate(ctx, object)
+	case *CronWorkflow:
+		return s.createCronWorkflow(ctx, object)
 	case *corev1.ConfigMap:
 		_, err := s.Client.CoreV1().ConfigMaps(resource.Namespace).Create(ctx, object, metav1.CreateOptions{})
 		return wrapResourceError("create", resource, err)
@@ -105,6 +130,8 @@ func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource)
 	switch object := resource.Object.(type) {
 	case *WorkflowTemplate:
 		return s.updateWorkflowTemplate(ctx, object)
+	case *CronWorkflow:
+		return s.updateCronWorkflow(ctx, object)
 	case *corev1.ConfigMap:
 		current, err := s.Client.CoreV1().ConfigMaps(resource.Namespace).Get(ctx, resource.Name, metav1.GetOptions{})
 		if err != nil {
@@ -142,6 +169,8 @@ func (s *KubernetesResourceStore) Delete(ctx context.Context, resource Resource)
 	switch resource.Object.(type) {
 	case *WorkflowTemplate:
 		return s.deleteWorkflowTemplate(ctx, resource)
+	case *CronWorkflow:
+		return s.deleteCronWorkflow(ctx, resource)
 	case *corev1.ConfigMap:
 		err := s.Client.CoreV1().ConfigMaps(resource.Namespace).Delete(ctx, resource.Name, metav1.DeleteOptions{})
 		if apierrors.IsNotFound(err) {
@@ -184,6 +213,30 @@ func (s *KubernetesResourceStore) listWorkflowTemplates(ctx context.Context, nam
 		templates = append(templates, template)
 	}
 	return templates, nil
+}
+
+func (s *KubernetesResourceStore) listCronWorkflows(ctx context.Context, namespace string) ([]*CronWorkflow, error) {
+	if s.Dynamic == nil {
+		return nil, fmt.Errorf("list CronWorkflows in namespace %q: dynamic client is nil", namespace)
+	}
+
+	list, err := s.Dynamic.Resource(cronWorkflowResource).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list CronWorkflows in namespace %q: %w", namespace, err)
+	}
+
+	cronWorkflows := make([]*CronWorkflow, 0, len(list.Items))
+	for index := range list.Items {
+		cronWorkflow := &CronWorkflow{}
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(list.Items[index].Object, cronWorkflow); err != nil {
+			return nil, fmt.Errorf("decode CronWorkflow %q in namespace %q: %w", list.Items[index].GetName(), namespace, err)
+		}
+		cronWorkflows = append(cronWorkflows, cronWorkflow)
+	}
+	return cronWorkflows, nil
 }
 
 func (s *KubernetesResourceStore) createWorkflowTemplate(ctx context.Context, template *WorkflowTemplate) error {
@@ -229,6 +282,72 @@ func (s *KubernetesResourceStore) deleteWorkflowTemplate(ctx context.Context, re
 		return nil
 	}
 	return wrapResourceError("delete", resource, err)
+}
+
+func (s *KubernetesResourceStore) createCronWorkflow(ctx context.Context, cronWorkflow *CronWorkflow) error {
+	if s.Dynamic == nil {
+		return fmt.Errorf("create CronWorkflow %q: dynamic client is nil", cronWorkflow.Name)
+	}
+
+	object, err := cronWorkflowObject(cronWorkflow)
+	if err != nil {
+		return err
+	}
+	_, err = s.Dynamic.Resource(cronWorkflowResource).Namespace(cronWorkflow.Namespace).Create(ctx, object, metav1.CreateOptions{})
+	return wrapResourceError("create", cronWorkflowResourceObject(cronWorkflow), err)
+}
+
+func (s *KubernetesResourceStore) updateCronWorkflow(ctx context.Context, cronWorkflow *CronWorkflow) error {
+	if s.Dynamic == nil {
+		return fmt.Errorf("update CronWorkflow %q: dynamic client is nil", cronWorkflow.Name)
+	}
+
+	current, err := s.Dynamic.Resource(cronWorkflowResource).Namespace(cronWorkflow.Namespace).Get(ctx, cronWorkflow.Name, metav1.GetOptions{})
+	if err != nil {
+		return wrapResourceError("get", cronWorkflowResourceObject(cronWorkflow), err)
+	}
+
+	object, err := cronWorkflowObject(cronWorkflow)
+	if err != nil {
+		return err
+	}
+	object.SetResourceVersion(current.GetResourceVersion())
+
+	_, err = s.Dynamic.Resource(cronWorkflowResource).Namespace(cronWorkflow.Namespace).Update(ctx, object, metav1.UpdateOptions{})
+	return wrapResourceError("update", cronWorkflowResourceObject(cronWorkflow), err)
+}
+
+func (s *KubernetesResourceStore) deleteCronWorkflow(ctx context.Context, resource Resource) error {
+	if s.Dynamic == nil {
+		return fmt.Errorf("delete CronWorkflow %q: dynamic client is nil", resource.Name)
+	}
+
+	err := s.Dynamic.Resource(cronWorkflowResource).Namespace(resource.Namespace).Delete(ctx, resource.Name, metav1.DeleteOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	return wrapResourceError("delete", resource, err)
+}
+
+func cronWorkflowObject(cronWorkflow *CronWorkflow) (*unstructured.Unstructured, error) {
+	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cronWorkflow)
+	if err != nil {
+		return nil, fmt.Errorf("encode CronWorkflow %q: %w", cronWorkflow.Name, err)
+	}
+	unstructuredObject := &unstructured.Unstructured{Object: object}
+	unstructuredObject.SetAPIVersion(CronWorkflowAPIVersion)
+	unstructuredObject.SetKind(CronWorkflowKind)
+	return unstructuredObject, nil
+}
+
+func cronWorkflowResourceObject(cronWorkflow *CronWorkflow) Resource {
+	return Resource{
+		APIVersion: CronWorkflowAPIVersion,
+		Kind:       CronWorkflowKind,
+		Namespace:  cronWorkflow.Namespace,
+		Name:       cronWorkflow.Name,
+		Labels:     cronWorkflow.Labels,
+	}
 }
 
 func workflowTemplateObject(template *WorkflowTemplate) (*unstructured.Unstructured, error) {

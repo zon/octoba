@@ -74,6 +74,76 @@ func TestBuildPlanCreatesUpdatesAndPrunesGeneratedResources(t *testing.T) {
 	}
 }
 
+func TestBuildPlanCreatesUpdatesAndPrunesCronWorkflows(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+		Name:    "weekday-report",
+		Cron:    "0 9 * * 1-5",
+		Command: []string{"run"},
+	}}
+	rendered, err := RenderResources(cfg, testCluster())
+	if err != nil {
+		t.Fatalf("RenderResources() error = %v", err)
+	}
+
+	existing := apply.ExistingResources{
+		CronWorkflows: []*apply.CronWorkflow{
+			testOwnedCronWorkflow(cfg, "weekday-report", "0 8 * * *"),
+			testOwnedCronWorkflow(cfg, "orders-old-schedule", "0 7 * * *"),
+		},
+	}
+
+	plan, err := BuildPlan(cfg, rendered, existing)
+	if err != nil {
+		t.Fatalf("BuildPlan() error = %v", err)
+	}
+
+	want := map[string]Action{
+		"CronWorkflow/weekday-report":      ActionUpdate,
+		"CronWorkflow/orders-old-schedule": ActionDelete,
+	}
+	got := make(map[string]Action)
+	for _, operation := range plan.Operations {
+		key := operation.Resource.Kind + "/" + operation.Resource.Name
+		if _, ok := want[key]; ok {
+			got[key] = operation.Action
+		}
+	}
+	for key, action := range want {
+		if got[key] != action {
+			t.Errorf("%s action = %q, want %q", key, got[key], action)
+		}
+	}
+}
+
+func TestReconcileCreatesCronWorkflow(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	if err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	found := false
+	for _, resource := range store.creates {
+		if resource.Kind != apply.CronWorkflowKind || resource.Name != "weekday-report" {
+			continue
+		}
+		found = true
+		cronWorkflow, ok := resource.Object.(*apply.CronWorkflow)
+		if !ok {
+			t.Fatalf("CronWorkflow object = %T", resource.Object)
+		}
+		if !equalStrings(cronWorkflow.Spec.Schedules, []string{"0 9 * * 1-5"}) {
+			t.Errorf("CronWorkflow schedules = %v", cronWorkflow.Spec.Schedules)
+		}
+	}
+	if !found {
+		t.Errorf("creates = %+v, want a CronWorkflow", store.creates)
+	}
+}
+
 func TestBuildPlanRejectsNameConflictBeforeChanges(t *testing.T) {
 	cfg := testConfig()
 	rendered, err := RenderResources(cfg, testCluster())
@@ -175,6 +245,21 @@ func testOwnedTemplate(cfg *apply.OctobaConfig, name, image string) *apply.Workf
 				Container: &corev1.Container{Image: image},
 			}},
 		},
+	}
+}
+
+func testOwnedCronWorkflow(cfg *apply.OctobaConfig, name, cron string) *apply.CronWorkflow {
+	labels := ResourceLabels(cfg)
+	labels[apply.ComponentLabel] = apply.ScheduleComponent
+	return &apply.CronWorkflow{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       cfg.Namespace,
+			Labels:          labels,
+			Annotations:     ResourceAnnotations(cfg),
+			OwnerReferences: []metav1.OwnerReference{ownerReference(cfg)},
+		},
+		Spec: apply.CronWorkflowSpec{Schedules: []string{cron}},
 	}
 }
 
