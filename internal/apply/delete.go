@@ -296,5 +296,9 @@ func (s *OctobaConfigStore) Delete(ctx context.Context, namespace, name string) 
 	if s.Dynamic == nil {
 		return fmt.Errorf("delete OctobaConfig %q in namespace %q: dynamic client is nil", name, namespace)
 	}
-	return s.Dynamic.Resource(octobaConfigResource).Namespace(namespace).Delete(ctx, name, metav1.DeleteOptions{})
+	return s.Dynamic.Resource(octobaConfigResource).Namespace(namespace).Delete(
+		ctx,
+		name,
+		backgroundDeleteOptions(),
+	)
 }

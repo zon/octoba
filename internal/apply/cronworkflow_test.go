@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestKubernetesResourceStoreHandlesCronWorkflows(t *testing.T) {
@@ -68,4 +69,22 @@ func TestKubernetesResourceStoreHandlesCronWorkflows(t *testing.T) {
 	if len(list) != 0 {
 		t.Errorf("CronWorkflows after delete = %+v, want none", list)
 	}
+	assertBackgroundDelete(t, dynamicClient.Actions(), cronWorkflowResource.Resource)
+}
+
+func assertBackgroundDelete(t *testing.T, actions []ktesting.Action, resource string) {
+	t.Helper()
+	for _, action := range actions {
+		deleteAction, ok := action.(ktesting.DeleteAction)
+		if !ok || deleteAction.GetResource().Resource != resource {
+			continue
+		}
+		options := deleteAction.GetDeleteOptions()
+		if options.PropagationPolicy == nil ||
+			*options.PropagationPolicy != metav1.DeletePropagationBackground {
+			t.Errorf("%s delete propagation = %v, want Background", resource, options.PropagationPolicy)
+		}
+		return
+	}
+	t.Errorf("no %s delete action", resource)
 }

@@ -181,6 +181,60 @@ func TestReconcileDeletesCronWorkflowAfterScheduleIsRemoved(t *testing.T) {
 	}
 }
 
+func TestReconcileDeletesScheduleResourcesAndKeepsTriggerResources(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+		Name:    "weekday-report",
+		Cron:    "0 9 * * 1-5",
+		Command: []string{"run"},
+	}}
+	store := newLifecycleStore()
+	reconciler := testReconciler(store, testSecrets(cfg), &memoryStatus{})
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("first Reconcile() error = %v", err)
+	}
+	if _, ok := store.cronWorkflows["weekday-report"]; !ok {
+		t.Fatal("CronWorkflow was not created")
+	}
+	if _, ok := store.templates["weekday-report"]; !ok {
+		t.Fatal("schedule WorkflowTemplate was not created")
+	}
+	if _, ok := store.configMaps["weekday-report-work"]; !ok {
+		t.Fatal("schedule work ConfigMap was not created")
+	}
+
+	cfg.Spec.Schedule = nil
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
+	}
+
+	if _, ok := store.cronWorkflows["weekday-report"]; ok {
+		t.Error("CronWorkflow was not deleted after its schedule left the spec")
+	}
+	if _, ok := store.templates["weekday-report"]; ok {
+		t.Error("schedule WorkflowTemplate was not deleted after its schedule left the spec")
+	}
+	if _, ok := store.configMaps["weekday-report-work"]; ok {
+		t.Error("schedule work ConfigMap was not deleted after its schedule left the spec")
+	}
+	if !hasOperation(store.deletes, apply.CronWorkflowKind, "weekday-report") {
+		t.Errorf("deletes = %+v, want the CronWorkflow", store.deletes)
+	}
+	if _, ok := store.templates["orders-created"]; !ok {
+		t.Error("trigger WorkflowTemplate was deleted with the schedule")
+	}
+	if _, ok := store.configMaps["orders-created-work"]; !ok {
+		t.Error("trigger work ConfigMap was deleted with the schedule")
+	}
+	for _, operation := range store.deletes {
+		if operation.Name == "orders-created" || operation.Name == "orders-created-work" {
+			t.Errorf("deletes = %+v, want trigger resources kept", operation)
+		}
+	}
+}
+
 func TestReconcileRecreatesCronWorkflowDeletedOutsideOctoba(t *testing.T) {
 	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
 	store := newLifecycleStore()

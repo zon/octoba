@@ -322,11 +322,20 @@ func (s *KubernetesResourceStore) deleteCronWorkflow(ctx context.Context, resour
 		return fmt.Errorf("delete CronWorkflow %q: dynamic client is nil", resource.Name)
 	}
 
-	err := s.Dynamic.Resource(cronWorkflowResource).Namespace(resource.Namespace).Delete(ctx, resource.Name, metav1.DeleteOptions{})
+	err := s.Dynamic.Resource(cronWorkflowResource).Namespace(resource.Namespace).Delete(
+		ctx,
+		resource.Name,
+		backgroundDeleteOptions(),
+	)
 	if apierrors.IsNotFound(err) {
 		return nil
 	}
 	return wrapResourceError("delete", resource, err)
+}
+
+func backgroundDeleteOptions() metav1.DeleteOptions {
+	policy := metav1.DeletePropagationBackground
+	return metav1.DeleteOptions{PropagationPolicy: &policy}
 }
 
 func cronWorkflowObject(cronWorkflow *CronWorkflow) (*unstructured.Unstructured, error) {

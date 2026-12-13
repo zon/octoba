@@ -41,6 +41,18 @@ func TestWorkflowNameChangesWithEachInput(t *testing.T) {
 	}
 }
 
+func TestRenderWorkflowHasNoOwnerReference(t *testing.T) {
+	workflow := RenderWorkflow(Workflow{
+		Name:      "orders-created-abc12345",
+		Namespace: "orders",
+		Template:  "orders-created",
+	})
+
+	if references := workflow.GetOwnerReferences(); len(references) != 0 {
+		t.Errorf("owner references = %+v, want none so a trigger run survives config deletion", references)
+	}
+}
+
 func TestRenderWorkflowUsesTemplateAndParameters(t *testing.T) {
 	workflow := RenderWorkflow(Workflow{
 		Name:      "orders-created-abc12345",
