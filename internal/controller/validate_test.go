@@ -89,7 +89,7 @@ func TestReconcileReportsMissingSecrets(t *testing.T) {
 
 func TestReconcileReportsInvalidWorkflowNames(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows[1].Name = cfg.Spec.Workflows[0].Name
+	cfg.Spec.Triggers[1].Name = cfg.Spec.Triggers[0].Name
 	store := &memoryStore{}
 	status := &memoryStatus{}
 
@@ -105,7 +105,7 @@ func TestReconcileReportsInvalidWorkflowNames(t *testing.T) {
 
 func TestReconcileReportsInvalidRenderedResourceSize(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows[1].Args = []string{string(make([]byte, maxResourceBytes))}
+	cfg.Spec.Triggers[1].Args = []string{string(make([]byte, maxResourceBytes))}
 	store := &memoryStore{}
 	status := &memoryStatus{}
 

@@ -136,7 +136,7 @@ func TestReconcileReplacementKeepsUnchangedBacklogPosition(t *testing.T) {
 func TestReconcileChangedPatternStartsAtActivation(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)
-	cfg.Spec.Workflows[0].Subjects = []string{"orders.updated"}
+	cfg.Spec.Triggers[0].Subjects = []string{"orders.updated"}
 	stream := testConsumerStream(149, []string{"orders.created", "orders.manual"})
 	consumers := newFakeConsumerClient()
 	name := ConsumerName(cfg)
@@ -224,7 +224,7 @@ func TestReconcileMissingConsumerStatusStartsAtActivation(t *testing.T) {
 func TestReconcileWritesStatusBeforeReplacingConsumer(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)
-	cfg.Spec.Workflows[0].Subjects = []string{"orders.updated"}
+	cfg.Spec.Triggers[0].Subjects = []string{"orders.updated"}
 	stream := testConsumerStream(149, []string{"orders.created", "orders.manual"})
 	consumers := newFakeConsumerClient()
 	name := ConsumerName(cfg)
@@ -251,7 +251,7 @@ func TestReconcileWritesStatusBeforeReplacingConsumer(t *testing.T) {
 func TestReconcileReplacesConsumerWhenWorkflowSetChanges(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)
-	cfg.Spec.Workflows[0].Name = "orders-renamed"
+	cfg.Spec.Triggers[0].Name = "orders-renamed"
 	stream := testConsumerStream(149, []string{"orders.created", "orders.manual"})
 	consumers := newFakeConsumerClient()
 	name := ConsumerName(cfg)
@@ -487,8 +487,8 @@ func TestReconcileKeepsOldConsumerWhenFilterIsInvalid(t *testing.T) {
 
 func TestReconcileDeletesConsumerWithoutWorkflowPatterns(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows[0].Subjects = nil
-	cfg.Spec.Workflows[1].Subjects = nil
+	cfg.Spec.Triggers[0].Subjects = nil
+	cfg.Spec.Triggers[1].Subjects = nil
 	consumers := newFakeConsumerClient()
 	name := ConsumerName(cfg)
 	consumers.consumers[name] = &nats.ConsumerInfo{Name: name}
@@ -596,8 +596,8 @@ func TestStartSequence(t *testing.T) {
 
 func TestConfigFilters(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows[0].Subjects = []string{"orders.created", "orders.*"}
-	cfg.Spec.Workflows[1].Subjects = []string{"*.created", "orders.created"}
+	cfg.Spec.Triggers[0].Subjects = []string{"orders.created", "orders.*"}
+	cfg.Spec.Triggers[1].Subjects = []string{"*.created", "orders.created"}
 
 	got := ConfigFilters(cfg)
 	want := []string{"*.created", "orders.*"}
@@ -640,9 +640,9 @@ func testConsumerStream(lastSequence uint64, streamSubjects []string) *controlle
 }
 
 func matchingConsumerStatus(cfg *apply.OctobaConfig, epoch string, resume uint64) apply.OctobaConfigStatus {
-	patterns := make(subjects.Sequences, len(cfg.Spec.Workflows))
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
+	patterns := make(subjects.Sequences, len(cfg.Spec.Triggers))
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
 		patterns[workflow.Name] = make(map[string]uint64, len(workflow.Subjects))
 		for _, subject := range workflow.Subjects {
 			patterns[workflow.Name][subject] = resume

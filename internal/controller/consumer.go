@@ -40,9 +40,9 @@ func ConfigFilters(cfg *apply.OctobaConfig) []string {
 		return nil
 	}
 
-	patterns := make([]string, 0, len(cfg.Spec.Workflows))
-	for index := range cfg.Spec.Workflows {
-		patterns = append(patterns, cfg.Spec.Workflows[index].Subjects...)
+	patterns := make([]string, 0, len(cfg.Spec.Triggers))
+	for index := range cfg.Spec.Triggers {
+		patterns = append(patterns, cfg.Spec.Triggers[index].Subjects...)
 	}
 	return subjects.ReduceFilters(patterns)
 }

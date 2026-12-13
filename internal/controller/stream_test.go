@@ -112,7 +112,7 @@ func TestReconcileChangedPatternGetsNextSequenceAndSubjectsStay(t *testing.T) {
 		"orders-created": {"orders.created": 40},
 		"orders-manual":  {"orders.manual": 101},
 	}
-	cfg.Spec.Workflows[0].Subjects = []string{"orders.updated"}
+	cfg.Spec.Triggers[0].Subjects = []string{"orders.updated"}
 
 	reconciler := testReconciler(store, testSecrets(cfg), status)
 	reconciler.Stream = stream
@@ -216,13 +216,13 @@ func TestReconcileReportsStreamRejectedSubjectBeforeResourceChanges(t *testing.T
 
 func TestConfigStreamSubjects(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows[0].Subjects = []string{"orders.created", "orders.new"}
-	cfg.Spec.Workflows[0].Out = []apply.OctobaOutput{
+	cfg.Spec.Triggers[0].Subjects = []string{"orders.created", "orders.new"}
+	cfg.Spec.Triggers[0].Out = []apply.OctobaOutput{
 		{Subject: "orders.done"},
 		{Subject: "orders.reviewed"},
 	}
-	cfg.Spec.Workflows[1].Subjects = []string{"orders.manual", "orders.new"}
-	cfg.Spec.Workflows[1].DeadLetter = nil
+	cfg.Spec.Triggers[1].Subjects = []string{"orders.manual", "orders.new"}
+	cfg.Spec.Triggers[1].DeadLetter = nil
 	cfg.Spec.DeadLetter = nil
 
 	got := ConfigStreamSubjects(cfg)

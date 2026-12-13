@@ -64,8 +64,8 @@ func RenderResources(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) (*Re
 	}
 
 	resources := &Resources{}
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
 		template, err := renderWorkflowTemplate(cfg, workflow, cluster)
 		if err != nil {
 			return nil, fmt.Errorf("workflow %q: %w", workflow.Name, err)

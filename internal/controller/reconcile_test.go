@@ -147,7 +147,7 @@ func TestReconcileAllContinuesAfterOneConfigFails(t *testing.T) {
 	bad := testConfig()
 	bad.Name = "bad"
 	bad.Namespace = ""
-	bad.Spec.Workflows[0].TTL = "not-a-duration"
+	bad.Spec.Triggers[0].TTL = "not-a-duration"
 
 	store := &memoryStore{}
 	reconciler := &Reconciler{Resources: store, Cluster: testCluster()}

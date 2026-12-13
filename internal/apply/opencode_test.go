@@ -67,6 +67,20 @@ triggers:
 `,
 			want: []string{"anthropic"},
 		},
+		{
+			name: "schedule models are included",
+			contents: `
+triggers:
+  orders.created:
+    model: anthropic/claude-sonnet-5-5
+    prompt: review the order
+schedule:
+  "@hourly":
+    model: openai/gpt-5
+    prompt: summarize the orders
+`,
+			want: []string{"anthropic", "openai"},
+		},
 	}
 
 	for _, tt := range tests {

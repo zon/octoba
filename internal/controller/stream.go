@@ -22,8 +22,8 @@ func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 	}
 
 	seen := make(map[string]struct{})
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
 		for _, subject := range workflow.Subjects {
 			addStreamSubject(seen, subject)
 		}
@@ -83,9 +83,9 @@ func recordActivation(cfg *apply.OctobaConfig, info *nats.StreamInfo, registered
 		previous = nil
 	}
 
-	workflows := make(map[string][]string, len(cfg.Spec.Workflows))
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
+	workflows := make(map[string][]string, len(cfg.Spec.Triggers))
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
 		workflows[workflow.Name] = workflow.Subjects
 	}
 

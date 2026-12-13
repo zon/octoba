@@ -110,21 +110,21 @@ func validateNamespace(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) er
 }
 
 func validateSpec(cfg *apply.OctobaConfig) error {
-	if len(cfg.Spec.Workflows) == 0 {
-		return conditionError(ReasonInvalid, "spec.workflows: at least one workflow is required")
+	if len(cfg.Spec.Triggers) == 0 {
+		return conditionError(ReasonInvalid, "spec.triggers: at least one workflow is required")
 	}
 
-	names := make(map[string]int, len(cfg.Spec.Workflows))
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
-		field := fmt.Sprintf("spec.workflows[%d]", index)
+	names := make(map[string]int, len(cfg.Spec.Triggers))
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
+		field := fmt.Sprintf("spec.triggers[%d]", index)
 		if strings.TrimSpace(workflow.Name) == "" {
 			return conditionError(ReasonInvalid, "%s.name: required", field)
 		}
 		if previous, ok := names[workflow.Name]; ok {
 			return conditionError(
 				ReasonInvalid,
-				"%s.name: %q is already used by spec.workflows[%d]",
+				"%s.name: %q is already used by spec.triggers[%d]",
 				field,
 				workflow.Name,
 				previous,
@@ -145,8 +145,8 @@ func validateSecrets(ctx context.Context, cfg *apply.OctobaConfig, reader Secret
 	if err := validateGitSecret(ctx, cfg, reader); err != nil {
 		return err
 	}
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
 		for _, mount := range workflowSecrets(cfg, workflow) {
 			secret, err := requiredSecret(ctx, reader, cfg.Namespace, mount.Name, "workflow "+workflow.Name)
 			if err != nil {

@@ -113,7 +113,7 @@ func TestRenderResourcesBuildsTemplatesAndWorkConfigMaps(t *testing.T) {
 
 func TestRenderResourcesUsesRootDefaults(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows = []apply.OctobaWorkflow{{
+	cfg.Spec.Triggers = []apply.OctobaWorkflow{{
 		Name:     "orders-default",
 		Subjects: []string{"orders.default"},
 		Command:  []string{"run"},
@@ -154,7 +154,7 @@ func TestRenderResourcesDoesNotMountOpenCodeWithoutSecret(t *testing.T) {
 
 func TestRenderResourcesRejectsInvalidTTL(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows[0].TTL = "not-a-duration"
+	cfg.Spec.Triggers[0].TTL = "not-a-duration"
 
 	if _, err := RenderResources(cfg, testCluster()); err == nil {
 		t.Fatal("RenderResources() error = nil, want invalid TTL")
@@ -163,7 +163,7 @@ func TestRenderResourcesRejectsInvalidTTL(t *testing.T) {
 
 func TestRenderResourcesRequiresWorkflowName(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows[0].Name = ""
+	cfg.Spec.Triggers[0].Name = ""
 
 	if _, err := RenderResources(cfg, testCluster()); err == nil {
 		t.Fatal("RenderResources() error = nil, want missing name")
@@ -200,7 +200,7 @@ func testConfig() *apply.OctobaConfig {
 			OpenCodeSecret: "orders-opencode",
 			Secrets:        []config.Secret{{Name: "shared", DestDir: "/etc/octoba/secrets/shared"}},
 			Repos:          []config.Repo{{URI: "github.com/zon/orders", Dir: "orders", WorkingDir: true}},
-			Workflows: []apply.OctobaWorkflow{
+			Triggers: []apply.OctobaWorkflow{
 				{
 					Name:       "orders-created",
 					Subjects:   []string{"orders.created"},

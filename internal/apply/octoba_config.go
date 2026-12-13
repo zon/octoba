@@ -55,13 +55,15 @@ type OctobaConfigSpec struct {
 	OpenCodeSecret  string            `json:"openCodeSecret,omitempty" yaml:"openCodeSecret,omitempty"`
 	Secrets         []OctobaSecret    `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 	Repos           []OctobaRepo      `json:"repos,omitempty" yaml:"repos,omitempty"`
-	Workflows       []OctobaWorkflow  `json:"workflows" yaml:"workflows"`
+	Triggers        []OctobaTrigger   `json:"triggers,omitempty" yaml:"triggers,omitempty"`
+	Schedule        []OctobaSchedule  `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 }
 
-// OctobaWorkflow is one resolved workflow in an OctobaConfig.
+// OctobaWorkflow holds the workflow fields shared by triggers and schedules.
 type OctobaWorkflow struct {
 	Name       string            `json:"name" yaml:"name"`
-	Subjects   []string          `json:"subjects" yaml:"subjects"`
+	Subjects   []string          `json:"subjects,omitempty" yaml:"subjects,omitempty"`
+	Cron       string            `json:"cron,omitempty" yaml:"cron,omitempty"`
 	Prompt     string            `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 	Command    []string          `json:"command,omitempty" yaml:"command,omitempty"`
 	Args       []string          `json:"args,omitempty" yaml:"args,omitempty"`
@@ -73,6 +75,12 @@ type OctobaWorkflow struct {
 	Out        []OctobaOutput    `json:"out,omitempty" yaml:"out,omitempty"`
 	Secrets    []OctobaSecret    `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 }
+
+// OctobaTrigger is one resolved subject-triggered workflow.
+type OctobaTrigger = OctobaWorkflow
+
+// OctobaSchedule is one resolved cron-scheduled workflow.
+type OctobaSchedule = OctobaWorkflow
 
 // OctobaImage configures the container image a workflow uses.
 type OctobaImage = config.Image
@@ -133,7 +141,8 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 			OpenCodeSecret:  secret,
 			Secrets:         convertSecrets(cfg.Secrets),
 			Repos:           convertRepos(cfg.Repos),
-			Workflows:       convertWorkflows(cfg),
+			Triggers:        convertTriggers(cfg),
+			Schedule:        convertSchedules(cfg),
 		},
 	}, nil
 }
@@ -160,42 +169,76 @@ func configHasModel(cfg *config.Config) bool {
 		return true
 	}
 	for _, workflow := range cfg.Triggers {
-		if workflow != nil && (workflow.Model != "" || workflow.EffectiveModel != "") {
+		if workflowHasModel(workflow) {
+			return true
+		}
+	}
+	for _, workflow := range cfg.Schedule {
+		if workflowHasModel(workflow) {
 			return true
 		}
 	}
 	return false
 }
 
-func convertWorkflows(cfg *config.Config) []OctobaWorkflow {
+func workflowHasModel(workflow *config.Workflow) bool {
+	return workflow != nil && (workflow.Model != "" || workflow.EffectiveModel != "")
+}
+
+func convertTriggers(cfg *config.Config) []OctobaTrigger {
 	patterns := make([]string, 0, len(cfg.Triggers))
 	for pattern := range cfg.Triggers {
 		patterns = append(patterns, pattern)
 	}
 	sort.Strings(patterns)
 
-	workflows := make([]OctobaWorkflow, 0, len(patterns))
+	triggers := make([]OctobaTrigger, 0, len(patterns))
 	for _, pattern := range patterns {
 		workflow := cfg.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}
-		workflows = append(workflows, OctobaWorkflow{
-			Name:       workflow.Name,
-			Subjects:   convertSubjects(pattern, workflow.Subjects),
-			Prompt:     workflow.Prompt,
-			Command:    append([]string(nil), workflow.Command...),
-			Args:       append([]string(nil), workflow.Args...),
-			Image:      convertImage(workflow.Image),
-			Model:      workflow.Model,
-			DeadLetter: convertDeadLetter(workflow.DeadLetter),
-			TTL:        workflow.TTL,
-			Mutex:      convertMutex(workflow.Mutex),
-			Out:        convertOutputs(workflow.Out),
-			Secrets:    convertSecrets(workflow.Secrets),
-		})
+		trigger := convertWorkflow(workflow)
+		trigger.Subjects = convertSubjects(pattern, workflow.Subjects)
+		triggers = append(triggers, trigger)
 	}
-	return workflows
+	return triggers
+}
+
+func convertSchedules(cfg *config.Config) []OctobaSchedule {
+	expressions := make([]string, 0, len(cfg.Schedule))
+	for expression := range cfg.Schedule {
+		expressions = append(expressions, expression)
+	}
+	sort.Strings(expressions)
+
+	schedules := make([]OctobaSchedule, 0, len(expressions))
+	for _, expression := range expressions {
+		workflow := cfg.Schedule[expression]
+		if workflow == nil {
+			continue
+		}
+		schedule := convertWorkflow(workflow)
+		schedule.Cron = expression
+		schedules = append(schedules, schedule)
+	}
+	return schedules
+}
+
+func convertWorkflow(workflow *config.Workflow) OctobaWorkflow {
+	return OctobaWorkflow{
+		Name:       workflow.Name,
+		Prompt:     workflow.Prompt,
+		Command:    append([]string(nil), workflow.Command...),
+		Args:       append([]string(nil), workflow.Args...),
+		Image:      convertImage(workflow.Image),
+		Model:      workflow.Model,
+		DeadLetter: convertDeadLetter(workflow.DeadLetter),
+		TTL:        workflow.TTL,
+		Mutex:      convertMutex(workflow.Mutex),
+		Out:        convertOutputs(workflow.Out),
+		Secrets:    convertSecrets(workflow.Secrets),
+	}
 }
 
 func convertSubjects(pattern string, subjects []string) []string {

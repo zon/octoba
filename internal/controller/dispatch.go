@@ -69,8 +69,8 @@ func DispatchConfig(cfg *apply.OctobaConfig) dispatcher.Config {
 	}
 
 	config.Epoch = cfg.Status.Epoch
-	for index := range cfg.Spec.Workflows {
-		workflow := &cfg.Spec.Workflows[index]
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
 		patterns := copyPatterns(cfg.Status.Patterns[workflow.Name])
 		deadLetter := ""
 		if workflow.DeadLetter != nil {

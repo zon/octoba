@@ -63,8 +63,8 @@ func TestDispatchConfigUsesStatusPatternsAndWorkflowSettings(t *testing.T) {
 func TestDispatchMessageCreatesWorkflowForEachMatchingWorkflow(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
-	cfg.Spec.Workflows = append(
-		cfg.Spec.Workflows,
+	cfg.Spec.Triggers = append(
+		cfg.Spec.Triggers,
 		apply.OctobaWorkflow{Name: "orders-any", Subjects: []string{"orders.*"}},
 		apply.OctobaWorkflow{Name: "orders-late", Subjects: []string{"orders.created"}},
 	)
@@ -109,8 +109,8 @@ func TestDispatchMessageCreatesWorkflowForEachMatchingWorkflow(t *testing.T) {
 func TestDispatchMessageCreatesTemplateWorkflowWithParameters(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
-	cfg.Spec.Workflows = append(
-		cfg.Spec.Workflows,
+	cfg.Spec.Triggers = append(
+		cfg.Spec.Triggers,
 		apply.OctobaWorkflow{Name: "orders-any", Subjects: []string{"orders.*"}},
 	)
 	cfg.Status.Patterns = subjects.Sequences{
@@ -183,7 +183,7 @@ func TestDispatchMessageWorkflowNameFitsKubernetesLimit(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
 	configuredName := strings.Repeat("a", 63)
-	cfg.Spec.Workflows = []apply.OctobaWorkflow{{
+	cfg.Spec.Triggers = []apply.OctobaWorkflow{{
 		Name:     configuredName,
 		Subjects: []string{"orders.created"},
 	}}
@@ -449,7 +449,7 @@ func TestDispatchMessageAttemptsExhaustedPublishesDeadLetter(t *testing.T) {
 
 func TestDispatchMessageAttemptsExhaustedAbandonsWorkflowWithoutDeadLetter(t *testing.T) {
 	cfg := testConfig()
-	cfg.Spec.Workflows[0].DeadLetter = nil
+	cfg.Spec.Triggers[0].DeadLetter = nil
 	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
 	cfg.Status.Patterns = subjects.Sequences{
 		"orders-created": {"orders.created": 10},
@@ -513,8 +513,8 @@ func TestDispatchMessageTerminalResolutionHandlesEveryUnresolvedWorkflow(t *test
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := testConfig()
-			cfg.Spec.Workflows[1].Subjects = []string{"orders.created"}
-			cfg.Spec.Workflows[1].DeadLetter = nil
+			cfg.Spec.Triggers[1].Subjects = []string{"orders.created"}
+			cfg.Spec.Triggers[1].DeadLetter = nil
 			cfg.Status.Patterns = subjects.Sequences{
 				"orders-created": {"orders.created": 10},
 				"orders-manual":  {"orders.created": 10},
@@ -780,7 +780,7 @@ func TestDispatchServiceAcknowledgesMessageAfterEveryWorkflowResolves(t *testing
 	t.Cleanup(conn.Close)
 
 	cfg := testConfig()
-	cfg.Spec.Workflows[1].Subjects = []string{"orders.created"}
+	cfg.Spec.Triggers[1].Subjects = []string{"orders.created"}
 	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
 	cfg.Status.Patterns = subjects.Sequences{
 		"orders-created": {"orders.created": 10},
@@ -1709,7 +1709,7 @@ func TestReconcileReplacingConsumerStopsDispatch(t *testing.T) {
 	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
 	waitForLifecycleSubscriptions(t, messageStream, 1)
 
-	cfg.Spec.Workflows[0].Subjects = []string{"orders.updated"}
+	cfg.Spec.Triggers[0].Subjects = []string{"orders.updated"}
 	if err := reconciler.Reconcile(ctx, cfg); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
 	}

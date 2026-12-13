@@ -216,8 +216,8 @@ func TestApplyWritesOctobaConfigWithoutGeneratedResources(t *testing.T) {
 	if got := cfg.Annotations[apply.RepositoryAnnotation]; got != "github.com/zon/orders" {
 		t.Errorf("repository annotation = %q, want github.com/zon/orders", got)
 	}
-	if len(cfg.Spec.Workflows) != 1 || cfg.Spec.Workflows[0].Subjects[0] != "orders.created" {
-		t.Errorf("workflows = %+v, want the converted orders.created workflow", cfg.Spec.Workflows)
+	if len(cfg.Spec.Triggers) != 1 || cfg.Spec.Triggers[0].Subjects[0] != "orders.created" {
+		t.Errorf("triggers = %+v, want the converted orders.created trigger", cfg.Spec.Triggers)
 	}
 
 	configMaps, err := client.CoreV1().ConfigMaps("orders").List(context.Background(), metav1.ListOptions{})

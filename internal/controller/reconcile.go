@@ -145,7 +145,7 @@ func (r *Reconciler) updateStatus(ctx context.Context, cfg *apply.OctobaConfig) 
 }
 
 func reconciledMessage(cfg *apply.OctobaConfig) string {
-	count := len(cfg.Spec.Workflows)
+	count := len(cfg.Spec.Triggers)
 	if count == 1 {
 		return "Applied 1 workflow"
 	}

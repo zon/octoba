@@ -438,6 +438,22 @@ func sortedWorkflows(cfg *config.Config) []*config.Workflow {
 	return workflows
 }
 
+func sortedScheduleWorkflows(cfg *config.Config) []*config.Workflow {
+	expressions := make([]string, 0, len(cfg.Schedule))
+	for expression := range cfg.Schedule {
+		expressions = append(expressions, expression)
+	}
+	sort.Strings(expressions)
+
+	workflows := make([]*config.Workflow, 0, len(expressions))
+	for _, expression := range expressions {
+		if workflow := cfg.Schedule[expression]; workflow != nil {
+			workflows = append(workflows, workflow)
+		}
+	}
+	return workflows
+}
+
 func workParameters() []Parameter {
 	return []Parameter{
 		{Name: "stream"},
