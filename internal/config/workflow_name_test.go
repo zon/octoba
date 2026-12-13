@@ -90,13 +90,13 @@ func TestLoadDefaultsWorkflowName(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n")
 
-	set, err := Load(root)
+	set, err := Load(root, WithRepositoryIdentifier("zon-octoba-1a2b3c4d"))
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	if got := set.Configs[0].Triggers["orders.created"].Name; got != "config-orders-created" {
-		t.Errorf("workflow name = %q, want %q", got, "config-orders-created")
+	if got := set.Configs[0].Triggers["orders.created"].Name; got != "zon-octoba-1a2b3c4d-orders-created" {
+		t.Errorf("workflow name = %q, want %q", got, "zon-octoba-1a2b3c4d-orders-created")
 	}
 }
 
@@ -106,11 +106,11 @@ func TestLoadTruncatesLongDefaultWorkflowName(t *testing.T) {
 	patternB := strings.Repeat("b", 70) + "b"
 	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  "+patternA+": {command: [run]}\n  "+patternB+": {command: [run]}\n")
 
-	first, err := Load(root)
+	first, err := Load(root, WithRepositoryIdentifier("zon-octoba-1a2b3c4d"))
 	if err != nil {
 		t.Fatalf("first Load() error = %v", err)
 	}
-	second, err := Load(root)
+	second, err := Load(root, WithRepositoryIdentifier("zon-octoba-1a2b3c4d"))
 	if err != nil {
 		t.Fatalf("second Load() error = %v", err)
 	}

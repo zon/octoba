@@ -103,6 +103,9 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 	if cfg == nil {
 		return nil, fmt.Errorf("convert OctobaConfig: config is nil")
 	}
+	if err := cfg.ResolveNames(identity.Identifier); err != nil {
+		return nil, err
+	}
 
 	secret := ""
 	if len(openCodeSecret) > 0 {

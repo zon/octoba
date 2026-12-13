@@ -161,6 +161,9 @@ func RenderWorkflowResources(
 	if cluster == nil {
 		return nil, fmt.Errorf("render workflow resources: cluster config is nil")
 	}
+	if err := cfg.ResolveNames(identity.Identifier); err != nil {
+		return nil, err
+	}
 
 	resources := &WorkflowResources{}
 	openCode := hasEffectiveModel(cfg)

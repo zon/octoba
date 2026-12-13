@@ -147,7 +147,7 @@ triggers:
 		t.Errorf("second output = %#v, want the output object", orders.Out[1])
 	}
 
-	billing := octobaConfigWorkflow(t, got, "config-billing-paid")
+	billing := octobaConfigWorkflow(t, got, "zon-orders-1a2b3c4d-billing-paid")
 	if billing.Prompt != "summarize {{body.total}}" {
 		t.Errorf("prompt = %q, want the workflow prompt", billing.Prompt)
 	}
@@ -260,7 +260,7 @@ triggers:
 		t.Fatalf("ConvertConfig() error = %v", err)
 	}
 
-	workflow := octobaConfigWorkflow(t, got, "config-orders-created")
+	workflow := octobaConfigWorkflow(t, got, "zon-orders-1a2b3c4d-orders-created")
 	want := []string{"orders.created", "orders.shipped"}
 	if len(workflow.Subjects) != len(want) {
 		t.Fatalf("subjects = %v, want %v", workflow.Subjects, want)
@@ -288,7 +288,7 @@ triggers:
 		t.Fatalf("ConvertConfig() error = %v", err)
 	}
 
-	workflow := octobaConfigWorkflow(t, got, "config-orders-created")
+	workflow := octobaConfigWorkflow(t, got, "zon-orders-1a2b3c4d-orders-created")
 	if workflow.DeadLetter != nil {
 		t.Errorf("deadLetter = %#v, want it disabled", workflow.DeadLetter)
 	}
