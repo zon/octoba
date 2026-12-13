@@ -93,14 +93,15 @@ func (r *Reconciler) reconcileConsumer(
 	}
 
 	name := ConsumerName(cfg)
-	cfg.Status.Consumer = name
 	filters := ConfigFilters(cfg)
 	streamName := r.Cluster.NATS.Stream
 
 	if len(filters) == 0 {
+		cfg.Status.Consumer = ""
 		r.stopDispatch(cfg)
 		return r.deleteConsumer(streamName, name)
 	}
+	cfg.Status.Consumer = name
 
 	info, err := client.ConsumerInfo(streamName, name)
 	if err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {

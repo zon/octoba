@@ -242,6 +242,122 @@ func TestConfigStreamSubjects(t *testing.T) {
 	}
 }
 
+func TestConfigStreamSubjectsIncludesScheduleOutputsAndDeadLetters(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{
+		{
+			Name:       "weekday-report",
+			Cron:       "0 9 * * 1-5",
+			Command:    []string{"run"},
+			Out:        []apply.OctobaOutput{{Subject: "reports.done"}},
+			DeadLetter: &apply.OctobaDeadLetter{Subject: "reports.failed", Attempts: 3},
+		},
+		{
+			Name:       "hourly-audit",
+			Cron:       "@hourly",
+			Command:    []string{"run"},
+			Out:        []apply.OctobaOutput{{Subject: "reports.done"}, {Subject: "reports.audit"}},
+			DeadLetter: &apply.OctobaDeadLetter{Subject: "reports.failed", Attempts: 1},
+		},
+	}
+
+	got := ConfigStreamSubjects(cfg)
+	want := []string{"reports.audit", "reports.done", "reports.failed"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ConfigStreamSubjects() = %v, want %v", got, want)
+	}
+}
+
+func TestReconcileRegistersScheduleSubjectsWithoutTriggerPattern(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
+	cfg.Spec.Schedule[0].Out = []apply.OctobaOutput{{Subject: "reports.done"}}
+	cfg.Spec.Schedule[0].DeadLetter = &apply.OctobaDeadLetter{Subject: "reports.failed", Attempts: 3}
+	stream := testConsumerStream(100, nil)
+	consumers := newFakeConsumerClient()
+	name := ConsumerName(cfg)
+	consumers.consumers[name] = &nats.ConsumerInfo{Name: name}
+	reconciler, _, status := testConsumerReconciler(cfg, stream, consumers)
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	wantSubjects := []string{"reports.done", "reports.failed"}
+	if got := stream.info.Config.Subjects; !reflect.DeepEqual(got, wantSubjects) {
+		t.Errorf("stream subjects = %v, want %v", got, wantSubjects)
+	}
+	if got := status.last.Status.RegisteredSubjects; !reflect.DeepEqual(got, wantSubjects) {
+		t.Errorf("registeredSubjects = %v, want %v", got, wantSubjects)
+	}
+	if consumers.has(name) {
+		t.Errorf("consumer %q still exists, want no consumer for a schedule-only config", name)
+	}
+	if got := status.last.Status.Consumer; got != "" {
+		t.Errorf("status consumer = %q, want none for a schedule-only config", got)
+	}
+}
+
+func TestReconcileScheduleChangesKeepConsumer(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{
+		{
+			Name:       "weekday-report",
+			Cron:       "0 9 * * 1-5",
+			Command:    []string{"run"},
+			Out:        []apply.OctobaOutput{{Subject: "reports.done"}},
+			DeadLetter: &apply.OctobaDeadLetter{Subject: "reports.failed", Attempts: 3},
+		},
+	}
+	stream := testConsumerStream(100, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	reconciler, _, _ := testConsumerReconciler(cfg, stream, consumers)
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	name := ConsumerName(cfg)
+	adds := consumers.count("add " + name)
+	deletes := consumers.count("delete " + name)
+	if adds != 1 {
+		t.Fatalf("adds = %d, want the consumer created once", adds)
+	}
+
+	assertKept := func(step string) {
+		t.Helper()
+		if err := reconciler.Reconcile(ctx, cfg); err != nil {
+			t.Fatalf("%s: Reconcile() error = %v", step, err)
+		}
+		if got := consumers.count("add " + name); got != adds {
+			t.Errorf("%s: adds = %d, want %d", step, got, adds)
+		}
+		if got := consumers.count("delete " + name); got != deletes {
+			t.Errorf("%s: deletes = %d, want %d", step, got, deletes)
+		}
+	}
+
+	cfg.Spec.Schedule = append(cfg.Spec.Schedule, apply.OctobaWorkflow{
+		Name:       "hourly-audit",
+		Cron:       "@hourly",
+		Command:    []string{"run"},
+		Out:        []apply.OctobaOutput{{Subject: "reports.audit"}},
+		DeadLetter: &apply.OctobaDeadLetter{Subject: "reports.failed", Attempts: 3},
+	})
+	assertKept("added schedule")
+
+	cfg.Spec.Schedule[0].Cron = "0 10 * * 1-5"
+	cfg.Spec.Schedule[0].Out = []apply.OctobaOutput{{Subject: "reports.reviewed"}}
+	cfg.Spec.Schedule[0].DeadLetter = &apply.OctobaDeadLetter{Subject: "reports.dead", Attempts: 2}
+	assertKept("changed schedule")
+
+	cfg.Spec.Schedule = cfg.Spec.Schedule[:1]
+	assertKept("removed schedule")
+
+	cfg.Spec.Schedule = nil
+	assertKept("removed last schedule")
+}
+
 type controllerStream struct {
 	info       *nats.StreamInfo
 	updateErr  error

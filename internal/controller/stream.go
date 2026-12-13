@@ -14,8 +14,8 @@ import (
 const ReasonStreamRejectedSubject = "StreamRejectedSubject"
 
 // ConfigStreamSubjects returns every subject one config needs on the stream:
-// workflow patterns, output subjects, and dead-letter subjects. It returns them
-// once each in sorted order.
+// trigger patterns and the output and dead-letter subjects of every trigger and
+// schedule. It returns them once each in sorted order.
 func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 	if cfg == nil {
 		return nil
@@ -27,12 +27,10 @@ func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 		for _, subject := range workflow.Subjects {
 			addStreamSubject(seen, subject)
 		}
-		for _, output := range workflow.Out {
-			addStreamSubject(seen, output.Subject)
-		}
-		if workflow.DeadLetter != nil {
-			addStreamSubject(seen, workflow.DeadLetter.Subject)
-		}
+		addWorkflowStreamSubjects(seen, workflow)
+	}
+	for index := range cfg.Spec.Schedule {
+		addWorkflowStreamSubjects(seen, &cfg.Spec.Schedule[index])
 	}
 
 	required := make([]string, 0, len(seen))
@@ -41,6 +39,15 @@ func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 	}
 	sort.Strings(required)
 	return required
+}
+
+func addWorkflowStreamSubjects(seen map[string]struct{}, workflow *apply.OctobaWorkflow) {
+	for _, output := range workflow.Out {
+		addStreamSubject(seen, output.Subject)
+	}
+	if workflow.DeadLetter != nil {
+		addStreamSubject(seen, workflow.DeadLetter.Subject)
+	}
 }
 
 func (r *Reconciler) reconcileStream(ctx context.Context, cfg *apply.OctobaConfig) (*nats.StreamInfo, error) {
