@@ -8,7 +8,7 @@ import (
 func TestLoadResolvesWorkflowMutex(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     mutex: orders-deploy
@@ -19,7 +19,7 @@ workflows:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	mutex := set.Configs[0].Workflows["orders.created"].Mutex
+	mutex := set.Configs[0].Triggers["orders.created"].Mutex
 	if mutex == nil || *mutex != "orders-deploy" {
 		t.Errorf("mutex = %v, want orders-deploy", mutex)
 	}
@@ -28,7 +28,7 @@ workflows:
 func TestLoadDefaultsWorkflowMutexToNone(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -38,7 +38,7 @@ workflows:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	if mutex := set.Configs[0].Workflows["orders.created"].Mutex; mutex != nil {
+	if mutex := set.Configs[0].Triggers["orders.created"].Mutex; mutex != nil {
 		t.Errorf("mutex = %q, want none", *mutex)
 	}
 }
@@ -57,12 +57,12 @@ func TestLoadRejectsInvalidWorkflowMutex(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n    mutex: "+tt.value+"\n")
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n    mutex: "+tt.value+"\n")
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)
-			if configErr.Field != "workflows.orders.created.mutex" {
-				t.Errorf("error field = %q, want %q", configErr.Field, "workflows.orders.created.mutex")
+			if configErr.Field != "triggers.orders.created.mutex" {
+				t.Errorf("error field = %q, want %q", configErr.Field, "triggers.orders.created.mutex")
 			}
 		})
 	}

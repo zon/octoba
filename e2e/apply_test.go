@@ -178,7 +178,7 @@ image:
   repository: %s
   tag: %q
 model: %s
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]

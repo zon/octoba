@@ -420,15 +420,15 @@ func hasEffectiveModel(cfg *config.Config) bool {
 }
 
 func sortedWorkflows(cfg *config.Config) []*config.Workflow {
-	names := make([]string, 0, len(cfg.Workflows))
-	for pattern := range cfg.Workflows {
+	names := make([]string, 0, len(cfg.Triggers))
+	for pattern := range cfg.Triggers {
 		names = append(names, pattern)
 	}
 	sort.Strings(names)
 
 	workflows := make([]*config.Workflow, 0, len(names))
 	for _, pattern := range names {
-		if workflow := cfg.Workflows[pattern]; workflow != nil {
+		if workflow := cfg.Triggers[pattern]; workflow != nil {
 			workflows = append(workflows, workflow)
 		}
 	}

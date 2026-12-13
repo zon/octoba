@@ -14,7 +14,7 @@ func TestLoadResolvesEffectiveModel(t *testing.T) {
 		{
 			name: "root model applies",
 			config: `model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -23,7 +23,7 @@ workflows:
 		{
 			name: "workflow model overrides the root model",
 			config: `model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     command: [run]
     model: openai/gpt-5
@@ -32,7 +32,7 @@ workflows:
 		},
 		{
 			name: "workflow model without a root model",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     model: openai/gpt-5
@@ -41,7 +41,7 @@ workflows:
 		},
 		{
 			name: "no model",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
 `,
@@ -58,7 +58,7 @@ workflows:
 				t.Fatalf("Load() error = %v", err)
 			}
 
-			got := set.Configs[0].Workflows["orders.created"].EffectiveModel
+			got := set.Configs[0].Triggers["orders.created"].EffectiveModel
 			if got != tt.wantModel {
 				t.Errorf("effective model = %q, want %q", got, tt.wantModel)
 			}
@@ -75,7 +75,7 @@ func TestLoadRejectsInvalidModel(t *testing.T) {
 		{
 			name: "root model without a slash",
 			config: `model: claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -84,7 +84,7 @@ workflows:
 		{
 			name: "root model with an empty provider",
 			config: `model: /claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -93,7 +93,7 @@ workflows:
 		{
 			name: "root model with an empty model",
 			config: `model: anthropic/
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -101,30 +101,30 @@ workflows:
 		},
 		{
 			name: "workflow model without a slash",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     model: gpt-5
 `,
-			wantField: "workflows.orders.created.model",
+			wantField: "triggers.orders.created.model",
 		},
 		{
 			name: "workflow model with an empty provider",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     model: /gpt-5
 `,
-			wantField: "workflows.orders.created.model",
+			wantField: "triggers.orders.created.model",
 		},
 		{
 			name: "workflow model with an empty model",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     model: openai/
 `,
-			wantField: "workflows.orders.created.model",
+			wantField: "triggers.orders.created.model",
 		},
 	}
 
@@ -154,7 +154,7 @@ func TestLoadRejectsInputMappingInModel(t *testing.T) {
 		{
 			name: "root model",
 			config: `model: "{{subject}}"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -162,12 +162,12 @@ workflows:
 		},
 		{
 			name: "workflow model",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     model: "anthropic/{{body.model}}"
 `,
-			wantField: "workflows.orders.created.model",
+			wantField: "triggers.orders.created.model",
 		},
 	}
 

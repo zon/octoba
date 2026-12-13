@@ -41,7 +41,7 @@ type Config struct {
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
-	Workflows       map[string]*Workflow `yaml:"workflows"`
+	Triggers        map[string]*Workflow `yaml:"triggers"`
 }
 
 // Image configures the container image a workflow uses.
@@ -177,6 +177,17 @@ func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
 	if err := yaml.Unmarshal(data, &config); err != nil {
 		return nil, &Error{File: ConfigFile, Message: fmt.Sprintf("parse config: %v", err)}
 	}
+	var fields map[string]yaml.Node
+	if err := yaml.Unmarshal(data, &fields); err != nil {
+		return nil, &Error{File: ConfigFile, Message: fmt.Sprintf("parse config: %v", err)}
+	}
+	if _, ok := fields["workflows"]; ok {
+		return nil, &Error{
+			File:    ConfigFile,
+			Field:   "workflows",
+			Message: "has been replaced by triggers",
+		}
+	}
 
 	config.File = ConfigFile
 	config.Name = configName
@@ -212,16 +223,16 @@ func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
 }
 
 func (c *Config) validateSubjectPatterns() error {
-	for _, pattern := range workflowPatterns(c.Workflows) {
+	for _, pattern := range triggerPatterns(c.Triggers) {
 		if err := subjects.ValidatePattern(pattern); err != nil {
 			return &Error{
 				File:    c.File,
-				Field:   fmt.Sprintf("workflows.%s", pattern),
+				Field:   fmt.Sprintf("triggers.%s", pattern),
 				Message: err.Error(),
 			}
 		}
 
-		workflow := c.Workflows[pattern]
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}
@@ -229,7 +240,7 @@ func (c *Config) validateSubjectPatterns() error {
 			if err := subjects.ValidatePattern(subject); err != nil {
 				return &Error{
 					File:    c.File,
-					Field:   fmt.Sprintf("workflows.%s.subjects[%d]", pattern, index),
+					Field:   fmt.Sprintf("triggers.%s.subjects[%d]", pattern, index),
 					Message: err.Error(),
 				}
 			}
@@ -246,8 +257,8 @@ func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
 		return err
 	}
 
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		if err := c.validateWorkflow(pattern, c.Workflows[pattern], workflowTTL); err != nil {
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		if err := c.validateWorkflow(pattern, c.Triggers[pattern], workflowTTL); err != nil {
 			return err
 		}
 	}
@@ -256,7 +267,7 @@ func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
 
 func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTTL time.Duration) error {
 	field := func(name string) string {
-		return fmt.Sprintf("workflows.%s.%s", pattern, name)
+		return fmt.Sprintf("triggers.%s.%s", pattern, name)
 	}
 
 	workflow.Subjects = subjects.AddPattern(workflow.Subjects, pattern)
@@ -344,11 +355,11 @@ func validateWorkflowMutex(mutex *string, file, field string) error {
 }
 
 func (c *Config) resolveWorkflowNames() error {
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		workflow := c.Workflows[pattern]
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			workflow = &Workflow{}
-			c.Workflows[pattern] = workflow
+			c.Triggers[pattern] = workflow
 		}
 
 		name, err := c.workflowName(pattern, workflow.Name)
@@ -420,8 +431,8 @@ func shortHash(value string) string {
 func checkWorkflowNames(set *Set) error {
 	owners := make(map[string]string)
 	for _, config := range set.Configs {
-		for _, pattern := range workflowPatterns(config.Workflows) {
-			workflow := config.Workflows[pattern]
+		for _, pattern := range triggerPatterns(config.Triggers) {
+			workflow := config.Triggers[pattern]
 			if workflow == nil {
 				continue
 			}
@@ -440,9 +451,9 @@ func checkWorkflowNames(set *Set) error {
 	return nil
 }
 
-func workflowPatterns(workflows map[string]*Workflow) []string {
-	patterns := make([]string, 0, len(workflows))
-	for pattern := range workflows {
+func triggerPatterns(triggers map[string]*Workflow) []string {
+	patterns := make([]string, 0, len(triggers))
+	for pattern := range triggers {
 		patterns = append(patterns, pattern)
 	}
 	sort.Strings(patterns)
@@ -452,7 +463,7 @@ func workflowPatterns(workflows map[string]*Workflow) []string {
 func workflowNameError(file, pattern, message string) *Error {
 	return &Error{
 		File:    file,
-		Field:   fmt.Sprintf("workflows.%s.name", pattern),
+		Field:   fmt.Sprintf("triggers.%s.name", pattern),
 		Message: message,
 	}
 }

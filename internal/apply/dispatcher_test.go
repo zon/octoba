@@ -19,7 +19,7 @@ image:
 deadLetter:
   subject: orders.failed
   attempts: 3
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -32,8 +32,8 @@ workflows:
       attempts: 2
 `)
 
-	created := cfg.Workflows["orders.created"].Name
-	shipped := cfg.Workflows["orders.shipped"].Name
+	created := cfg.Triggers["orders.created"].Name
+	shipped := cfg.Triggers["orders.shipped"].Name
 	configMap, err := RenderDispatcherConfigMap(cfg, renderTestIdentity(), DispatcherState{
 		Epoch: "2026-12-02T12:00:00Z",
 		Sequences: subjects.Sequences{
@@ -108,12 +108,12 @@ func TestRenderDispatcherConfigMapWithoutDeadLetter(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
 
-	name := cfg.Workflows["orders.created"].Name
+	name := cfg.Triggers["orders.created"].Name
 	configMap, err := RenderDispatcherConfigMap(cfg, renderTestIdentity(), DispatcherState{
 		Epoch:     "2026-12-02T12:00:00Z",
 		Sequences: subjects.Sequences{name: {"orders.created": 7}},
@@ -144,7 +144,7 @@ func TestRenderDispatcherConfigMapRejectsOversizedConfig(t *testing.T) {
 		Name:            "config",
 		Namespace:       "orders",
 		OctobaNamespace: "octoba",
-		Workflows:       map[string]*config.Workflow{"orders.created": workflow},
+		Triggers:        map[string]*config.Workflow{"orders.created": workflow},
 	}
 
 	configMap, err := RenderDispatcherConfigMap(cfg, renderTestIdentity(), DispatcherState{

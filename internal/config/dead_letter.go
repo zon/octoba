@@ -80,7 +80,7 @@ func (c *Config) validateWorkflowDeadLetter(pattern string, workflow *Workflow) 
 		return nil
 	}
 
-	field := fmt.Sprintf("workflows.%s.deadLetter", pattern)
+	field := fmt.Sprintf("triggers.%s.deadLetter", pattern)
 	if err := validateDeadLetter(workflow.DeadLetter, c.File, field); err != nil {
 		return err
 	}

@@ -15,7 +15,7 @@ func TestBuildPlanCreatesResourcesInOrder(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -89,7 +89,7 @@ func TestBuildPlanUpdatesOwnedResources(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -117,7 +117,7 @@ func TestBuildPlanRejectsNameConflicts(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -190,7 +190,7 @@ func TestBuildPlanPrunesRemovedResources(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -203,7 +203,7 @@ workflows:
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]
@@ -279,7 +279,7 @@ func TestBuildPlanRejectsMissingInputs(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     name: orders-created
     command: [run]

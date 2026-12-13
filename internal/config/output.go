@@ -67,7 +67,7 @@ func (o *Output) UnmarshalYAML(value *yaml.Node) error {
 
 func (c *Config) validateOutputs(pattern string, workflow *Workflow) error {
 	field := func(index int, name string) string {
-		value := fmt.Sprintf("workflows.%s.out[%d]", pattern, index)
+		value := fmt.Sprintf("triggers.%s.out[%d]", pattern, index)
 		if name == "" {
 			return value
 		}

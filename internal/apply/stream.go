@@ -54,7 +54,7 @@ func StreamSubjects(set *config.Set) []string {
 		}
 		for _, pattern := range sortedPatterns(cfg) {
 			seen[pattern] = struct{}{}
-			workflow := cfg.Workflows[pattern]
+			workflow := cfg.Triggers[pattern]
 			if workflow == nil {
 				continue
 			}
@@ -370,8 +370,8 @@ func missingSubjects(existing, required []string) []string {
 }
 
 func sortedPatterns(cfg *config.Config) []string {
-	patterns := make([]string, 0, len(cfg.Workflows))
-	for pattern := range cfg.Workflows {
+	patterns := make([]string, 0, len(cfg.Triggers))
+	for pattern := range cfg.Triggers {
 		patterns = append(patterns, pattern)
 	}
 	sort.Strings(patterns)

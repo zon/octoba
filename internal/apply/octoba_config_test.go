@@ -21,7 +21,7 @@ repos:
     dir: other
     workingDir: true
     githubInstallationId: "42"
-workflows:
+triggers:
   orders.created:
     name: Orders Created
     command: [./run.sh]
@@ -177,7 +177,7 @@ image: ghcr.io/zon/octoba:1.2.3
 deadLetter: orders.failed
 secrets: [shared]
 repos: [github.com/zon/octoba]
-workflows:
+triggers:
   orders.created:
     command: [run]
     out: [review.created]
@@ -232,7 +232,7 @@ workflows:
 func TestConvertConfigWithoutModelLeavesOpenCodeSecretEmpty(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -249,7 +249,7 @@ workflows:
 func TestConvertConfigKeepsMappedPatternFirst(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: shop
-workflows:
+triggers:
   orders.created:
     command: [run]
     subjects: [orders.shipped, orders.created, orders.shipped]
@@ -277,7 +277,7 @@ func TestConvertConfigKeepsDisabledDeadLetterAsNull(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: shop
 deadLetter: orders.failed
-workflows:
+triggers:
   orders.created:
     command: [run]
     deadLetter: null
@@ -305,7 +305,7 @@ func TestConvertConfigUsesExplicitOpenCodeSecret(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: shop
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)

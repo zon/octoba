@@ -156,7 +156,7 @@ func configHasModel(cfg *config.Config) bool {
 	if cfg.Model != "" {
 		return true
 	}
-	for _, workflow := range cfg.Workflows {
+	for _, workflow := range cfg.Triggers {
 		if workflow != nil && (workflow.Model != "" || workflow.EffectiveModel != "") {
 			return true
 		}
@@ -165,15 +165,15 @@ func configHasModel(cfg *config.Config) bool {
 }
 
 func convertWorkflows(cfg *config.Config) []OctobaWorkflow {
-	patterns := make([]string, 0, len(cfg.Workflows))
-	for pattern := range cfg.Workflows {
+	patterns := make([]string, 0, len(cfg.Triggers))
+	for pattern := range cfg.Triggers {
 		patterns = append(patterns, pattern)
 	}
 	sort.Strings(patterns)
 
 	workflows := make([]OctobaWorkflow, 0, len(patterns))
 	for _, pattern := range patterns {
-		workflow := cfg.Workflows[pattern]
+		workflow := cfg.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}

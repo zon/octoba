@@ -10,13 +10,13 @@ func (c *Config) resolveModels() error {
 		return err
 	}
 
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		workflow := c.Workflows[pattern]
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}
 
-		if err := validateModel(workflow.Model, c.File, fmt.Sprintf("workflows.%s.model", pattern)); err != nil {
+		if err := validateModel(workflow.Model, c.File, fmt.Sprintf("triggers.%s.model", pattern)); err != nil {
 			return err
 		}
 

@@ -24,7 +24,7 @@ func TestOpenCodeProviders(t *testing.T) {
 			name: "root model is shared",
 			contents: `
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
   orders.shipped:
@@ -36,7 +36,7 @@ workflows:
 			name: "workflow models override the root model",
 			contents: `
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
   orders.shipped:
@@ -48,7 +48,7 @@ workflows:
 		{
 			name: "no model",
 			contents: `
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -58,7 +58,7 @@ workflows:
 			name: "repeats are removed",
 			contents: `
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     model: anthropic/claude-haiku-5
     prompt: review the order
@@ -169,7 +169,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -230,7 +230,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -256,7 +256,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -286,7 +286,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -318,7 +318,7 @@ func TestRenderOpenCodeSecretWithoutProviders(t *testing.T) {
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -373,7 +373,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -419,7 +419,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -454,7 +454,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -493,7 +493,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -502,7 +502,7 @@ namespace: billing
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   billing.created:
     prompt: review the bill
 `)
@@ -552,7 +552,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -589,7 +589,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -619,7 +619,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -627,7 +627,7 @@ workflows:
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)
@@ -659,7 +659,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -694,7 +694,7 @@ workflows:
 	}
 	if got := operationCallIndex(store.calls, "create/Secret/"+name); got < 0 {
 		t.Errorf("calls = %v, want the OpenCode Secret create", store.calls)
-	} else if template := operationCallIndex(store.calls, "create/"+WorkflowTemplateKind+"/"+cfg.Workflows["orders.created"].Name); template < 0 || got > template {
+	} else if template := operationCallIndex(store.calls, "create/"+WorkflowTemplateKind+"/"+cfg.Triggers["orders.created"].Name); template < 0 || got > template {
 		t.Errorf("calls = %v, want the OpenCode Secret before the WorkflowTemplate", store.calls)
 	}
 }
@@ -705,7 +705,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -754,7 +754,7 @@ namespace: orders
 image:
   repository: ghcr.io/zon/work
 model: anthropic/claude-sonnet-5-5
-workflows:
+triggers:
   orders.created:
     prompt: review the order
 `)
@@ -762,7 +762,7 @@ workflows:
 namespace: orders
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   orders.created:
     command: [run]
 `)

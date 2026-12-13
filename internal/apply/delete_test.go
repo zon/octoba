@@ -185,7 +185,7 @@ namespace: `+namespace+`
 octobaNamespace: flows
 image:
   repository: ghcr.io/zon/work
-workflows:
+triggers:
   `+name+`.created:
     command: [run]
 `)

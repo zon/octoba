@@ -14,7 +14,7 @@ import (
 func TestLoadDiscoversConfigFile(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\noctobaNamespace: system\n")
-	writeFile(t, root, ".octoba/orders.yaml", "namespace: ignored\nworkflows: [unclosed\n")
+	writeFile(t, root, ".octoba/orders.yaml", "namespace: ignored\ntriggers: [unclosed\n")
 	writeFile(t, root, ".octoba/notes.txt", "namespace: ignored\n")
 	writeFile(t, root, ".octoba/nested/extra.yaml", "namespace: nested\n")
 
@@ -141,11 +141,28 @@ func TestLoadRejectsInvalidConfig(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsFormerWorkflowsMap(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n    command: [run]\n")
+
+	_, err := Load(root)
+	configErr := requireConfigError(t, err)
+	if configErr.File != ".octoba/config.yaml" {
+		t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
+	}
+	if configErr.Field != "workflows" {
+		t.Errorf("error field = %q, want %q", configErr.Field, "workflows")
+	}
+	if !strings.Contains(err.Error(), "triggers") {
+		t.Errorf("error %q does not name triggers", err)
+	}
+}
+
 func FuzzLoadConfig(f *testing.F) {
-	f.Add([]byte("workflows:\n  orders.created:\n    command: [run]\n"))
-	f.Add([]byte("deadLetter: failures.orders\nworkflows:\n  \"orders.*\":\n    command: [run]\n    out: [review.created]\n"))
-	f.Add([]byte("image: {repository: registry/orders}\nworkflows:\n  orders.created:\n    command: [run]\n    ttl: 24h\n    deadLetter: null\n"))
-	f.Add([]byte("workflows: [\n"))
+	f.Add([]byte("triggers:\n  orders.created:\n    command: [run]\n"))
+	f.Add([]byte("deadLetter: failures.orders\ntriggers:\n  \"orders.*\":\n    command: [run]\n    out: [review.created]\n"))
+	f.Add([]byte("image: {repository: registry/orders}\ntriggers:\n  orders.created:\n    command: [run]\n    ttl: 24h\n    deadLetter: null\n"))
+	f.Add([]byte("triggers: [\n"))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		root := t.TempDir()
@@ -187,7 +204,7 @@ func requireValidLoadedSet(t *testing.T, set *Set) {
 		if config.OctobaNamespace != set.OctobaNamespace {
 			t.Errorf("%s: octobaNamespace = %q, want %q", config.File, config.OctobaNamespace, set.OctobaNamespace)
 		}
-		for pattern, workflow := range config.Workflows {
+		for pattern, workflow := range config.Triggers {
 			requireValidWorkflow(t, config.File, pattern, workflow)
 		}
 	}

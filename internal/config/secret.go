@@ -75,15 +75,15 @@ func (c *Config) resolveSecrets() error {
 	}
 	c.Secrets = secrets
 
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		workflow := c.Workflows[pattern]
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}
 
 		own, err := c.resolveSecretList(
 			workflow.Secrets,
-			fmt.Sprintf("workflows.%s.secrets", pattern),
+			fmt.Sprintf("triggers.%s.secrets", pattern),
 		)
 		if err != nil {
 			return err
@@ -243,7 +243,7 @@ func mergeSecretLists(top, own []Secret, pattern string) ([]Secret, []string) {
 	}
 
 	for position, secret := range own {
-		field := fmt.Sprintf("workflows.%s.secrets[%d]", pattern, position)
+		field := fmt.Sprintf("triggers.%s.secrets[%d]", pattern, position)
 		if previous, ok := index[secret.Name]; ok {
 			merged[previous] = secret
 			fields[previous] = field

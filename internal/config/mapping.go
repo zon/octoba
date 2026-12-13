@@ -25,15 +25,15 @@ func (c *Config) validateInputMappings() error {
 		return err
 	}
 
-	for _, pattern := range workflowPatterns(c.Workflows) {
-		workflow := c.Workflows[pattern]
+	for _, pattern := range triggerPatterns(c.Triggers) {
+		workflow := c.Triggers[pattern]
 		if workflow == nil {
 			continue
 		}
-		if err := validateDisallowedInputMapping(c.File, fmt.Sprintf("workflows.%s", pattern), pattern); err != nil {
+		if err := validateDisallowedInputMapping(c.File, fmt.Sprintf("triggers.%s", pattern), pattern); err != nil {
 			return err
 		}
-		if err := validateDisallowedInputMapping(c.File, fmt.Sprintf("workflows.%s.name", pattern), workflow.Name); err != nil {
+		if err := validateDisallowedInputMapping(c.File, fmt.Sprintf("triggers.%s.name", pattern), workflow.Name); err != nil {
 			return err
 		}
 		if err := validateWorkflowInputMappings(c.File, pattern, workflow); err != nil {
@@ -46,7 +46,7 @@ func (c *Config) validateInputMappings() error {
 
 func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) error {
 	field := func(name string) string {
-		return fmt.Sprintf("workflows.%s.%s", pattern, name)
+		return fmt.Sprintf("triggers.%s.%s", pattern, name)
 	}
 
 	for index, subject := range workflow.Subjects {

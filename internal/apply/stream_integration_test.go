@@ -191,7 +191,7 @@ func TestStreamIntegrationActivationSequences(t *testing.T) {
 
 	info := env.streamInfo(t)
 	state := env.dispatcherState(t, set)
-	workflow := set.Configs[0].Workflows["orders.created"].Name
+	workflow := set.Configs[0].Triggers["orders.created"].Name
 	if state.Epoch != info.Created.UTC().Format(time.RFC3339) {
 		t.Errorf("epoch = %q, want %q", state.Epoch, info.Created.UTC().Format(time.RFC3339))
 	}
@@ -249,7 +249,7 @@ func TestStreamIntegrationResetsSequencesOnStreamRecreation(t *testing.T) {
 	}
 
 	oldInfo := env.streamInfo(t)
-	workflow := set.Configs[0].Workflows["orders.created"].Name
+	workflow := set.Configs[0].Triggers["orders.created"].Name
 	oldState := env.dispatcherState(t, set)
 	if got, want := oldState.Sequences[workflow]["orders.created"], oldInfo.State.LastSeq+1; got != want {
 		t.Fatalf("activation before recreation = %d, want %d", got, want)

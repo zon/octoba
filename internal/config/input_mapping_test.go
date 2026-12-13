@@ -10,7 +10,7 @@ func TestLoadAcceptsInputMapping(t *testing.T) {
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
 deadLetter: failures.orders
 image: {repository: registry/orders, tag: v1}
-workflows:
+triggers:
   orders.created:
     command: [run, "{{subject}}"]
     args: ["--tenant", "{{header.tenant}}", "{{body.order.total}}"]
@@ -24,7 +24,7 @@ workflows:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	workflow := set.Configs[0].Workflows["orders.created"]
+	workflow := set.Configs[0].Triggers["orders.created"]
 	if len(workflow.Command) != 2 || workflow.Command[1] != "{{subject}}" {
 		t.Errorf("workflow command = %v, want the input mapping", workflow.Command)
 	}
@@ -39,7 +39,7 @@ workflows:
 func TestLoadAcceptsPromptInputMapping(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
-workflows:
+triggers:
   orders.created:
     prompt: "Review order {{body.order.id}} for {{header.tenant}} from {{subject}}"
 `)
@@ -49,7 +49,7 @@ workflows:
 		t.Fatalf("Load() error = %v", err)
 	}
 
-	workflow := set.Configs[0].Workflows["orders.created"]
+	workflow := set.Configs[0].Triggers["orders.created"]
 	want := "Review order {{body.order.id}} for {{header.tenant}} from {{subject}}"
 	if workflow.Prompt != want {
 		t.Errorf("workflow prompt = %q, want %q", workflow.Prompt, want)
@@ -65,7 +65,7 @@ func TestLoadRejectsInputMappingOutsideAllowedFields(t *testing.T) {
 		{
 			name: "context",
 			config: `context: "kind-{{subject}}"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -73,34 +73,34 @@ workflows:
 		},
 		{
 			name: "workflow name",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     name: "{{subject}}"
 `,
-			wantField: "workflows.orders.created.name",
+			wantField: "triggers.orders.created.name",
 		},
 		{
 			name: "mapped subject pattern",
-			config: `workflows:
+			config: `triggers:
   "{{subject}}":
     command: [run]
 `,
-			wantField: "workflows.{{subject}}",
+			wantField: "triggers.{{subject}}",
 		},
 		{
 			name: "workflow subjects",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     subjects: ["orders.{{body.x}}"]
 `,
-			wantField: "workflows.orders.created.subjects[0]",
+			wantField: "triggers.orders.created.subjects[0]",
 		},
 		{
 			name: "top-level image repository",
 			config: `image: {repository: "{{body.x}}"}
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -109,7 +109,7 @@ workflows:
 		{
 			name: "top-level image tag",
 			config: `image: {repository: registry/orders, tag: "{{header.x}}"}
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -117,26 +117,26 @@ workflows:
 		},
 		{
 			name: "workflow image repository",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     image: {repository: "{{body.x}}"}
 `,
-			wantField: "workflows.orders.created.image.repository",
+			wantField: "triggers.orders.created.image.repository",
 		},
 		{
 			name: "workflow image tag",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     image: {repository: registry/orders, tag: "{{header.x}}"}
 `,
-			wantField: "workflows.orders.created.image.tag",
+			wantField: "triggers.orders.created.image.tag",
 		},
 		{
 			name: "top-level dead letter string",
 			config: `deadLetter: "{{subject}}"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -146,7 +146,7 @@ workflows:
 			name: "top-level dead letter object",
 			config: `deadLetter:
   subject: "{{body.x}}"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -154,27 +154,27 @@ workflows:
 		},
 		{
 			name: "workflow dead letter string",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     deadLetter: "{{subject}}"
 `,
-			wantField: "workflows.orders.created.deadLetter.subject",
+			wantField: "triggers.orders.created.deadLetter.subject",
 		},
 		{
 			name: "workflow mutex",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     mutex: "{{subject}}"
 `,
-			wantField: "workflows.orders.created.mutex",
+			wantField: "triggers.orders.created.mutex",
 		},
 		{
 			name: "repo uri",
 			config: `repos:
   - uri: "github.com/zon/{{subject}}"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -185,7 +185,7 @@ workflows:
 			config: `repos:
   - uri: github.com/zon/octoba
     dir: "{{body.repo}}"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -196,7 +196,7 @@ workflows:
 			config: `repos:
   - uri: github.com/zon/octoba
   - uri: "github.com/zon/{{header.repo}}"
-workflows:
+triggers:
   orders.created:
     command: [run]
 `,
@@ -204,44 +204,44 @@ workflows:
 		},
 		{
 			name: "output string",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     out: ["review.{{subject}}"]
 `,
-			wantField: "workflows.orders.created.out[0]",
+			wantField: "triggers.orders.created.out[0]",
 		},
 		{
 			name: "output subject",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     out:
       - subject: "review.{{subject}}"
 `,
-			wantField: "workflows.orders.created.out[0].subject",
+			wantField: "triggers.orders.created.out[0].subject",
 		},
 		{
 			name: "output environment variable",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     out:
       - subject: review.created
         env: "OUTPUT_{{subject}}"
 `,
-			wantField: "workflows.orders.created.out[0].env",
+			wantField: "triggers.orders.created.out[0].env",
 		},
 		{
 			name: "output file path",
-			config: `workflows:
+			config: `triggers:
   orders.created:
     command: [run]
     out:
       - subject: review.created
         file: "{{body.x}}.json"
 `,
-			wantField: "workflows.orders.created.out[0].file",
+			wantField: "triggers.orders.created.out[0].file",
 		},
 	}
 
@@ -274,29 +274,29 @@ func TestLoadRejectsInvalidInputMapping(t *testing.T) {
 		{
 			name:      "command",
 			workflow:  "    command: [run, \"{{unknown}}\"]\n",
-			wantField: "workflows.orders.created.command[1]",
+			wantField: "triggers.orders.created.command[1]",
 		},
 		{
 			name:      "args",
 			workflow:  "    command: [run]\n    args: [\"{{header.}}\"]\n",
-			wantField: "workflows.orders.created.args[0]",
+			wantField: "triggers.orders.created.args[0]",
 		},
 		{
 			name:      "prompt",
 			workflow:  "    prompt: \"{{unknown}}\"\n",
-			wantField: "workflows.orders.created.prompt",
+			wantField: "triggers.orders.created.prompt",
 		},
 		{
 			name:      "output default",
 			workflow:  "    command: [run]\n    out:\n      - subject: review.created\n        default: \"{{body.}}\"\n",
-			wantField: "workflows.orders.created.out[0].default",
+			wantField: "triggers.orders.created.out[0].default",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nworkflows:\n  orders.created:\n"+tt.workflow)
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n"+tt.workflow)
 
 			_, err := Load(root)
 			configErr := requireConfigError(t, err)
