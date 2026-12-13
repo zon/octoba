@@ -28,6 +28,7 @@ type Config struct {
 	Out        []config.Output    `yaml:"out,omitempty"`
 	DeadLetter *config.DeadLetter `yaml:"deadLetter,omitempty"`
 	Attempts   int                `yaml:"attempts"`
+	Cron       string             `yaml:"cron,omitempty"`
 }
 
 // LoadConfig reads and parses the work ConfigMap.

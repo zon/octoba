@@ -60,6 +60,20 @@ out:
 	}
 }
 
+func TestLoadConfigReadsCron(t *testing.T) {
+	work, err := LoadConfig(writeConfig(t, `
+cron: "0 9 * * 1-5"
+command: [run]
+attempts: 1
+`))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if work.Cron != "0 9 * * 1-5" {
+		t.Errorf("Cron = %q, want 0 9 * * 1-5", work.Cron)
+	}
+}
+
 func TestLoadConfigErrors(t *testing.T) {
 	tests := []struct {
 		name    string

@@ -12,8 +12,10 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// Args are the source message values the Workflow passes to a work step.
+// Args are the values a Workflow passes to a work step. A trigger fills the
+// source fields. A schedule fills Run instead.
 type Args struct {
+	Run       string
 	Stream    string
 	Epoch     string
 	Sequence  uint64
@@ -127,8 +129,13 @@ func sourceHeaders(headers nats.Header) nats.Header {
 	return source
 }
 
-// BuildPlan checks the stream epoch and prepares the input files.
+// BuildPlan checks the stream epoch and prepares the input files. A schedule
+// has no source message, so it skips both and returns an unresolved plan.
 func BuildPlan(args Args, work Config, settings Settings, source Source, inputDir string) (*Plan, error) {
+	if work.Cron != "" {
+		return BuildSchedulePlan(args, work, settings), nil
+	}
+
 	if !sameStreamEpoch(args.Epoch, source.Created) {
 		return nil, inputFailure(
 			"stream %q epoch %q does not match the live stream creation time %q",
