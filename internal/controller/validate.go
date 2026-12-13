@@ -110,8 +110,8 @@ func validateNamespace(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) er
 }
 
 func validateSpec(cfg *apply.OctobaConfig) error {
-	if len(cfg.Spec.Triggers) == 0 {
-		return conditionError(ReasonInvalid, "spec.triggers: at least one workflow is required")
+	if len(cfg.Spec.Triggers) == 0 && len(cfg.Spec.Schedule) == 0 {
+		return conditionError(ReasonInvalid, "spec: at least one trigger or schedule is required")
 	}
 
 	names := make(map[string]int, len(cfg.Spec.Triggers))

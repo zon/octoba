@@ -103,6 +103,40 @@ func TestReconcileReportsInvalidWorkflowNames(t *testing.T) {
 	}
 }
 
+func TestReconcileRejectsEmptyWorkflowLists(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = nil
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want empty workflow lists")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	if len(store.creates) != 0 {
+		t.Errorf("creates = %d, want 0", len(store.creates))
+	}
+}
+
+func TestReconcileAcceptsScheduleWithoutTriggers(t *testing.T) {
+	cfg := testConfig()
+	schedule := cfg.Spec.Triggers[0]
+	schedule.Name = "weekday-report"
+	schedule.Subjects = nil
+	schedule.Cron = "0 9 * * 1-5"
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{schedule}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	if err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	assertReady(t, status.last, "True", ReasonReconciled)
+}
+
 func TestReconcileReportsInvalidRenderedResourceSize(t *testing.T) {
 	cfg := testConfig()
 	cfg.Spec.Triggers[1].Args = []string{string(make([]byte, maxResourceBytes))}
