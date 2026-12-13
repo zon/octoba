@@ -19,6 +19,8 @@ The controller uses one cluster-scoped `OctobaConfig` watch and keeps only the c
 
 The controller reconciles on every watch event and on a periodic resync.
 
+It does not watch CronWorkflows. It repairs a CronWorkflow that changes or disappears on the next reconcile or resync. See [Schedule](schedule.md).
+
 ## Namespaces
 
 `repoNamespaces` in the [cluster config](cluster-config.md) selects the namespaces the controller manages. The controller reads the list from the `cluster` ConfigMap and replaces it on every change.
@@ -34,8 +36,8 @@ For each `OctobaConfig`:
 1. Validate the spec, the `octoba-git` Secret, the mounted Secrets, and the OpenCode Secret.
 2. Acquire the stream lease.
 3. Read the stream. Reset activation sequences when the stream creation time differs from `status.epoch`.
-4. Add missing subjects: workflow patterns, outputs, and dead letters.
-5. Render the WorkflowTemplates and work ConfigMaps.
+4. Add missing subjects: trigger patterns, trigger outputs, trigger dead letters, schedule outputs, schedule dead letters, and webhook subjects.
+5. Render the WorkflowTemplates, work ConfigMaps, and CronWorkflows for every trigger and schedule.
 6. Create, update, or delete generated resources to match the spec. Stop and set `Ready=False` with `NameConflict` when a generated name belongs to another config.
 7. Write `status` with the epoch, activation sequences, registered subjects, consumer name, `resume`, `observedGeneration`, and conditions.
 8. Create or replace the consumer. Start or stop dispatch.
@@ -43,9 +45,13 @@ For each `OctobaConfig`:
 
 A failed step sets `Ready=False` with the reason and leaves the last good resources in place. The controller retries on the next event or resync.
 
+`Ready=True` means the WorkflowTemplates, work ConfigMaps, and CronWorkflows exist.
+
 ## Stream
 
 The controller adds missing subjects under the [stream lease](cluster-config.md#stream). It never removes a subject. The lease serializes updates with other controllers and future commands.
+
+A schedule has no trigger pattern. The controller adds only its output and dead-letter subjects.
 
 ## Webhooks
 
@@ -53,13 +59,13 @@ The controller reads the `webhooks` ConfigMap and adds its subjects under the sa
 
 ## Dispatch
 
-The controller creates one consumer per `OctobaConfig` and dispatches messages. See [Consumers](consumers.md).
+The controller creates one consumer per `OctobaConfig` and dispatches messages. See [Consumers](consumers.md). Only triggers have consumer filters. A config with schedules and no triggers has no consumer.
 
 ## Ownership
 
-The controller owns the generated resources. It sets an ownerReference to the `OctobaConfig` on each WorkflowTemplate, work ConfigMap, and the OpenCode Secret. It adds the standard labels and the repository annotation. It adopts a resource only when the labels and annotation match.
+The controller owns the generated resources. It sets an ownerReference to the `OctobaConfig` on each WorkflowTemplate, work ConfigMap, CronWorkflow, and the OpenCode Secret. It adds the standard labels and the repository annotation. It adopts a resource only when the labels and annotation match.
 
-It deletes generated resources that the spec no longer produces. When a user deletes the `OctobaConfig`, Kubernetes garbage collection deletes them. A finalizer deletes the consumer before the resource leaves the cluster.
+It deletes generated resources that the spec no longer produces, including CronWorkflows. When a user deletes the `OctobaConfig`, Kubernetes garbage collection deletes them. A finalizer deletes the consumer before the resource leaves the cluster.
 
 ## Status
 
@@ -71,7 +77,7 @@ The controller ServiceAccount can:
 
 * get, list, and watch `OctobaConfig` in every namespace
 * update `OctobaConfig/status` in every namespace
-* create, get, update, and delete WorkflowTemplates, work ConfigMaps, and owned Secrets in repository namespaces
+* create, get, list, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repository namespaces
 * create and get Workflows in repository namespaces
 * get, create, update, and delete Leases in the Octoba namespace
 * read ConfigMaps, RoleBindings, and Secrets in the Octoba namespace and repository namespaces

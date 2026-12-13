@@ -36,7 +36,7 @@ webhooks:
 
 The chart also sets `repoNamespaces`, `nats`, and `limits` from the fields in [Cluster Config](cluster-config.md#file). It writes them into the `cluster` ConfigMap.
 
-The chart release namespace is the Octoba namespace. Every name in `repoNamespaces` must be an existing namespace that holds workflows. See [Config](config.md#workflows) for the repository `namespace` field. Installation fails when the chart namespace or a repo namespace does not exist.
+The chart release namespace is the Octoba namespace. Every name in `repoNamespaces` must be an existing namespace that holds workflows. See [Config](config.md) for the repository `namespace` field. Installation fails when the chart namespace or a repo namespace does not exist.
 
 `nats.secret` names the existing Secret in the Octoba namespace. The chart copies it into each repo namespace as described in [Secret](#secret).
 
@@ -77,7 +77,7 @@ Helm labels these resources with `app.kubernetes.io/managed-by: Helm`. [`octoba 
 
 ## CRD
 
-The chart installs the `OctobaConfig` CRD from a template with `helm.sh/resource-policy: keep`. The CRD is `v1alpha1` and has no conversion. See [OctobaConfig](octoba-config.md#alpha).
+The chart installs the `OctobaConfig` CRD from a template with `helm.sh/resource-policy: keep`. The CRD is `v1alpha1` and has no conversion. It holds the trigger and schedule lists. See [OctobaConfig](octoba-config.md#alpha).
 
 The chart does not use the `crds/` directory, because Helm installs that directory once and does not upgrade it. `helm upgrade` updates the CRD schema. Removing the release keeps the CRD and its resources.
 
@@ -123,12 +123,12 @@ The chart does not create or change:
 * The OpenCode Secrets
 * The `OctobaConfig` resources
 * The webhook subjects
-* The WorkflowTemplates, work ConfigMaps, and consumers
+* The WorkflowTemplates, work ConfigMaps, consumers, and CronWorkflows
 * The stream update lease
 
-[`octoba apply`](commands.md#octoba-apply) creates the `OctobaConfig` in the repo namespace and the OpenCode Secret when any workflow has an effective model. It fails when a repository targets a namespace outside `repoNamespaces`.
+[`octoba apply`](commands.md#octoba-apply) creates the `OctobaConfig` in the repo namespace and the OpenCode Secret when any trigger or schedule has an effective model. It fails when a repository targets a namespace outside `repoNamespaces`.
 
-The [controller](controller.md) creates the WorkflowTemplates, work ConfigMaps, and consumers. It owns them through the `OctobaConfig` ownerReference.
+The [controller](controller.md) creates the WorkflowTemplates, work ConfigMaps, CronWorkflows, and consumers. It owns them through the `OctobaConfig` ownerReference. See [Schedule](schedule.md).
 
 ## Install
 

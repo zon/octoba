@@ -12,19 +12,21 @@ The controller reconciles configs, `octoba-` consumers, and their status on star
 
 ## Filters
 
-A consumer filters on the config's workflow subject patterns. The controller still matches each pattern locally. If one pattern covers another, the filter list keeps the broader pattern. For example, `orders.*` covers `orders.created`, so the filter list holds `orders.*`. The controller matches both workflows.
+A consumer filters on the config's trigger subject patterns. The controller still matches each pattern locally. If one pattern covers another, the filter list keeps the broader pattern. For example, `orders.*` covers `orders.created`, so the filter list holds `orders.*`. The controller matches both triggers.
 
 NATS rejects a filter list where one pattern covers another. It accepts patterns that partly overlap.
 
-The filter list follows the number of workflow patterns. Octoba sets no separate filter limit. A config that is too large fails the [OctobaConfig size check](octoba-config.md#size).
+The filter list follows the number of trigger patterns. Octoba sets no separate filter limit. A config that is too large fails the [OctobaConfig size check](octoba-config.md#size).
 
-The controller deletes the consumer when the config has no workflow patterns. A dead-letter subject that does not trigger a workflow is not a filter. It is only a destination.
+Schedules have no subject patterns and are not part of any filter.
+
+The controller deletes the consumer when the config has no trigger patterns. A dead-letter subject that does not trigger a workflow is not a filter. It is only a destination.
 
 Two configs may use the same subject pattern. Both receive the message and create their own workflows. This is intentional.
 
 ## State
 
-The controller writes the applied state to `OctobaConfig.status`: the epoch, `resume`, consumer name, and each pattern's activation sequence. See [OctobaConfig Status](octoba-config.md#status).
+The controller writes the applied state to `OctobaConfig.status`: the epoch, `resume`, consumer name, and each trigger pattern's activation sequence. See [OctobaConfig Status](octoba-config.md#status).
 
 The controller updates `resume` when it replaces the consumer. It may also update `resume` during dispatch to keep a later replay short.
 
@@ -32,14 +34,14 @@ The controller updates `resume` when it replaces the consumer. It may also updat
 
 A consumer-relevant change is a change to one of these values:
 
-* The set of workflow names
-* A workflow subject pattern
+* The set of trigger workflow names
+* A trigger subject pattern
 * A pattern activation sequence
 * The stream epoch
 
 The controller replaces the consumer on a consumer-relevant change. It deletes the old consumer and creates a new one that filters only on the new patterns. It does not keep the old filters.
 
-The controller reloads other config changes in place.
+The controller reloads other config changes in place. A schedule change does not replace the consumer.
 
 ## Replace
 
@@ -48,7 +50,7 @@ The controller replaces a consumer in this order:
 1. Stop pulling.
 2. Check each new filter against the stream subjects. Do not delete the old consumer when a filter is invalid. Set `Ready=False` and record an error metric.
 3. Compute the start sequence. See [Start Position](#start-position).
-4. Write `status` with the new epoch, `resume` set to the start sequence, and the new workflow set.
+4. Write `status` with the new epoch, `resume` set to the start sequence, and the new trigger set.
 5. Delete the old consumer.
 6. Create the new consumer at the start sequence with the new filters.
 7. Resume pulling.
@@ -96,7 +98,7 @@ The controller compares the live stream creation time with `status.epoch` on eac
 
 The controller also deletes consumers with no config on startup. It waits for the config list to sync before it deletes.
 
-A re-applied config is a new config. Its patterns start at new activation sequences. The controller does not process messages published while the config was absent.
+A re-applied config is a new config. Its trigger patterns start at new activation sequences. The controller does not process messages published while the config was absent.
 
 ## Settings
 
@@ -110,7 +112,7 @@ The controller processes one message at a time for each consumer. This keeps str
 
 ## Dispatch
 
-The controller processes only the workflows in the config that owns the consumer. It creates one Workflow for each matching workflow. The [cluster dispatch attempts](cluster-config.md#limits) bound the number of deliveries. It acknowledges the message when no workflow matches. Otherwise, it acknowledges when every matching workflow has a Workflow or a dead letter. It also acknowledges when it has abandoned the workflow. See [Dead Letter](dead-letter.md#dispatch) for retry, deadline, and metrics.
+The controller processes only the triggers in the config that owns the consumer. It creates one Workflow for each matching trigger. The [cluster dispatch attempts](cluster-config.md#limits) bound the number of deliveries. It acknowledges the message when no trigger matches. Otherwise, it acknowledges when every matching trigger has a Workflow or a dead letter. It also acknowledges when it has abandoned the workflow. See [Dead Letter](dead-letter.md#dispatch) for retry, deadline, and metrics.
 
 Dispatch is safe to repeat. A message delivered again finds the existing Workflow and counts it as created. See [Argo Workflows](argo.md#workflows) for the Workflow name. When the workflow TTL deletes the Workflow, the controller creates a new one.
 

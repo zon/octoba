@@ -121,6 +121,8 @@ Upgrade replaces resources in place. It deletes nothing. Existing workflows keep
 
 Upgrade the chart before you re-apply any repository config. The chart updates the `OctobaConfig` CRD. The CRD is alpha and may change fields. Re-run [`octoba apply`](commands.md#octoba-apply) in every repository after the upgrade to rewrite each config. See [OctobaConfig](octoba-config.md#alpha).
 
+The repository config `workflows` map is now `triggers`. Rename it before you re-apply. A config that still uses `workflows` fails with an error naming `triggers`. Add `schedule` entries for cron-scheduled workflows. A schedule needs the Argo `CronWorkflow` CRD. Install Argo Workflows with that CRD. The controller creates and owns the CronWorkflows. See [Schedule](schedule.md).
+
 Rebuild work images when moving to a new major version. See [Work image](#work-image).
 
 [Upgrade](../upgrade.md) gives the steps and names any flag changes.

@@ -8,11 +8,13 @@ namespace: string       # required
 octobaNamespace: string # default: octoba
 image: <image>          # default image
 model: string           # default OpenCode model
-deadLetter: <subject | <dead-letter>> # default for every workflow
-secrets: [<secret>]     # mounts on every workflow
+deadLetter: <subject | <dead-letter>> # default for every trigger and schedule
+secrets: [<secret>]     # mounts on every trigger and schedule
 repos: [<repo>]
-workflows:
+triggers:
   <subject-pattern>: <workflow>
+schedule:
+  <cron>: <workflow>
 ```
 
 * `context` — Sets the Kubernetes context for [`octoba apply`](commands.md#octoba-apply) and [`octoba delete`](commands.md#octoba-delete). `--context` overrides it. Without either, the commands use the current kubeconfig context. The value stays local and is not part of the `OctobaConfig`
@@ -20,10 +22,13 @@ workflows:
 * `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The controller lives here. It is the chart release namespace. Defaults to `octoba`
 * `<image>` — Defines the default container [image](#image) for each workflow
 * `model` — Sets the default OpenCode model for every workflow. See [Model](#model)
-* `deadLetter` — Default settings for messages a workflow cannot process. See [Dead Letter](#dead-letter)
+* `deadLetter` — Default settings for a workflow that fails. See [Dead Letter](#dead-letter)
 * `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
 * `<repo>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
-* `<workflows>` — Maps a NATS subject pattern to a [workflow](#workflows)
+* `<triggers>` — Maps a NATS subject pattern to a [trigger](#triggers)
+* `<schedule>` — Maps a cron expression to a [schedule](#schedule)
+
+A config sets at least one trigger or schedule.
 
 Each repository has one config file. The [repository identifier](commands.md#octoba-apply) names the `OctobaConfig` and prefixes the default workflow names.
 
@@ -64,7 +69,7 @@ See [Work Image](release.md#work-image) for the image convention and build steps
 
 ## Dead Letter
 
-`deadLetter` sets where Octoba publishes a message that a workflow cannot process. The top-level value is the default for every workflow. A workflow can override it or set `deadLetter: null` to disable it. The `attempts` value sets work step attempts. Dispatch attempts come from the [cluster config](cluster-config.md#limits). See [Dead Letter](dead-letter.md).
+`deadLetter` sets the subject where Octoba publishes a failed workflow. The top-level value is the default for every trigger and schedule. A workflow can override it or set `deadLetter: null` to disable it. The `attempts` value sets work step attempts. Dispatch attempts come from the [cluster config](cluster-config.md#limits). See [Dead Letter](dead-letter.md).
 
 ```yaml
 deadLetter: orders.failed
@@ -79,7 +84,7 @@ attempts: integer # default: 1, work only
 
 ## Repos
 
-`repos` lists Git repositories that [`octoba work`](commands.md#octoba-work) clones before it runs the workflow command. Every workflow in the config file uses the same list.
+`repos` lists Git repositories that [`octoba work`](commands.md#octoba-work) clones before it runs the workflow command. Every trigger and schedule in the config file uses the same list.
 
 ```yaml
 repos:
@@ -108,7 +113,7 @@ An HTTPS repo gives the workflow command an authenticated `gh` for that installa
 
 ## Secrets
 
-`secrets` lists Kubernetes Secrets to mount in the work step container. The top-level list mounts on every workflow in the file. A workflow `secrets` list adds mounts for that workflow. When a workflow entry has the same `name` as a top-level entry, it replaces that entry. A list cannot name the same Secret twice.
+`secrets` lists Kubernetes Secrets to mount in the work step container. The top-level list mounts on every trigger and schedule in the file. A workflow `secrets` list adds mounts for that workflow. When a workflow entry has the same `name` as a top-level entry, it replaces that entry. A list cannot name the same Secret twice.
 
 ```yaml
 secrets:
@@ -140,7 +145,7 @@ secrets:
 - name: shared
   destDir: /etc/octoba/secrets/shared
 
-workflows:
+triggers:
   orders.created:
     command: [./run.sh]
     secrets:
@@ -150,13 +155,53 @@ workflows:
 
 The controller mounts the effective list. The work ConfigMap does not hold Secret data. See [Work](work.md#step).
 
-## Workflows
+## Triggers
 
-An object defining an Argo Workflow that a message triggers.
+`triggers` maps a NATS subject pattern to a workflow. A message on a matching subject starts the workflow.
 
 ```yaml
-name: string             # defaults to <repository identifier>-<subject pattern>
-subjects: [string]       # additional subject patterns
+triggers:
+  orders.created:
+    command: [./run.sh]
+```
+
+The map key is a subject pattern. [`octoba apply`](commands.md#octoba-apply) copies it into the trigger's `subjects` list and removes repeats.
+
+A trigger may set `subjects` with additional patterns that also start it.
+
+A subject pattern may use `*` to match one token or `>` to match the rest.
+
+Two triggers may share a subject pattern. Both start.
+
+An output subject must not match a pattern that triggers the same workflow. A dead-letter subject must not match one of its own patterns. See [Output](#output) and [Dead Letter](#dead-letter).
+
+The controller records an activation sequence for each subject pattern when it first applies the pattern. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position) for how a message matches a pattern.
+
+## Schedule
+
+`schedule` maps a cron expression to a workflow. Argo starts the workflow on the cron.
+
+```yaml
+schedule:
+  "0 9 * * 1-5":
+    name: weekday-report
+    prompt: Summarize yesterday's orders
+```
+
+The key is a standard cron expression or an `@` descriptor Argo accepts. Octoba interprets it in UTC. It must not be empty. A cron key holds one workflow.
+
+The value is a workflow. A schedule must not set `subjects`. It has no source message, so it must not use input mapping in `prompt`, `command`, `args`, or an output `default`.
+
+A schedule may set `deadLetter`, `out`, `ttl`, `mutex`, `secrets`, `image`, `model`, and one of `prompt` and `command`. The top-level `repos`, `secrets`, `deadLetter`, `image`, and `model` work the same way as for a trigger.
+
+Set an explicit `name` on a schedule. The default name changes with the cron expression. See [Schedule](schedule.md) for the CronWorkflow and naming rules.
+
+## Workflow
+
+The value of a trigger or a schedule. It defines the container and its outputs.
+
+```yaml
+name: string             # defaults from the trigger pattern or schedule
 image: <image>           # overrides the default image
 model: string            # overrides the root model
 deadLetter: <subject | <dead-letter> | null> # overrides the default
@@ -171,31 +216,27 @@ out: [<subject> | <output>] # output subjects or objects
 
 A workflow sets exactly one of `prompt` and `command`. See [Prompt](#prompt).
 
-`name` is the workflow name. Octoba normalizes it to a DNS label. It lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`. An explicit name must be at most 63 characters after normalization.
+`name` is the workflow name. Octoba normalizes it to a DNS label. It lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`. An explicit name must be at most 63 characters after normalization. A schedule name must be at most 52. Argo names each run by appending a suffix to the schedule name.
 
-The default is the normalized `<repository identifier>-<subject pattern>`. The [repository identifier](commands.md#octoba-apply) is the config's `part-of` value. When the default exceeds 63 characters, Octoba truncates the normalized name to leave room for a short hash. It appends a hash of the raw `<repository identifier>:<subject-pattern>`.
+The default for a trigger is the normalized `<repository identifier>-<subject pattern>`. The default for a schedule is the normalized `<repository identifier>-schedule-<cron>`. The [repository identifier](commands.md#octoba-apply) is the config's `part-of` value. When a trigger default exceeds 63 characters or a schedule default exceeds 52, Octoba truncates the normalized name to leave room for a short hash. It appends a hash of the raw `<repository identifier>:<subject-pattern>` for a trigger or `<repository identifier>:schedule:<cron>` for a schedule.
 
 `ttl` sets how long Octoba keeps a finished Workflow. It uses a duration, for example `72h`. It defaults to `limits.workflowTTL` in the [cluster config](cluster-config.md#limits). See [Argo Workflows](argo.md#workflows).
 
 `mutex` serializes Workflows that use the same value in the same namespace. Argo runs one of them at a time and queues the rest in creation order. It must be a DNS label and cannot use input mapping. Without it, the Workflow has no mutex.
 
-`subjects` lists additional subject patterns that trigger the workflow. [`octoba apply`](commands.md#octoba-apply) adds the mapped subject pattern to this list and removes repeats.
-
-A subject pattern may use `*` to match one token or `>` to match the rest.
-
-Octoba errors if two workflows produce the same name. That includes two short defaults that collide. Set an explicit `name` on one workflow.
-
-The controller records an activation sequence for each subject pattern when it first applies the pattern. A pattern that keeps its value keeps its sequence. A new or changed pattern starts at the next stream sequence. See [Consumers](consumers.md#start-position) for how a message matches a pattern.
+Octoba errors if two workflows produce the same name. That includes a trigger and a schedule, and two short defaults that collide. Set an explicit `name` on one workflow.
 
 ### Prompt
 
-A workflow that sets `prompt` runs `opencode run` with the prompt as the message. The prompt may use input mapping. `prompt` and `args` are mutually exclusive. See [Prompt](opencode.md#prompt).
+A workflow that sets `prompt` runs `opencode run` with the prompt as the message. A trigger prompt may use input mapping. A schedule prompt cannot. `prompt` and `args` are mutually exclusive. See [Prompt](opencode.md#prompt).
 
 ### Input Mapping
 
-The workflow `prompt`, `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
+A trigger workflow's `prompt`, `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
 
-`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `image`, `model`, `deadLetter`, `secrets`, and `repos` fields cannot use input mapping.
+A schedule workflow cannot use input mapping. It has no source message.
+
+`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `cron`, `image`, `model`, `deadLetter`, `secrets`, and `repos` fields cannot use input mapping.
 
 ### Output
 
@@ -217,18 +258,18 @@ file: string
 default: string
 ```
 
-Octoba errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the workflow.
+Octoba errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the same workflow. A schedule has no trigger patterns, so that rule does not apply.
 
-`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. `default` may. See [Work](work.md#output) for default handling. Octoba validates all workflow output together. It errors if a single output is invalid.
+`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. The output `default` may use input mapping in a trigger. A schedule cannot. See [Work](work.md#output) for default handling. Octoba validates all workflow output together. It errors if a single output is invalid.
 
 ## Conversion
 
 [`octoba apply`](commands.md#octoba-apply) converts the authoring schema to the [`OctobaConfig`](octoba-config.md). It:
 
 * Expands every shorthand to its object form
-* Gives every workflow an explicit `name`
-* Copies the mapped subject pattern into `subjects` and removes repeats
+* Gives every trigger and schedule an explicit `name`
+* Copies the mapped subject pattern into the trigger `subjects` and removes repeats
 * Moves `namespace` to `metadata.namespace`
-* Fills `openCodeSecret` when a workflow has an effective model
+* Fills `openCodeSecret` when any trigger or schedule has an effective model
 
-The controller then renders the resources and manages the consumer.
+The controller then renders the resources and manages the consumer. See [Schedule](schedule.md).

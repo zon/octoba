@@ -10,7 +10,7 @@ Prints the version of the running build.
 
 ## `octoba apply`
 
-Reads [`.octoba/config.yaml`](config.md). It validates the file and converts it to an [`OctobaConfig`](octoba-config.md). It writes the resource and waits for a good status.
+Reads [`.octoba/config.yaml`](config.md). It validates the file and converts it to an [`OctobaConfig`](octoba-config.md). It writes the resource and waits for `Ready=True`.
 
 Steps:
 
@@ -20,7 +20,7 @@ Steps:
 * Validate the config and [convert it](config.md#conversion) to the rigid CR form
 * Reject a `namespace` that is not in `repoNamespaces`
 * Write the `octoba-git` Secret from the Git options when keys are missing
-* Write the OpenCode Secret when any workflow has an effective model
+* Write the OpenCode Secret when any trigger or schedule has an effective model
 * Server-side apply the `OctobaConfig` in the config's `namespace`
 * Wait for `status.conditions[Ready]` to become true for the applied generation
 * Fail early when the condition reports a final problem
@@ -29,11 +29,11 @@ The command fails when the config is invalid, the API rejects the CR, the status
 
 On failure, it prints the latest `Ready` condition reason and message. A timeout prints the condition the controller last wrote.
 
-It does not connect to NATS. It does not render WorkflowTemplates, work ConfigMaps, consumers, or stream subjects. The [controller](controller.md) does that.
+It does not connect to NATS. It does not render WorkflowTemplates, work ConfigMaps, CronWorkflows, consumers, or stream subjects. The [controller](controller.md) does that.
 
 It does not create RoleBindings or the `octoba-nats` Secret copy. The chart creates them for every namespace in `repoNamespaces`.
 
-It manages one `OctobaConfig` per repository. It does not delete generated resources. The controller removes resources that the spec no longer produces. See [OctobaConfig](octoba-config.md#lifecycle).
+It manages one `OctobaConfig` per repository. It does not delete generated resources. The controller removes resources that the spec no longer produces, including CronWorkflows. See [OctobaConfig](octoba-config.md#lifecycle).
 
 Options:
 
@@ -65,6 +65,8 @@ It deletes:
 
 * The `OctobaConfig`
 * The OpenCode Secret for the repository, when it still exists
+* Its CronWorkflows, through Kubernetes garbage collection
+* The Workflows those CronWorkflows started, through Argo garbage collection
 
 The finalizer stops dispatch and deletes the consumer. Kubernetes garbage collection removes the generated resources.
 
@@ -75,7 +77,7 @@ It does not delete:
 * The controller Deployment, ServiceAccount, ClusterRole, or the chart RoleBindings
 * The webhook gateway
 * The cluster ConfigMap
-* Workflows already created
+* Workflows that triggers already created
 
 Options:
 
@@ -103,7 +105,7 @@ Options:
 
 ## `octoba controller`
 
-Runs the combined controller and dispatch service. It watches `OctobaConfig` resources and the `webhooks` ConfigMap, renders resources, manages consumers, and dispatches messages. See [Controller](controller.md).
+Runs the combined controller and dispatch service. It watches `OctobaConfig` resources and the `webhooks` ConfigMap, renders resources including CronWorkflows, manages consumers, and dispatches messages. See [Controller](controller.md) and [Schedule](schedule.md).
 
 The [Helm chart](helm.md) deploys it. Users do not normally run it by hand.
 
@@ -115,7 +117,7 @@ Users do not normally run it by hand.
 
 ## `octoba work`
 
-Runs one work step. The [controller](controller.md) generates the WorkflowTemplate and work ConfigMap that run it. It gives the workflow command an installation token for authenticated `gh` commands. See [Work](work.md), [Git Auth](git-auth.md#commands), and [Dead Letter](dead-letter.md).
+Runs one work step. The [controller](controller.md) generates the WorkflowTemplate and work ConfigMap that run it. It gives the workflow command an installation token for authenticated `gh` commands. A trigger step fetches its source message. A schedule step runs without a source message. See [Work](work.md), [Git Auth](git-auth.md#commands), [Dead Letter](dead-letter.md), and [Schedule](schedule.md#work).
 
 Users do not normally run it by hand.
 

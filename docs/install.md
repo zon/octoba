@@ -121,7 +121,7 @@ Point each workflow image at the image from step 5. Run the command in every rep
 octoba apply
 ```
 
-The command uses the Git origin as the repository. Pass `--repo` to override it. It converts the config to an `OctobaConfig` and waits for the controller to report `Ready`. See [Config Image](design/config.md#image), [Config Workflows](design/config.md#workflows), [Apply](design/commands.md#octoba-apply), and [Argo Workflows](design/argo.md#workflows).
+The command uses the Git origin as the repository. Pass `--repo` to override it. It converts the config to an `OctobaConfig` and waits for the controller to report `Ready`. See [Config Image](design/config.md#image), [Config Triggers](design/config.md#triggers), [Apply](design/commands.md#octoba-apply), and [Argo Workflows](design/argo.md#workflows).
 
 ### 7. Enable webhooks when the cluster receives GitHub webhooks
 

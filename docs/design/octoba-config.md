@@ -42,15 +42,19 @@ spec:
   - uri: github.com/zon/octoba
     dir: octoba
     workingDir: true
-  workflows:
+  triggers:
   - name: zon-octoba-1a2b3c4d-orders-created
     subjects: [orders.created]
     command: [./run.sh]
     out:
     - subject: orders.done
+  schedule:
+  - name: weekday-report
+    cron: "0 9 * * 1-5"
+    prompt: Summarize yesterday's orders
 ```
 
-The resource is rigid. It uses objects, not strings. It lists workflows, not a map. It names every workflow.
+The resource is rigid. It uses objects, not strings. It lists triggers and schedules, not maps. It names every workflow.
 
 `metadata.namespace` replaces the config `namespace`. `spec.octobaNamespace` names the chart release namespace.
 
@@ -67,15 +71,18 @@ The resource is rigid. It uses objects, not strings. It lists workflows, not a m
 | `openCodeSecret` | no | Existing OpenCode Secret to mount |
 | `secrets` | no | Default Secret mounts |
 | `repos` | no | Git repositories the work step clones |
-| `workflows` | yes | Workflow list |
+| `triggers` | no | Subject-triggered workflow list |
+| `schedule` | no | Cron-scheduled workflow list |
+
+A config holds at least one trigger or schedule. The CRD allows either list to be empty. The controller rejects a resource with neither.
 
 `image` holds `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `workingDir`, and `githubInstallationId`.
 
-A workflow holds:
+A trigger holds:
 
 | Field | Required | Use |
 |---|---|---|
-| `name` | yes | Workflow name and generated resource name |
+| `name` | yes | Workflow name and generated resource name, at most 63 characters |
 | `subjects` | yes | Subject patterns that trigger the workflow |
 | `prompt` | one of | OpenCode prompt |
 | `command` | one of | Workflow command |
@@ -88,7 +95,18 @@ A workflow holds:
 | `out` | no | Outputs |
 | `secrets` | no | Adds to or overrides the root mounts |
 
-A workflow sets exactly one of `prompt` and `command`. `prompt` and `args` are mutually exclusive.
+A schedule holds the same fields, with `cron` instead of `subjects`:
+
+| Field | Required | Use |
+|---|---|---|
+| `name` | yes | Workflow name, WorkflowTemplate name, and CronWorkflow name, at most 52 characters |
+| `cron` | yes | Cron expression that starts the workflow |
+| `prompt` | one of | OpenCode prompt |
+| `command` | one of | Workflow command |
+| `args` | no | Command arguments |
+| `image`, `model`, `deadLetter`, `ttl`, `mutex`, `out`, `secrets` | no | As for a trigger |
+
+A workflow sets exactly one of `prompt` and `command`. `prompt` and `args` are mutually exclusive. A schedule cannot use input mapping or set `subjects`.
 
 The CRD schema checks field types, required fields, and simple ranges. The controller checks cross-object rules. See [Validation](#validation).
 
@@ -103,7 +121,7 @@ status:
   - type: Ready
     status: "True"
     reason: Reconciled
-    message: Applied 1 workflow
+    message: Applied 1 trigger and 1 schedule
     lastTransitionTime: "2026-12-08T12:00:00Z"
   epoch: "2026-12-08T12:00:00Z"
   consumer: octoba-1a2b3c4d
@@ -122,14 +140,14 @@ status:
 | `consumer` | Durable consumer name on the stream |
 | `resume` | Next stream sequence for a missing consumer |
 | `registeredSubjects` | Subjects the controller added to the stream |
-| `patterns` | Activation sequence for each workflow pattern |
+| `patterns` | Activation sequence for each trigger pattern |
 
-The controller sets `Ready=True` only after it registers the subjects, renders the resources, and reconciles the consumer.
+The controller sets `Ready=True` only after it registers the subjects, renders the resources, and reconciles the consumer. The rendered resources include CronWorkflows. The controller sets `Ready=False` with `Invalid` when the `CronWorkflow` CRD is missing or the API rejects a CronWorkflow.
 
 | Reason | Meaning |
 |---|---|
 | `Reconciled` | The config is ready |
-| `Invalid` | The spec failed validation |
+| `Invalid` | The spec failed validation or a rendered resource was rejected |
 | `MissingSecret` | A required Secret or key is missing |
 | `StreamRejectedSubject` | The stream rejected a subject or pattern |
 | `StreamEpochChanged` | The stream is new, so the controller is rebuilding the consumer |
@@ -143,7 +161,7 @@ The controller retries every failure on the next event or resync. A failed confi
 
 ## Lifecycle
 
-The controller adds an ownerReference to every WorkflowTemplate, work ConfigMap, and OpenCode Secret it manages. When a user deletes the `OctobaConfig`, Kubernetes garbage collection removes them.
+The controller adds an ownerReference to every WorkflowTemplate, work ConfigMap, CronWorkflow, and OpenCode Secret it manages. When a user deletes the `OctobaConfig`, Kubernetes garbage collection removes them. Removing a CronWorkflow also removes the Workflows it started.
 
 A finalizer stops dispatch and deletes the consumer before the resource leaves the cluster. It does not remove stream subjects, the `octoba-git` Secret, or chart resources.
 
@@ -156,7 +174,11 @@ A finalizer stops dispatch and deletes the consumer before the resource leaves t
 Apply checks:
 
 * Field values, defaults, and mutual exclusion
-* Workflow name uniqueness in the CR
+* At least one trigger or schedule
+* Workflow name uniqueness across triggers and schedules
+* Trigger names at most 63 characters and schedule names at most 52 characters
+* Cron grammar for every schedule
+* That a schedule sets no `subjects` and uses no input mapping
 * Output and dead-letter rules
 * Secret existence and keys, including the `octoba-nats` Secret
 * The `namespace` is in `repoNamespaces`
@@ -165,16 +187,21 @@ Apply checks:
 The controller checks:
 
 * The workflow namespace is one the chart grants access to
-* Workflow names are unique in the CR
+* Workflow names are unique across triggers and schedules
+* Trigger names are at most 63 characters and schedule names at most 52
+* Cron grammar for every schedule
+* That a schedule sets no `subjects` and uses no input mapping
+* The `CronWorkflow` CRD exists when the spec has a schedule
 * A generated resource name is not owned by another config
 * The `octoba-nats` Secret exists in the workflow namespace
 * The `octoba-git` Secret has the keys the repos need
 * The mounted Secrets exist and hold the named keys
 * The OpenCode Secret exists when `openCodeSecret` is set
 * The stream accepts every subject and pattern
+* The API accepts every CronWorkflow
 
-A failed check sets `Ready=False` with a reason. Apply prints the condition when it waits for `Ready`.
+The controller sets `Ready=False` with a reason when a check fails. Apply prints the condition while it waits for `Ready`.
 
 ## Size
 
-The CR must fit the Kubernetes object size limit. Apply errors before it writes an oversized CR. The controller reports `Invalid` when rendered resources exceed their limits.
+The CR must fit the Kubernetes object size limit. Apply errors before it writes an oversized CR. The controller reports `Invalid` when rendered resources exceed their limits. The size check covers the resources for triggers and schedules.
