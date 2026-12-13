@@ -42,6 +42,7 @@ type Config struct {
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
 	Triggers        map[string]*Workflow `yaml:"triggers"`
+	Schedule        map[string]*Workflow `yaml:"schedule"`
 }
 
 // Image configures the container image a workflow uses.
@@ -103,6 +104,7 @@ type Workflow struct {
 
 	deadLetterSet bool
 	promptSet     bool
+	subjectsSet   bool
 }
 
 // Set holds the repository config.
@@ -218,6 +220,9 @@ func loadFile(root string, workflowTTL time.Duration) (*Config, error) {
 	if err := config.validateWorkflows(workflowTTL); err != nil {
 		return nil, err
 	}
+	if err := config.validateWorkflowSources(); err != nil {
+		return nil, err
+	}
 
 	return &config, nil
 }
@@ -249,6 +254,17 @@ func (c *Config) validateSubjectPatterns() error {
 	return nil
 }
 
+func (c *Config) validateWorkflowSources() error {
+	if len(c.Triggers) > 0 || len(c.Schedule) > 0 {
+		return nil
+	}
+	return &Error{
+		File:    c.File,
+		Field:   "triggers",
+		Message: "at least one trigger or schedule is required",
+	}
+}
+
 func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
 	if err := validateImage(c.Image, c.File, "image"); err != nil {
 		return err
@@ -258,20 +274,41 @@ func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
 	}
 
 	for _, pattern := range triggerPatterns(c.Triggers) {
-		if err := c.validateWorkflow(pattern, c.Triggers[pattern], workflowTTL); err != nil {
+		if err := c.validateTrigger(pattern, c.Triggers[pattern], workflowTTL); err != nil {
+			return err
+		}
+	}
+	for _, expression := range scheduleExpressions(c.Schedule) {
+		if err := c.validateSchedule(expression, c.Schedule[expression], workflowTTL); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTTL time.Duration) error {
-	field := func(name string) string {
-		return fmt.Sprintf("triggers.%s.%s", pattern, name)
+func (c *Config) validateTrigger(pattern string, workflow *Workflow, workflowTTL time.Duration) error {
+	if workflow == nil {
+		workflow = &Workflow{}
+		c.Triggers[pattern] = workflow
 	}
 
 	workflow.Subjects = subjects.AddPattern(workflow.Subjects, pattern)
 	workflow.Repos = c.Repos
+
+	prefix := fmt.Sprintf("triggers.%s", pattern)
+	if err := c.validateWorkflowFields(prefix, workflow, workflowTTL); err != nil {
+		return err
+	}
+	if err := c.validateWorkflowDeadLetter(prefix, workflow); err != nil {
+		return err
+	}
+	return c.validateOutputs(prefix, workflow, workflow.Subjects)
+}
+
+func (c *Config) validateWorkflowFields(prefix string, workflow *Workflow, workflowTTL time.Duration) error {
+	field := func(name string) string {
+		return prefix + "." + name
+	}
 
 	commandSet := len(workflow.Command) > 0
 	if commandSet && workflow.promptSet {
@@ -310,15 +347,7 @@ func (c *Config) validateWorkflow(pattern string, workflow *Workflow, workflowTT
 	}
 	workflow.EffectiveTTL = ttl
 
-	if err := validateWorkflowMutex(workflow.Mutex, c.File, field("mutex")); err != nil {
-		return err
-	}
-
-	if err := c.validateWorkflowDeadLetter(pattern, workflow); err != nil {
-		return err
-	}
-
-	return c.validateOutputs(pattern, workflow)
+	return validateWorkflowMutex(workflow.Mutex, c.File, field("mutex"))
 }
 
 func validateImage(image *Image, file, field string) error {

@@ -65,9 +65,9 @@ func (o *Output) UnmarshalYAML(value *yaml.Node) error {
 	}
 }
 
-func (c *Config) validateOutputs(pattern string, workflow *Workflow) error {
+func (c *Config) validateOutputs(prefix string, workflow *Workflow, triggers []string) error {
 	field := func(index int, name string) string {
-		value := fmt.Sprintf("triggers.%s.out[%d]", pattern, index)
+		value := fmt.Sprintf("%s.out[%d]", prefix, index)
 		if name == "" {
 			return value
 		}
@@ -118,7 +118,7 @@ func (c *Config) validateOutputs(pattern string, workflow *Workflow) error {
 		}
 		fileOwners[output.File] = index
 
-		for _, trigger := range workflow.Subjects {
+		for _, trigger := range triggers {
 			if subjects.Match(trigger, output.Subject) {
 				return &Error{
 					File:    c.File,

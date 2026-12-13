@@ -30,13 +30,31 @@ func (c *Config) validateInputMappings() error {
 		if workflow == nil {
 			continue
 		}
-		if err := validateDisallowedInputMapping(c.File, fmt.Sprintf("triggers.%s", pattern), pattern); err != nil {
+		prefix := fmt.Sprintf("triggers.%s", pattern)
+		if err := validateDisallowedInputMapping(c.File, prefix, pattern); err != nil {
 			return err
 		}
-		if err := validateDisallowedInputMapping(c.File, fmt.Sprintf("triggers.%s.name", pattern), workflow.Name); err != nil {
+		if err := validateDisallowedInputMapping(c.File, prefix+".name", workflow.Name); err != nil {
 			return err
 		}
-		if err := validateWorkflowInputMappings(c.File, pattern, workflow); err != nil {
+		if err := validateWorkflowInputMappings(c.File, prefix, workflow, true); err != nil {
+			return err
+		}
+	}
+
+	for _, expression := range scheduleExpressions(c.Schedule) {
+		workflow := c.Schedule[expression]
+		if workflow == nil {
+			continue
+		}
+		prefix := fmt.Sprintf("schedule.%s", expression)
+		if err := validateDisallowedInputMapping(c.File, prefix, expression); err != nil {
+			return err
+		}
+		if err := validateDisallowedInputMapping(c.File, prefix+".name", workflow.Name); err != nil {
+			return err
+		}
+		if err := validateWorkflowInputMappings(c.File, prefix, workflow, false); err != nil {
 			return err
 		}
 	}
@@ -44,9 +62,9 @@ func (c *Config) validateInputMappings() error {
 	return nil
 }
 
-func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) error {
+func validateWorkflowInputMappings(file, prefix string, workflow *Workflow, allowMapping bool) error {
 	field := func(name string) string {
-		return fmt.Sprintf("triggers.%s.%s", pattern, name)
+		return prefix + "." + name
 	}
 
 	for index, subject := range workflow.Subjects {
@@ -72,21 +90,26 @@ func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) err
 		return err
 	}
 
-	if err := validateAllowedInputMapping(file, field("prompt"), workflow.Prompt); err != nil {
+	validateInput := validateAllowedInputMapping
+	if !allowMapping {
+		validateInput = validateDisallowedInputMapping
+	}
+
+	if err := validateInput(file, field("prompt"), workflow.Prompt); err != nil {
 		return err
 	}
 	for index, value := range workflow.Command {
-		if err := validateAllowedInputMapping(file, fmt.Sprintf("%s[%d]", field("command"), index), value); err != nil {
+		if err := validateInput(file, fmt.Sprintf("%s[%d]", field("command"), index), value); err != nil {
 			return err
 		}
 	}
 	for index, value := range workflow.Args {
-		if err := validateAllowedInputMapping(file, fmt.Sprintf("%s[%d]", field("args"), index), value); err != nil {
+		if err := validateInput(file, fmt.Sprintf("%s[%d]", field("args"), index), value); err != nil {
 			return err
 		}
 	}
 	for index, output := range workflow.Out {
-		if err := validateOutputInputMappings(file, fmt.Sprintf("%s[%d]", field("out"), index), output); err != nil {
+		if err := validateOutputInputMappings(file, fmt.Sprintf("%s[%d]", field("out"), index), output, allowMapping); err != nil {
 			return err
 		}
 	}
@@ -94,7 +117,7 @@ func validateWorkflowInputMappings(file, pattern string, workflow *Workflow) err
 	return nil
 }
 
-func validateOutputInputMappings(file, field string, output Output) error {
+func validateOutputInputMappings(file, field string, output Output, allowMapping bool) error {
 	subjectField := field + ".subject"
 	if output.stringForm {
 		subjectField = field
@@ -108,7 +131,10 @@ func validateOutputInputMappings(file, field string, output Output) error {
 	if err := validateDisallowedInputMapping(file, field+".file", output.File); err != nil {
 		return err
 	}
-	return validateAllowedInputMapping(file, field+".default", output.Default)
+	if allowMapping {
+		return validateAllowedInputMapping(file, field+".default", output.Default)
+	}
+	return validateDisallowedInputMapping(file, field+".default", output.Default)
 }
 
 func validateImageMappings(image *Image, file, field string) error {

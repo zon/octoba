@@ -13,7 +13,7 @@ import (
 
 func TestLoadDiscoversConfigFile(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\noctobaNamespace: system\n")
+	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\noctobaNamespace: system\ntriggers:\n  orders.created:\n    command: [run]\n")
 	writeFile(t, root, ".octoba/orders.yaml", "namespace: ignored\ntriggers: [unclosed\n")
 	writeFile(t, root, ".octoba/notes.txt", "namespace: ignored\n")
 	writeFile(t, root, ".octoba/nested/extra.yaml", "namespace: nested\n")
@@ -60,7 +60,7 @@ func TestLoadRequiresConfigFile(t *testing.T) {
 
 func TestLoadKubernetesContext(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/config.yaml", "context: kind-orders\nnamespace: shop\n")
+	writeFile(t, root, ".octoba/config.yaml", "context: kind-orders\nnamespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	set, err := Load(root)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestLoadKubernetesContext(t *testing.T) {
 
 func TestLoadDefaultsOctobaNamespace(t *testing.T) {
 	root := t.TempDir()
-	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\n")
+	writeFile(t, root, ".octoba/config.yaml", "namespace: shop\ntriggers:\n  orders.created:\n    command: [run]\n")
 
 	set, err := Load(root)
 	if err != nil {
