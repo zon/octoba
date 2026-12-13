@@ -30,6 +30,10 @@ func publishOutput(ctx context.Context, publisher MessagePublisher, plan *Plan, 
 }
 
 func outputMessageID(source Source, args Args, subject string) string {
+	if args.Run != "" {
+		return messageID(args.Run, args.Namespace, args.Name, subject)
+	}
+
 	stream := source.Stream
 	if stream == "" {
 		stream = args.Stream
@@ -43,14 +47,17 @@ func outputMessageID(source Source, args Args, subject string) string {
 		sequence = args.Sequence
 	}
 
-	value := strings.Join([]string{
+	return messageID(
 		stream,
 		epoch,
 		strconv.FormatUint(sequence, 10),
 		args.Namespace,
 		args.Name,
 		subject,
-	}, "\x00")
-	sum := sha256.Sum256([]byte(value))
+	)
+}
+
+func messageID(values ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(values, "\x00")))
 	return hex.EncodeToString(sum[:])
 }
