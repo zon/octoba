@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/robfig/cron/v3"
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/config"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
 
@@ -26,6 +29,15 @@ const (
 )
 
 const maxResourceBytes = 1024 * 1024
+
+// cronWorkflowCRDName is the CustomResourceDefinition a schedule requires.
+const cronWorkflowCRDName = "cronworkflows.argoproj.io"
+
+var customResourceDefinitionResource = schema.GroupVersionResource{
+	Group:    "apiextensions.k8s.io",
+	Version:  "v1",
+	Resource: "customresourcedefinitions",
+}
 
 // ReadyCondition returns the Ready condition on a config.
 func ReadyCondition(cfg *apply.OctobaConfig) (apply.OctobaCondition, bool) {
@@ -83,6 +95,25 @@ type KubernetesSecretReader struct {
 	Client kubernetes.Interface
 }
 
+// CRDChecker reports whether a CustomResourceDefinition is installed.
+type CRDChecker interface {
+	CheckCRD(ctx context.Context, name string) error
+}
+
+// KubernetesCRDChecker checks CustomResourceDefinitions through a dynamic client.
+type KubernetesCRDChecker struct {
+	Dynamic dynamic.Interface
+}
+
+// CheckCRD returns the Get error, including NotFound when the CRD is absent.
+func (c *KubernetesCRDChecker) CheckCRD(ctx context.Context, name string) error {
+	if c.Dynamic == nil {
+		return fmt.Errorf("check CustomResourceDefinition %q: dynamic client is nil", name)
+	}
+	_, err := c.Dynamic.Resource(customResourceDefinitionResource).Get(ctx, name, metav1.GetOptions{})
+	return err
+}
+
 // GetSecret returns one Secret from a namespace.
 func (r *KubernetesSecretReader) GetSecret(
 	ctx context.Context,
@@ -114,23 +145,158 @@ func validateSpec(cfg *apply.OctobaConfig) error {
 		return conditionError(ReasonInvalid, "spec: at least one trigger or schedule is required")
 	}
 
-	names := make(map[string]int, len(cfg.Spec.Triggers))
+	names := make(map[string]string, len(cfg.Spec.Triggers)+len(cfg.Spec.Schedule))
 	for index := range cfg.Spec.Triggers {
 		workflow := &cfg.Spec.Triggers[index]
 		field := fmt.Sprintf("spec.triggers[%d]", index)
-		if strings.TrimSpace(workflow.Name) == "" {
-			return conditionError(ReasonInvalid, "%s.name: required", field)
+		if err := validateWorkflowName(field, workflow.Name, config.MaxWorkflowNameLength); err != nil {
+			return err
 		}
-		if previous, ok := names[workflow.Name]; ok {
+		if err := recordWorkflowName(names, field, workflow.Name); err != nil {
+			return err
+		}
+	}
+	for index := range cfg.Spec.Schedule {
+		workflow := &cfg.Spec.Schedule[index]
+		field := fmt.Sprintf("spec.schedule[%d]", index)
+		if err := validateWorkflowName(field, workflow.Name, config.MaxScheduleNameLength); err != nil {
+			return err
+		}
+		if err := recordWorkflowName(names, field, workflow.Name); err != nil {
+			return err
+		}
+		if err := validateSchedule(field, workflow); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateWorkflowName(field, name string, limit int) error {
+	if strings.TrimSpace(name) == "" {
+		return conditionError(ReasonInvalid, "%s.name: required", field)
+	}
+	if len(name) > limit {
+		return conditionError(
+			ReasonInvalid,
+			"%s.name: %q is longer than %d characters",
+			field,
+			name,
+			limit,
+		)
+	}
+	return nil
+}
+
+func recordWorkflowName(names map[string]string, field, name string) error {
+	previous, ok := names[name]
+	if !ok {
+		names[name] = field
+		return nil
+	}
+	return conditionError(
+		ReasonInvalid,
+		"%s.name: %q is already used by %s; set an explicit name",
+		field,
+		name,
+		previous,
+	)
+}
+
+func validateSchedule(field string, workflow *apply.OctobaWorkflow) error {
+	if strings.TrimSpace(workflow.Cron) == "" {
+		return conditionError(ReasonInvalid, "%s.cron: required", field)
+	}
+	if _, err := cron.ParseStandard(workflow.Cron); err != nil {
+		return conditionError(
+			ReasonInvalid,
+			"%s.cron: invalid cron expression %q: %v",
+			field,
+			workflow.Cron,
+			err,
+		)
+	}
+	if len(workflow.Subjects) > 0 {
+		return conditionError(ReasonInvalid, "%s.subjects: must not be set on a schedule", field)
+	}
+	return validateScheduleInputs(field, workflow)
+}
+
+func validateScheduleInputs(field string, workflow *apply.OctobaWorkflow) error {
+	if mapping := firstInputMapping(workflow.Prompt); mapping != "" {
+		return conditionError(
+			ReasonInvalid,
+			"%s.prompt: input mapping {{%s}} is not allowed",
+			field,
+			mapping,
+		)
+	}
+	for index, value := range workflow.Command {
+		if mapping := firstInputMapping(value); mapping != "" {
 			return conditionError(
 				ReasonInvalid,
-				"%s.name: %q is already used by spec.triggers[%d]",
+				"%s.command[%d]: input mapping {{%s}} is not allowed",
 				field,
-				workflow.Name,
-				previous,
+				index,
+				mapping,
 			)
 		}
-		names[workflow.Name] = index
+	}
+	for index, value := range workflow.Args {
+		if mapping := firstInputMapping(value); mapping != "" {
+			return conditionError(
+				ReasonInvalid,
+				"%s.args[%d]: input mapping {{%s}} is not allowed",
+				field,
+				index,
+				mapping,
+			)
+		}
+	}
+	for index, output := range workflow.Out {
+		if mapping := firstInputMapping(output.Default); mapping != "" {
+			return conditionError(
+				ReasonInvalid,
+				"%s.out[%d].default: input mapping {{%s}} is not allowed",
+				field,
+				index,
+				mapping,
+			)
+		}
+	}
+	return nil
+}
+
+func firstInputMapping(value string) string {
+	start := strings.Index(value, "{{")
+	if start < 0 {
+		return ""
+	}
+	value = value[start+2:]
+	end := strings.Index(value, "}}")
+	if end < 0 {
+		return ""
+	}
+	return value[:end]
+}
+
+func validateCronWorkflowCRD(ctx context.Context, cfg *apply.OctobaConfig, checker CRDChecker) error {
+	if len(cfg.Spec.Schedule) == 0 {
+		return nil
+	}
+	if checker == nil {
+		return fmt.Errorf("check CronWorkflow CRD %q: CRD checker is nil", cronWorkflowCRDName)
+	}
+	err := checker.CheckCRD(ctx, cronWorkflowCRDName)
+	if apierrors.IsNotFound(err) {
+		return conditionError(
+			ReasonInvalid,
+			"CronWorkflow CRD %q is not installed; install Argo Workflows with the CronWorkflow CRD",
+			cronWorkflowCRDName,
+		)
+	}
+	if err != nil {
+		return fmt.Errorf("get CustomResourceDefinition %q: %w", cronWorkflowCRDName, err)
 	}
 	return nil
 }
@@ -146,26 +312,13 @@ func validateSecrets(ctx context.Context, cfg *apply.OctobaConfig, reader Secret
 		return err
 	}
 	for index := range cfg.Spec.Triggers {
-		workflow := &cfg.Spec.Triggers[index]
-		for _, mount := range workflowSecrets(cfg, workflow) {
-			secret, err := requiredSecret(ctx, reader, cfg.Namespace, mount.Name, "workflow "+workflow.Name)
-			if err != nil {
-				return err
-			}
-			key := mount.FileKey()
-			if key == "" {
-				continue
-			}
-			if _, ok := secret.Data[key]; !ok {
-				return conditionError(
-					ReasonMissingSecret,
-					"workflow %q: Secret %q in namespace %q is missing key %q",
-					workflow.Name,
-					mount.Name,
-					cfg.Namespace,
-					key,
-				)
-			}
+		if err := validateWorkflowSecrets(ctx, cfg, reader, &cfg.Spec.Triggers[index]); err != nil {
+			return err
+		}
+	}
+	for index := range cfg.Spec.Schedule {
+		if err := validateWorkflowSecrets(ctx, cfg, reader, &cfg.Spec.Schedule[index]); err != nil {
+			return err
 		}
 	}
 	if cfg.Spec.OpenCodeSecret != "" {
@@ -177,6 +330,35 @@ func validateSecrets(ctx context.Context, cfg *apply.OctobaConfig, reader Secret
 			"OpenCode",
 		); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validateWorkflowSecrets(
+	ctx context.Context,
+	cfg *apply.OctobaConfig,
+	reader SecretReader,
+	workflow *apply.OctobaWorkflow,
+) error {
+	for _, mount := range workflowSecrets(cfg, workflow) {
+		secret, err := requiredSecret(ctx, reader, cfg.Namespace, mount.Name, "workflow "+workflow.Name)
+		if err != nil {
+			return err
+		}
+		key := mount.FileKey()
+		if key == "" {
+			continue
+		}
+		if _, ok := secret.Data[key]; !ok {
+			return conditionError(
+				ReasonMissingSecret,
+				"workflow %q: Secret %q in namespace %q is missing key %q",
+				workflow.Name,
+				mount.Name,
+				cfg.Namespace,
+				key,
+			)
 		}
 	}
 	return nil

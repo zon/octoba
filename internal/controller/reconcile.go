@@ -54,6 +54,7 @@ type Reconciler struct {
 	Resources    apply.ResourceStore
 	Cluster      *apply.ClusterConfig
 	Secrets      SecretReader
+	CRDs         CRDChecker
 	Status       StatusStore
 	Stream       apply.StreamClient
 	Consumers    ConsumerClient
@@ -106,6 +107,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 		return err
 	}
 	if err := validateSpec(cfg); err != nil {
+		return err
+	}
+	if err := validateCronWorkflowCRD(ctx, cfg, r.CRDs); err != nil {
 		return err
 	}
 	if err := validateSecrets(ctx, cfg, r.Secrets); err != nil {

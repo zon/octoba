@@ -3,12 +3,18 @@ package controller
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/zon/octoba/internal/apply"
+	"github.com/zon/octoba/internal/config"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/dynamic"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
 func TestReconcileReportsNamespaceNotAllowed(t *testing.T) {
@@ -100,6 +106,253 @@ func TestReconcileReportsInvalidWorkflowNames(t *testing.T) {
 	assertReady(t, status.last, "False", ReasonInvalid)
 	if len(store.creates) != 0 {
 		t.Errorf("creates = %d, want 0", len(store.creates))
+	}
+}
+
+func TestReconcileRejectsInvalidWorkflowNames(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   func() *apply.OctobaConfig
+		contains []string
+	}{
+		{
+			name: "empty trigger name",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = ""
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].name", "required"},
+		},
+		{
+			name: "long trigger name",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = strings.Repeat("a", config.MaxWorkflowNameLength+1)
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].name", "63"},
+		},
+		{
+			name: "empty schedule name",
+			config: func() *apply.OctobaConfig {
+				return testScheduleConfig("", "0 9 * * 1-5")
+			},
+			contains: []string{"spec.schedule[0].name", "required"},
+		},
+		{
+			name: "long schedule name",
+			config: func() *apply.OctobaConfig {
+				return testScheduleConfig(strings.Repeat("a", config.MaxScheduleNameLength+1), "0 9 * * 1-5")
+			},
+			contains: []string{"spec.schedule[0].name", "52"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := tt.config()
+			store := &memoryStore{}
+			status := &memoryStatus{}
+
+			err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+			if err == nil {
+				t.Fatal("Reconcile() error = nil, want an invalid name")
+			}
+			assertReady(t, status.last, "False", ReasonInvalid)
+			assertMessage(t, status.last, tt.contains...)
+			if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+				t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+			}
+		})
+	}
+}
+
+func TestReconcileReportsNameCollisionAcrossTriggersAndSchedules(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+		Name:    cfg.Spec.Triggers[0].Name,
+		Cron:    "@hourly",
+		Command: []string{"run"},
+	}}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want a duplicate name")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "spec.schedule[0].name", "explicit name")
+}
+
+func TestReconcileRejectsInvalidSchedules(t *testing.T) {
+	tests := []struct {
+		name     string
+		schedule apply.OctobaWorkflow
+		contains []string
+	}{
+		{
+			name:     "empty cron",
+			schedule: apply.OctobaWorkflow{Name: "weekday-report", Command: []string{"run"}},
+			contains: []string{"cron", "required"},
+		},
+		{
+			name:     "invalid cron",
+			schedule: apply.OctobaWorkflow{Name: "weekday-report", Cron: "not a cron", Command: []string{"run"}},
+			contains: []string{"cron", "invalid cron expression"},
+		},
+		{
+			name: "subjects",
+			schedule: apply.OctobaWorkflow{
+				Name:     "weekday-report",
+				Cron:     "@hourly",
+				Subjects: []string{"orders.created"},
+				Command:  []string{"run"},
+			},
+			contains: []string{"subjects", "must not be set"},
+		},
+		{
+			name: "prompt mapping",
+			schedule: apply.OctobaWorkflow{
+				Name:   "weekday-report",
+				Cron:   "@hourly",
+				Prompt: "Review {{body.order.id}}",
+			},
+			contains: []string{"prompt", "mapping"},
+		},
+		{
+			name: "command mapping",
+			schedule: apply.OctobaWorkflow{
+				Name:    "weekday-report",
+				Cron:    "@hourly",
+				Command: []string{"run", "{{subject}}"},
+			},
+			contains: []string{"command[1]", "mapping"},
+		},
+		{
+			name: "args mapping",
+			schedule: apply.OctobaWorkflow{
+				Name:    "weekday-report",
+				Cron:    "@hourly",
+				Command: []string{"run"},
+				Args:    []string{"{{header.tenant}}"},
+			},
+			contains: []string{"args[0]", "mapping"},
+		},
+		{
+			name: "output default mapping",
+			schedule: apply.OctobaWorkflow{
+				Name:    "weekday-report",
+				Cron:    "@hourly",
+				Command: []string{"run"},
+				Out: []config.Output{{
+					Subject: "review.created",
+					Default: "{{body.order.total}}",
+				}},
+			},
+			contains: []string{"out[0].default", "mapping"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Spec.Triggers = nil
+			cfg.Spec.Schedule = []apply.OctobaWorkflow{tt.schedule}
+			store := &memoryStore{}
+			status := &memoryStatus{}
+
+			err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+			if err == nil {
+				t.Fatal("Reconcile() error = nil, want an invalid schedule")
+			}
+			assertReady(t, status.last, "False", ReasonInvalid)
+			assertMessage(t, status.last, tt.contains...)
+			if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+				t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+			}
+		})
+	}
+}
+
+func TestReconcileAcceptsWorkflowNamesAtTheLimit(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  *apply.OctobaConfig
+	}{
+		{
+			name: "trigger name",
+			cfg: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = strings.Repeat("a", config.MaxWorkflowNameLength)
+				return cfg
+			}(),
+		},
+		{
+			name: "schedule name",
+			cfg: testScheduleConfig(
+				strings.Repeat("a", config.MaxScheduleNameLength),
+				"0 9 * * 1-5",
+			),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := &memoryStore{}
+			status := &memoryStatus{}
+
+			if err := testReconciler(store, testSecrets(tt.cfg), status).Reconcile(context.Background(), tt.cfg); err != nil {
+				t.Fatalf("Reconcile() error = %v", err)
+			}
+			assertReady(t, status.last, "True", ReasonReconciled)
+		})
+	}
+}
+
+func TestReconcileRejectsMissingCronWorkflowCRD(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
+	existing := testOwnedTemplate(cfg, "orders-created", "old-image")
+	store := &memoryStore{existing: apply.ExistingResources{
+		WorkflowTemplates: []*apply.WorkflowTemplate{existing},
+	}}
+	status := &memoryStatus{}
+	reconciler := testReconciler(store, testSecrets(cfg), status)
+	reconciler.CRDs = &KubernetesCRDChecker{Dynamic: testDynamicClient(false)}
+
+	err := reconciler.Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want a missing CronWorkflow CRD")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "CronWorkflow", "CRD", cronWorkflowCRDName)
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+	if existing.Spec.Templates[0].Container.Image != "old-image" {
+		t.Error("existing WorkflowTemplate was changed")
+	}
+}
+
+func TestReconcileLeavesResourcesOnInvalidSchedule(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "not a cron")
+	existing := testOwnedTemplate(cfg, "orders-created", "old-image")
+	store := &memoryStore{existing: apply.ExistingResources{
+		WorkflowTemplates: []*apply.WorkflowTemplate{existing},
+	}}
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want an invalid schedule")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+	if existing.Spec.Templates[0].Container.Image != "old-image" {
+		t.Error("existing WorkflowTemplate was changed")
 	}
 }
 
@@ -224,7 +477,47 @@ func testReconciler(store *memoryStore, secrets map[string]*corev1.Secret, statu
 		Resources: store,
 		Cluster:   testCluster(),
 		Secrets:   &memorySecretReader{secrets: secrets},
+		CRDs:      &KubernetesCRDChecker{Dynamic: testDynamicClient(true)},
 		Status:    status,
+	}
+}
+
+func testScheduleConfig(name, cron string) *apply.OctobaConfig {
+	cfg := testConfig()
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+		Name:    name,
+		Cron:    cron,
+		Command: []string{"run"},
+	}}
+	return cfg
+}
+
+func testDynamicClient(cronWorkflowCRD bool) dynamic.Interface {
+	var objects []runtime.Object
+	if cronWorkflowCRD {
+		objects = append(objects, &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "apiextensions.k8s.io/v1",
+			"kind":       "CustomResourceDefinition",
+			"metadata":   map[string]interface{}{"name": cronWorkflowCRDName},
+		}})
+	}
+	return dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), objects...)
+}
+
+func assertMessage(t *testing.T, cfg *apply.OctobaConfig, contains ...string) {
+	t.Helper()
+	if cfg == nil {
+		t.Fatal("controller wrote no status")
+	}
+	condition, ok := ReadyCondition(cfg)
+	if !ok {
+		t.Fatal("status has no Ready condition")
+	}
+	for _, part := range contains {
+		if !strings.Contains(condition.Message, part) {
+			t.Errorf("Ready message = %q, want it to contain %q", condition.Message, part)
+		}
 	}
 }
 

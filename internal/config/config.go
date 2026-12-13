@@ -23,10 +23,15 @@ const DefaultWorkflowTTL = 168 * time.Hour
 
 const (
 	// ConfigFile is the repository config path relative to the repository root.
-	ConfigFile            = ".octoba/config.yaml"
+	ConfigFile = ".octoba/config.yaml"
+	// MaxWorkflowNameLength is the longest trigger workflow name.
+	MaxWorkflowNameLength = 63
+	// MaxScheduleNameLength is the longest schedule workflow name.
+	MaxScheduleNameLength = 52
+
 	configName            = "config"
-	maxWorkflowNameLength = 63
-	maxScheduleNameLength = 52
+	maxWorkflowNameLength = MaxWorkflowNameLength
+	maxScheduleNameLength = MaxScheduleNameLength
 	workflowHashLength    = 8
 )
 
