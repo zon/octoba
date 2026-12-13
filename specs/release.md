@@ -291,7 +291,7 @@ Octoba SHALL document install in `docs/install.md`. `README.md` SHALL link it an
 
 Install SHALL require:
 
-* A Kubernetes cluster with Argo Workflows
+* A Kubernetes cluster with Argo Workflows and the `CronWorkflow` CRD for schedules
 * NATS with JetStream and the stream described in [Cluster Config](cluster-config.md#requirement-nats-stream)
 * The NATS Secret described in [Cluster Config](cluster-config.md#requirement-connection-settings)
 * The Octoba namespace and every repo namespace
@@ -341,6 +341,8 @@ Octoba SHALL document upgrade in `docs/upgrade.md`. Upgrade SHALL follow these s
 
 The chart and commands SHALL replace resources in place. Workflows already created SHALL keep the image they started with. The new controller SHALL process messages already in the stream. The controller and webhook gateway SHALL run the same version after the upgrade. The CRD is alpha, so apply SHALL rewrite each config after the chart upgrade.
 
+`docs/upgrade.md` SHALL tell the user that the repository config `workflows` map is now `triggers` and that a config that still uses `workflows` fails with an error naming `triggers`. It SHALL tell the user to add `schedule` entries for cron workflows and to install Argo Workflows with the `CronWorkflow` CRD before applying a schedule.
+
 #### Scenario: Upgrade keeps existing state
 - GIVEN a cluster with applied repositories
 - WHEN the user follows the upgrade steps
@@ -357,6 +359,17 @@ The chart and commands SHALL replace resources in place. Workflows already creat
 - WHEN the new controller starts
 - THEN it creates Workflows for them
 
+#### Scenario: Old config fails with the rename
+- GIVEN a repository config that still uses `workflows`
+- WHEN the user runs `octoba apply` after the upgrade
+- THEN the command fails with an error naming `triggers`
+
+#### Scenario: Schedule is added after the upgrade
+- GIVEN an upgraded chart with the `CronWorkflow` CRD
+- AND a repository config with a `schedule` entry
+- WHEN the user runs `octoba apply`
+- THEN the controller creates the schedule CronWorkflow and reports `Ready=True`
+
 #### Scenario: Both services move together
 - GIVEN an upgrade from one version to another
 - WHEN the user follows the upgrade steps
@@ -365,7 +378,7 @@ The chart and commands SHALL replace resources in place. Workflows already creat
 
 ### Requirement: Release Verification
 
-The kind suite SHALL build the image, load it into the cluster, install the chart, and run the CLI. It SHALL prove chart install, bootstrap check, apply, status, dispatch, work, webhook subjects, delete, and replay as one flow. It SHALL use the built image for the controller and the webhook gateway. Its work image SHALL include the binary from the built image, `git`, and `gh`. See [Testing](../docs/testing.md).
+The kind suite SHALL build the image, load it into the cluster, install the chart, and run the CLI. It SHALL prove chart install, bootstrap check, apply, status, dispatch, work, schedule, webhook subjects, delete, and replay as one flow. It SHALL use the built image for the controller and the webhook gateway. Its work image SHALL include the binary from the built image, `git`, and `gh`. See [Testing](../docs/testing.md).
 
 #### Scenario: Suite uses the built image
 - GIVEN the kind suite
@@ -377,4 +390,4 @@ The kind suite SHALL build the image, load it into the cluster, install the char
 #### Scenario: Full flow passes
 - GIVEN the kind suite
 - WHEN it runs
-- THEN chart install, bootstrap check, apply, dispatch, work, webhooks subjects, delete, and replay pass
+- THEN chart install, bootstrap check, apply, dispatch, work, schedule, webhooks subjects, delete, and replay pass

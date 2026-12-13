@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, workflow, subject, input, and output names Octoba uses. It also defines workflow prompts, OpenCode models, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/config.md).
+Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, trigger, schedule, workflow, subject, input, and output names Octoba uses. It also defines workflow prompts, OpenCode models, schedule cron expressions, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/config.md) and [Schedule Design](../docs/design/schedule.md).
 
 ## Requirements
 
@@ -22,6 +22,35 @@ A command that reads repository config MUST read `.octoba/config.yaml` in the re
 - GIVEN a repository without `.octoba/config.yaml`
 - WHEN the command reads repository config
 - THEN it reports an error naming the file
+
+### Requirement: Workflow Sources
+
+A config MUST set at least one trigger or schedule. It MAY set both. It MUST reject the former `workflows` map and report that the key is now `triggers`.
+
+#### Scenario: Trigger-only config
+
+- GIVEN a config with a `triggers` entry and no `schedule`
+- WHEN the config is validated
+- THEN the config is accepted
+
+#### Scenario: Schedule-only config
+
+- GIVEN a config with a `schedule` entry and no `triggers`
+- WHEN the config is validated
+- THEN the config is accepted
+
+#### Scenario: No workflow source
+
+- GIVEN a config with neither `triggers` nor `schedule`
+- WHEN the config is validated
+- THEN the command reports an error naming the config
+
+#### Scenario: Former workflows map is rejected
+
+- GIVEN a config that still uses `workflows`
+- WHEN the config is validated
+- THEN the command reports an error naming `triggers`
+- AND it does not write an `OctobaConfig`
 
 ### Requirement: Namespace Settings
 
@@ -100,7 +129,7 @@ A workflow `image` MUST override the top-level `image`.
 
 ### Requirement: Repository List
 
-A config MAY set `repos` as a list. Every workflow in the file MUST use the same list. An entry MAY be a string or an object. A string MUST be short form for `{uri: <string>}`.
+A config MAY set `repos` as a list. Every trigger and schedule in the file MUST use the same list. An entry MAY be a string or an object. A string MUST be short form for `{uri: <string>}`.
 
 Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git@<host>:<path>` value MUST use SSH. An `ssh://` value MUST use SSH. An `https://` value MUST use HTTPS. Octoba MUST reject `http://` and any other scheme. See [Git Auth](../docs/design/git-auth.md#transport).
 
@@ -217,52 +246,85 @@ The identifier SHALL name the `OctobaConfig`, set its `part-of` label, and prefi
 
 A workflow name MUST be normalized to a DNS label by lowercasing it, replacing every non-alphanumeric character with `-`, and trimming leading and trailing `-`.
 
-An explicit workflow `name` MUST be at most 63 characters after normalization.
+An explicit trigger `name` MUST be at most 63 characters after normalization. An explicit schedule `name` MUST be at most 52 characters after normalization, so Argo can append a run suffix within the 63 character limit.
 
-The default name MUST be the normalized `<repository identifier>-<subject-pattern>`. When the normalized default exceeds 63 characters, the command MUST truncate it to leave room for a short hash and append a hash of the raw `<repository identifier>:<subject-pattern>`, so the result is at most 63 characters and deterministic.
+The default trigger name MUST be the normalized `<repository identifier>-<subject-pattern>`. When the normalized default exceeds 63 characters, the command MUST truncate it to leave room for a short hash and append a hash of the raw `<repository identifier>:<subject-pattern>`, so the result is at most 63 characters and deterministic.
 
-Two workflows in one config MUST NOT produce the same name, including two truncated defaults. A collision MUST be an error.
+The default schedule name MUST be the normalized `<repository identifier>-schedule-<cron>`. When the normalized default exceeds 52 characters, the command MUST truncate it to leave room for a short hash and append a hash of the raw `<repository identifier>:schedule:<cron>`, so the result is at most 52 characters and deterministic.
 
-#### Scenario: Explicit name is normalized
+Triggers and schedules share one name space. Two of them in one config MUST NOT produce the same name, including two truncated defaults or a trigger and a schedule. A collision MUST be an error.
 
-- GIVEN a workflow with `name: Orders_Created!`
+#### Scenario: Explicit trigger name is normalized
+
+- GIVEN a trigger with `name: Orders_Created!`
 - WHEN the config is validated
 - THEN the workflow name is `orders-created`
 
-#### Scenario: Explicit name length
+#### Scenario: Explicit trigger name length
 
-- GIVEN an explicit name that normalizes to 63 characters
+- GIVEN an explicit trigger name that normalizes to 63 characters
 - WHEN the config is validated
 - THEN the name is accepted
 - AND a name that normalizes to 64 characters is rejected
 
-#### Scenario: Default name
+#### Scenario: Explicit schedule name length
+
+- GIVEN an explicit schedule name that normalizes to 52 characters
+- WHEN the config is validated
+- THEN the name is accepted
+- AND a name that normalizes to 53 characters is rejected
+
+#### Scenario: Default trigger name
 
 - GIVEN a repository identifier `zon-octoba-1a2b3c4d`
 - AND the pattern `orders.created`
 - WHEN the config is validated
 - THEN the workflow name is `zon-octoba-1a2b3c4d-orders-created`
 
-#### Scenario: Long default name
+#### Scenario: Default schedule name
 
-- GIVEN a default name that exceeds 63 characters after normalization
+- GIVEN a repository identifier `zon-octoba-1a2b3c4d`
+- AND the cron key `@hourly`
+- WHEN the config is validated
+- THEN the workflow name is `zon-octoba-1a2b3c4d-schedule-hourly`
+
+#### Scenario: Long trigger default name
+
+- GIVEN a trigger default name that exceeds 63 characters after normalization
 - WHEN the config is validated
 - THEN the result is at most 63 characters
 - AND the result is stable across runs
 - AND two different raw names produce different results
 
-#### Scenario: Workflow name collision
+#### Scenario: Long schedule default name
 
-- GIVEN two workflows that produce the same name
+- GIVEN a schedule default name that exceeds 52 characters after normalization
+- WHEN the config is validated
+- THEN the result is at most 52 characters
+- AND the result is stable across runs
+- AND two different cron expressions produce different results
+
+#### Scenario: Trigger and schedule name collision
+
+- GIVEN a trigger and a schedule that produce the same name
+- WHEN the config is validated
+- THEN the command reports an error
+- AND the error tells the user to set an explicit name on one workflow
+
+#### Scenario: Trigger name collision
+
+- GIVEN two triggers that produce the same name
 - WHEN the config is validated
 - THEN the command reports an error
 - AND the error tells the user to set an explicit name on one workflow
 
 ### Requirement: Workflow Definition
 
-Each workflow MUST set exactly one of `command` or `prompt`. `command` MUST be non-empty. `prompt` MUST be non-empty. `args` is optional and MUST NOT be set with `prompt`.
+Each trigger and schedule workflow MUST set exactly one of `command` or `prompt`. `command` MUST be non-empty. `prompt` MUST be non-empty. `args` is optional and MUST NOT be set with `prompt`.
 
-The config MUST map each workflow to a subject pattern. A workflow MAY set `subjects` with more subject patterns. The mapped pattern SHALL be added to `subjects`, and repeats SHALL be removed.
+Each trigger MUST map to a subject pattern. A trigger MAY set `subjects` with more subject patterns. The mapped pattern SHALL be added to `subjects`, and repeats SHALL be removed. See [Subject Patterns](#requirement-subject-patterns).
+
+Each schedule MUST map to a cron key. See [Schedule Definition](#requirement-schedule-definition).
 
 A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl` when set, otherwise `limits.workflowTTL` from the cluster config.
 
@@ -297,6 +359,61 @@ A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl
 - THEN the effective TTL is 24 hours
 - AND a workflow without `ttl` uses `limits.workflowTTL`
 - AND a value that is not a duration is rejected
+
+### Requirement: Schedule Definition
+
+The `schedule` map MUST map each cron key to one workflow. The key MUST be a standard cron expression or an `@` descriptor that Argo accepts. Octoba SHALL interpret the cron in UTC. The key MUST NOT be empty.
+
+A schedule workflow MUST NOT set `subjects`. It MUST NOT use input mapping in `prompt`, `command`, `args`, or an output `default`.
+
+A schedule workflow MAY set `deadLetter`, `out`, `ttl`, `mutex`, `secrets`, `image`, and `model`. It SHALL use the top-level `repos`.
+
+A schedule has no source message. Its workflow command MUST NOT receive `/inputs/body.json` or `/inputs/headers.json`.
+
+Two cron keys MAY name the same time and start separate workflows.
+
+#### Scenario: Schedule is accepted
+
+- GIVEN `schedule` with the key `"0 9 * * 1-5"` and a prompt workflow
+- WHEN the config is validated
+- THEN the schedule uses the cron expression
+- AND the workflow name is explicit or derived
+
+#### Scenario: Schedule subjects are rejected
+
+- GIVEN a schedule workflow that sets `subjects`
+- WHEN the config is validated
+- THEN the command reports an error naming the schedule and `subjects`
+
+#### Scenario: Schedule input mapping is rejected
+
+- GIVEN a schedule whose `command`, `args`, or output `default` contains `{{body.order}}`
+- WHEN the config is validated
+- THEN the command reports an error naming the schedule and field
+
+#### Scenario: Empty cron key is rejected
+
+- GIVEN a `schedule` entry with an empty key
+- WHEN the config is validated
+- THEN the command reports an error naming the cron key
+
+#### Scenario: Invalid cron expression is rejected
+
+- GIVEN a `schedule` key that is not a cron expression or an accepted `@` descriptor
+- WHEN the config is validated
+- THEN the command reports an error naming the cron key
+
+#### Scenario: Schedule uses the top-level repos
+
+- GIVEN a config with `repos` and a schedule
+- WHEN the config is validated
+- THEN the schedule uses the top-level repo list
+
+#### Scenario: Two schedules at the same time
+
+- GIVEN two cron keys that name the same time
+- WHEN the config is validated
+- THEN both schedules are accepted
 
 ### Requirement: OpenCode Models
 
@@ -362,9 +479,9 @@ Workflows that use the same mutex in one namespace MUST run one at a time. See [
 
 ### Requirement: Secret Mounts
 
-A config MAY set `secrets` at the top level and on a workflow. An entry MAY be a string or an object. A string MUST be short form for `{name: <string>}`.
+A config MAY set `secrets` at the top level and on a trigger or schedule. An entry MAY be a string or an object. A string MUST be short form for `{name: <string>}`.
 
-A top-level entry SHALL mount on every workflow in the file. A workflow entry SHALL add to the top-level entries. When a workflow entry and a top-level entry have the same `name`, the workflow entry SHALL replace the top-level entry. A list MUST NOT name the same Secret twice.
+A top-level entry SHALL mount on every trigger and schedule in the file. A workflow entry SHALL add to the top-level entries. When a workflow entry and a top-level entry have the same `name`, the workflow entry SHALL replace the top-level entry. A list MUST NOT name the same Secret twice.
 
 Each entry MUST set `name`. It MAY set `destFile` or `destDir`, but not both.
 
@@ -445,7 +562,9 @@ A violation MUST be an error naming the field.
 
 A subject pattern MUST be a valid NATS subject pattern. `*` MUST match exactly one token. `>` MUST appear at the end of a pattern and match the rest of the subject.
 
-The mapped subject pattern MUST be added to the workflow `subjects` list, and repeated patterns MUST be removed. Two workflows MAY share a subject pattern.
+The mapped subject pattern MUST be added to the trigger `subjects` list, and repeated patterns MUST be removed. Two triggers MAY share a subject pattern.
+
+A schedule MUST NOT use subject patterns.
 
 The command MUST reject an invalid pattern. Activation sequences belong to the [controller](octoba-config.md#requirement-activation-sequences), not the config.
 
@@ -471,38 +590,46 @@ The command MUST reject an invalid pattern. Activation sequences belong to the [
 
 #### Scenario: Mapped pattern is added
 
-- GIVEN a config that maps `orders.created` to a workflow
-- AND the workflow also lists `orders.created` and `orders.shipped` in `subjects`
+- GIVEN a config that maps `orders.created` to a trigger
+- AND the trigger also lists `orders.created` and `orders.shipped` in `subjects`
 - WHEN the config is validated
-- THEN the workflow subjects hold `orders.created` and `orders.shipped` once each
+- THEN the trigger subjects hold `orders.created` and `orders.shipped` once each
 
 #### Scenario: Shared pattern
 
-- GIVEN two workflows that use the same subject pattern
+- GIVEN two triggers that use the same subject pattern
 - WHEN a matching message arrives
 - THEN both workflows are triggered
 
 ### Requirement: Input Mapping
 
-Workflow `prompt`, `command`, `args`, and every output `default` MAY contain input mapping. A mapping MUST use one of these forms:
+A trigger workflow's `prompt`, `command`, `args`, and every output `default` MAY contain input mapping. A mapping MUST use one of these forms:
 
 * `{{subject}}` reads the source subject
 * `{{header.x}}` reads header `x` from the NATS headers
 * `{{body.order.total}}` reads the dotted path from the JSON body
 
-Input mapping MUST NOT appear in `context`, `name`, `subjects`, `image`, `model`, `deadLetter`, `secrets`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
+A schedule workflow MUST NOT contain input mapping. It has no source message.
 
-#### Scenario: Mapping in allowed fields
+Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`, `model`, `deadLetter`, `secrets`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
 
-- GIVEN a prompt workflow whose `prompt` uses `{{body.order.total}}`
-- AND a command workflow whose `command` uses `{{subject}}` and whose `args` use `{{header.tenant}}`
+#### Scenario: Mapping in allowed trigger fields
+
+- GIVEN a trigger prompt workflow whose `prompt` uses `{{body.order.total}}`
+- AND a trigger command workflow whose `command` uses `{{subject}}` and whose `args` use `{{header.tenant}}`
 - AND an output default that uses `{{body.order.total}}`
 - WHEN the config is validated
 - THEN the config is accepted
 
+#### Scenario: Mapping in a schedule
+
+- GIVEN a schedule whose `prompt`, `command`, `args`, or output `default` contains an input mapping
+- WHEN the config is validated
+- THEN the command reports an error naming the schedule and field
+
 #### Scenario: Mapping in a disallowed field
 
-- GIVEN a `context`, workflow `name`, `subjects`, `image`, `model`, or `deadLetter`, or a `repos` or `secrets` field, that contains an input mapping
+- GIVEN a `context`, workflow `name`, `subjects`, `cron`, `image`, `model`, or `deadLetter`, or a `repos` or `secrets` field, that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
 
@@ -521,9 +648,9 @@ Without an override, each output derives two names from its subject:
 * Environment variable: prefix `OUTPUT_`, replace every non-alphanumeric character with `_`, and uppercase the result
 * File path: replace every non-alphanumeric character with `-`, lowercase the result, then prefix `/outputs/` and append `.json`
 
-An output object MAY override `env` or `file`. The environment variable holds the output file path. `default` MAY contain input mapping.
+An output object MAY override `env` or `file`. The environment variable holds the output file path. A trigger's output `default` MAY contain input mapping. A schedule's output `default` MUST NOT.
 
-Two outputs MUST NOT produce the same environment variable or the same file path. An output subject MUST NOT match any subject pattern that triggers the same workflow. Each MUST be an error.
+Two outputs MUST NOT produce the same environment variable or the same file path. A trigger's output subject MUST NOT match any subject pattern that triggers the same workflow. A schedule has no subject patterns, so that rule does not apply. Each violation MUST be an error.
 
 The command MUST validate all workflow outputs together. If any output is invalid, the whole config MUST be rejected.
 
@@ -560,6 +687,13 @@ The command MUST validate all workflow outputs together. If any output is invali
 - WHEN the config is validated
 - THEN the command reports an error
 
+#### Scenario: Schedule output is accepted
+
+- GIVEN a schedule with an output subject that would match a trigger pattern in the same config
+- WHEN the config is validated
+- THEN the command accepts the schedule output
+- AND the trigger pattern rule still applies to the trigger
+
 #### Scenario: All outputs are validated together
 
 - GIVEN a workflow with several outputs where one output is invalid
@@ -568,11 +702,11 @@ The command MUST validate all workflow outputs together. If any output is invali
 
 ### Requirement: Dead Letter Defaults
 
-The top-level `deadLetter` MUST be the default for every workflow. A workflow MAY override it or set `deadLetter: null` to disable it. A string MUST be short form for `{subject: <string>}`.
+The top-level `deadLetter` MUST be the default for every trigger and schedule. A workflow MAY override it or set `deadLetter: null` to disable it. A string MUST be short form for `{subject: <string>}`.
 
 A dead-letter object MUST set `subject`. `attempts` MUST default to 1, MUST be 1 or more, and applies only to work attempts. The dead-letter subject MUST be a literal subject and MUST NOT use input mapping.
 
-A workflow's dead-letter subject MUST NOT match one of its own subject patterns. That MUST be an error.
+A trigger's dead-letter subject MUST NOT match one of its own subject patterns. That MUST be an error. A schedule has no subject patterns.
 
 #### Scenario: Top-level default applies
 
@@ -618,6 +752,12 @@ A workflow's dead-letter subject MUST NOT match one of its own subject patterns.
 - AND a dead-letter subject `orders.failed`
 - WHEN the config is validated
 - THEN the command reports an error
+
+#### Scenario: Schedule dead letter is accepted
+
+- GIVEN a schedule whose dead-letter subject matches a trigger pattern in the same config
+- WHEN the config is validated
+- THEN the command accepts the schedule dead letter
 
 ### Requirement: Validation Errors
 

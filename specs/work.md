@@ -2,17 +2,19 @@
 
 ## Purpose
 
-Run one workflow step from a dispatched message, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/work.md), [Dead Letter Design](../docs/design/dead-letter.md), and [Config Specification](config.md#requirement-input-mapping).
+Run one workflow step from a dispatched message or a scheduled run, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/work.md), [Dead Letter Design](../docs/design/dead-letter.md), [Config Specification](config.md#requirement-input-mapping), and [Schedule Specification](schedule.md).
 
 ## Requirements
 
 ### Requirement: Work Step Inputs
 
-`octoba work` SHALL read the work ConfigMap at `/etc/octoba/work.yaml`, the NATS connection settings and payload limit from its environment, and the NATS credentials from `/etc/octoba/nats`. It SHALL accept the source stream, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number. The retry number SHALL start at 0.
+`octoba work` SHALL read the work ConfigMap at `/etc/octoba/work.yaml`, the NATS connection settings and payload limit from its environment, and the NATS credentials from `/etc/octoba/nats`. It SHALL select schedule mode when the work ConfigMap holds a cron expression; otherwise it SHALL use trigger mode. The retry number SHALL start at 0 in both modes.
 
-It SHALL fetch the message with JetStream `GetMsg`. It SHALL write the message body to `/inputs/body.json` and the headers to `/inputs/headers.json`. The headers file SHALL be a JSON object of string arrays and SHALL omit `Nats-*` headers.
+In trigger mode, it SHALL accept the source stream, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number. It SHALL fetch the message with JetStream `GetMsg`. It SHALL write the message body to `/inputs/body.json` and the headers to `/inputs/headers.json`. The headers file SHALL be a JSON object of string arrays and SHALL omit `Nats-*` headers.
 
 When the stream does not hold the message, the fetch fails, or the live stream creation time differs from the epoch, the command SHALL NOT run. It SHALL publish a header-only work dead letter when the workflow has one, as described in [Work Dead Letter](#requirement-work-dead-letter), and exit with code 3.
+
+In schedule mode, it SHALL accept the run name, target namespace, configured workflow name, and retry number. It SHALL connect to NATS for outputs and dead letters. It MUST NOT fetch a source message, write `/inputs/body.json` or `/inputs/headers.json`, or resolve input mapping. A schedule step MUST NOT exit with code 3.
 
 #### Scenario: Message inputs are written
 
@@ -42,9 +44,17 @@ When the stream does not hold the message, the fetch fails, or the live stream c
 - THEN it does not run the command
 - AND it exits with code 3
 
+#### Scenario: Schedule mode skips the source fetch
+
+- GIVEN a work ConfigMap with a cron expression
+- WHEN `octoba work` starts
+- THEN it runs in schedule mode
+- AND it does not fetch a source message
+- AND it writes no input files
+
 ### Requirement: Input Mapping
 
-`octoba work` SHALL resolve `{{subject}}`, `{{header.<name>}}`, and `{{body.<path>}}` in the workflow command, arguments, and output defaults.
+In trigger mode, `octoba work` SHALL resolve `{{subject}}`, `{{header.<name>}}`, and `{{body.<path>}}` in the workflow command, arguments, and output defaults. In schedule mode, it MUST NOT resolve input mapping.
 
 `{{subject}}` SHALL resolve to the source subject. `{{header.<name>}}` SHALL resolve to the header value and SHALL match the header name without case sensitivity. `{{body.<path>}}` SHALL resolve to the value at the dotted path in the JSON body.
 
@@ -63,6 +73,12 @@ A scalar value SHALL resolve as its text. An object or array SHALL resolve as co
 - GIVEN a command that uses `{{header.absent}}` and `{{body.absent}}`
 - WHEN the source message has no such header or body path
 - THEN both mappings resolve to an empty string
+
+#### Scenario: Schedule does not resolve mappings
+
+- GIVEN a schedule run
+- WHEN `octoba work` runs the command
+- THEN it does not resolve subject, header, or body mappings
 
 ### Requirement: Repository Cloning
 
@@ -249,7 +265,11 @@ After the command succeeds, `octoba work` SHALL read each configured output. Whe
 
 It SHALL require each remaining output to be UTF-8 JSON and to fit `limits.natsPayload`. It SHALL publish the output to its subject and wait for the stream to store it.
 
-`Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and output subject. A retry within the duplicate window MUST NOT publish a second message for the same output. An output published before a later failure SHALL remain published.
+In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and output subject.
+
+In schedule mode, `Nats-Msg-Id` SHALL be deterministic from the run name, target namespace, workflow name, and output subject.
+
+A retry within the duplicate window MUST NOT publish a second message for the same output. An output published before a later failure SHALL remain published. See [Schedule Outputs](schedule.md#requirement-schedule-outputs).
 
 An output read, validation, or publish failure SHALL make `octoba work` exit with code 1. See [Work Step Outage](nats-connection.md#requirement-work-step-outage) for a NATS outage.
 
@@ -298,17 +318,25 @@ An output read, validation, or publish failure SHALL make `octoba work` exit wit
 - WHEN the step runs again within the stream duplicate window
 - THEN the stream holds one message for that output
 
+#### Scenario: Schedule run publishes again
+
+- GIVEN an output already published for one schedule run
+- WHEN the next run publishes the same output subject
+- THEN the stream holds a message for each run
+
 ### Requirement: Work Dead Letter
 
 The work ConfigMap SHALL hold the workflow's dead letter and attempt limit. A workflow without a dead letter SHALL run one attempt.
 
-After a failure that follows a successful fetch, `octoba work` SHALL publish the work dead letter only on the last attempt. Every attempt SHALL exit with code 1 so Argo retries the earlier attempts. A dead-letter publish failure SHALL fail the step.
+In trigger mode, after a failure that follows a successful fetch, `octoba work` SHALL publish the work dead letter only on the last attempt. Every attempt SHALL exit with code 1 so Argo retries the earlier attempts. A dead-letter publish failure SHALL fail the step.
 
-The dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body.
+In trigger mode, the dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body.
 
-`Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase. A retry within the duplicate window MUST NOT publish a second dead letter.
+In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase. A retry within the duplicate window MUST NOT publish a second dead letter.
 
-`octoba work` SHALL publish a header-only dead letter when it cannot fetch the source message, the epoch differs, the source body is not JSON, or the envelope does not fit the payload limit. The header-only failure SHALL set `Octoba-Body-Missing: true`.
+In trigger mode, `octoba work` SHALL publish a header-only dead letter when it cannot fetch the source message, the epoch differs, the source body is not JSON, or the envelope does not fit the payload limit. The header-only failure SHALL set `Octoba-Body-Missing: true`.
+
+In schedule mode, the dead letter SHALL omit the source message and carry the schedule and run values described in [Schedule Dead Letter](schedule.md#requirement-schedule-dead-letter).
 
 #### Scenario: Only the last attempt dead-letters
 
@@ -358,7 +386,7 @@ The dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Let
 
 ### Requirement: Work Exit Codes
 
-`octoba work` SHALL exit 0 on success, 1 on a clone, command, output, config, or dead-letter failure, and 3 when it cannot fetch the source message or the epoch differs. It MUST NOT use code 3 for any other failure.
+`octoba work` SHALL exit 0 on success, 1 on a clone, command, output, config, or dead-letter failure, and 3 when it cannot fetch the source message or the epoch differs. It MUST NOT use code 3 for any other failure. A schedule step MUST NOT exit with code 3.
 
 #### Scenario: Success
 
@@ -377,3 +405,10 @@ The dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Let
 - GIVEN a source message the stream no longer holds
 - WHEN `octoba work` finishes
 - THEN it exits with code 3
+
+#### Scenario: Schedule failure
+
+- GIVEN a schedule command that fails
+- WHEN `octoba work` finishes
+- THEN it exits with code 1
+- AND it does not exit with code 3

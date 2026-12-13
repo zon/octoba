@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define the `OctobaConfig` custom resource, its status, and the controller behavior that renders resources and consumes the stream. See [OctobaConfig Design](../docs/design/octoba-config.md) and [Controller Design](../docs/design/controller.md).
+Define the `OctobaConfig` custom resource, its status, and the controller behavior that renders WorkflowTemplates, work ConfigMaps, CronWorkflows, and the stream consumer. See [OctobaConfig Design](../docs/design/octoba-config.md), [Controller Design](../docs/design/controller.md), and [Schedule Design](../docs/design/schedule.md).
 
 ## Requirements
 
@@ -23,9 +23,12 @@ It SHALL carry `app.kubernetes.io/managed-by: Octoba`, `app.kubernetes.io/part-o
 * `openCodeSecret` — optional OpenCode Secret name
 * `secrets` — optional default Secret mounts
 * `repos` — optional Git repositories
-* `workflows` — required workflow list
+* `triggers` — optional subject-triggered workflow list
+* `schedule` — optional cron-scheduled workflow list
 
-Each workflow SHALL hold:
+A resource MUST hold at least one trigger or schedule. The CRD MAY allow either list to be empty. The controller MUST reject a resource with neither.
+
+Each trigger SHALL hold:
 
 * `name` — required
 * `subjects` — required
@@ -33,21 +36,43 @@ Each workflow SHALL hold:
 * `args` — optional
 * `image`, `model`, `deadLetter`, `ttl`, `mutex`, `out`, `secrets` — optional
 
+Each schedule SHALL hold:
+
+* `name` — required
+* `cron` — required
+* `prompt` or `command` — exactly one
+* `args` — optional
+* `image`, `model`, `deadLetter`, `ttl`, `mutex`, `out`, `secrets` — optional
+
+A schedule MUST NOT hold `subjects` or use input mapping.
+
 The CRD SHALL use the object form for every value. It MUST NOT accept the authoring string shorthands.
 
 The CRD is alpha. Octoba SHALL NOT provide version conversion. A release MAY add, change, or remove fields.
 
-#### Scenario: Valid resource is accepted
+#### Scenario: Valid trigger resource is accepted
 
-- GIVEN a valid `OctobaConfig` with one workflow
+- GIVEN a valid `OctobaConfig` with one trigger
+- WHEN the user creates it
+- THEN the API server accepts it
+
+#### Scenario: Valid schedule resource is accepted
+
+- GIVEN a valid `OctobaConfig` with one schedule
 - WHEN the user creates it
 - THEN the API server accepts it
 
 #### Scenario: Missing required field is rejected
 
-- GIVEN an `OctobaConfig` without `spec.workflows`
+- GIVEN an `OctobaConfig` without `spec.octobaNamespace`
 - WHEN the user creates it
 - THEN the API server rejects it
+
+#### Scenario: Empty workflow lists are rejected
+
+- GIVEN an `OctobaConfig` with neither `spec.triggers` nor `spec.schedule`
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
 
 #### Scenario: Authoring shorthand is rejected
 
@@ -69,10 +94,11 @@ The CRD is alpha. Octoba SHALL NOT provide version conversion. A release MAY add
 It SHALL:
 
 * Expand every string shorthand to its object form
-* Give every workflow an explicit `name`
-* Copy the mapped subject pattern into `subjects` and remove repeats
+* Give every trigger and schedule an explicit `name`
+* Copy the mapped subject pattern into the trigger `subjects` and remove repeats
+* Copy each schedule cron key into `cron`
 * Move `namespace` to `metadata.namespace`
-* Set `openCodeSecret` when any workflow has an effective model
+* Set `openCodeSecret` when any trigger or schedule has an effective model
 
 #### Scenario: Shorthands are expanded
 
@@ -80,17 +106,59 @@ It SHALL:
 - WHEN apply converts the config
 - THEN `spec.image` holds `repository: ghcr.io/zon/octoba` and `tag: 1.2.3`
 
-#### Scenario: Map key becomes a subject
+#### Scenario: Trigger map key becomes a subject
 
-- GIVEN a config that maps `orders.created` to a workflow
+- GIVEN a config that maps `orders.created` to a trigger
 - WHEN apply converts the config
-- THEN the workflow `subjects` list starts with `orders.created`
+- THEN the trigger `subjects` list starts with `orders.created`
+
+#### Scenario: Schedule map key becomes a cron
+
+- GIVEN a config that maps `"0 9 * * 1-5"` to a schedule
+- WHEN apply converts the config
+- THEN the schedule `cron` holds `"0 9 * * 1-5"`
 
 #### Scenario: Workflow name is explicit
 
-- GIVEN a workflow without `name`
+- GIVEN a trigger or schedule without `name`
 - WHEN apply converts the config
-- THEN the CR workflow `name` holds the derived default
+- THEN its CR `name` holds the derived default
+
+### Requirement: Spec Validation
+
+`octoba apply` SHALL validate the authoring config before it writes the resource. The controller SHALL validate the resource again.
+
+The controller SHALL reject a resource when:
+
+* It holds neither a trigger nor a schedule
+* A trigger or schedule name is not unique across both lists
+* A trigger name exceeds 63 characters or a schedule name exceeds 52 characters after normalization
+* A schedule holds `subjects` or uses input mapping
+* A schedule cron expression is invalid
+* The `CronWorkflow` CRD is missing when the spec holds a schedule
+* A required Secret or key is missing
+
+A rejected resource SHALL set `Ready=False` with a reason and leave the last good resources in place.
+
+#### Scenario: Invalid schedule cron
+
+- GIVEN an `OctobaConfig` with a schedule whose `cron` is invalid
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+- AND it creates no CronWorkflow
+
+#### Scenario: Name is too long for a schedule
+
+- GIVEN a schedule name longer than 52 characters
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+
+#### Scenario: CronWorkflow CRD is missing
+
+- GIVEN an `OctobaConfig` with a schedule
+- AND a cluster without the `CronWorkflow` CRD
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
 
 ### Requirement: Controller Reconciliation
 
@@ -98,14 +166,14 @@ The controller SHALL watch `OctobaConfig` resources across every namespace and p
 
 For each resource, it SHALL:
 
-1. Validate the spec, the `octoba-nats` Secret, the `octoba-git` Secret, the mounted Secrets, and the OpenCode Secret
+1. Validate the spec, the `octoba-nats` Secret, the `octoba-git` Secret, the mounted Secrets, the OpenCode Secret, and the `CronWorkflow` CRD when the spec holds a schedule
 2. Acquire the [stream lease](cluster-config.md#requirement-nats-stream)
 3. Read the stream and reset activation sequences when the stream creation time differs from `status.epoch`
-4. Add missing workflow, output, and dead-letter subjects
-5. Render the WorkflowTemplates and work ConfigMaps
+4. Add missing trigger patterns, trigger output subjects, trigger dead-letter subjects, schedule output subjects, and schedule dead-letter subjects
+5. Render the WorkflowTemplates, work ConfigMaps, and CronWorkflows for every trigger and schedule
 6. Create, update, or delete generated resources to match the spec
 7. Write status
-8. Create or replace the consumer
+8. Create or replace the consumer when the config has triggers, otherwise delete it
 9. Release the lease
 
 A failed step SHALL set `Ready=False` with a reason. It SHALL leave the last good resources in place. It SHALL NOT stop other resources or their dispatch.
@@ -117,8 +185,8 @@ The controller SHALL be the only component that updates the stream and manages c
 - GIVEN a valid `OctobaConfig`
 - WHEN the controller reconciles it
 - THEN it registers the subjects
-- AND it creates the WorkflowTemplates and work ConfigMaps
-- AND it creates the consumer
+- AND it creates the WorkflowTemplates, work ConfigMaps, and CronWorkflows
+- AND it creates the consumer when the config has triggers
 - AND it sets `Ready=True` with `reason: Reconciled`
 
 #### Scenario: Invalid spec fails alone
@@ -142,14 +210,21 @@ The controller SHALL be the only component that updates the stream and manages c
 - GIVEN a config that mounts a missing Secret
 - WHEN the controller reconciles
 - THEN it sets `Ready=False` with `reason: MissingSecret`
-- AND it creates no WorkflowTemplate
+- AND it creates no WorkflowTemplate, work ConfigMap, or CronWorkflow
 
 #### Scenario: Name conflict is reported
 
-- GIVEN a generated WorkflowTemplate name owned by another resource
+- GIVEN a generated WorkflowTemplate, work ConfigMap, or CronWorkflow name owned by another resource
 - WHEN the controller reconciles
 - THEN it sets `Ready=False` with `reason: NameConflict`
 - AND it leaves the existing resource unchanged
+
+#### Scenario: Schedule write failure is reported
+
+- GIVEN a schedule whose CronWorkflow the API rejects
+- WHEN the controller reconciles
+- THEN it sets `Ready=False` with `reason: Invalid`
+- AND it retries on the next event or resync
 
 #### Scenario: Stream rejects a subject
 
@@ -157,6 +232,12 @@ The controller SHALL be the only component that updates the stream and manages c
 - WHEN the controller reconciles
 - THEN it sets `Ready=False` with `reason: StreamRejectedSubject`
 - AND it leaves the workflow resources unchanged
+
+#### Scenario: Deleted CronWorkflow is recreated
+
+- GIVEN a reconciled schedule
+- WHEN its CronWorkflow is deleted outside Octoba
+- THEN the controller recreates it on the next reconcile or resync
 
 #### Scenario: Controller failure does not stop the process
 
@@ -177,7 +258,7 @@ The controller SHALL write the applied state to `status`. [`octoba apply`](repos
 * `consumer` — the durable consumer name
 * `resume` — the next stream sequence
 * `registeredSubjects` — subjects added to the stream
-* `patterns` — each workflow's subject patterns with their activation sequences
+* `patterns` — each trigger's subject patterns with their activation sequences
 
 The `Ready` condition SHALL carry a reason and a message. The reasons SHALL be:
 
@@ -190,7 +271,7 @@ The `Ready` condition SHALL carry a reason and a message. The reasons SHALL be:
 * `NameConflict`
 * `NamespaceNotAllowed`
 
-`Ready` SHALL be true only after the controller registers the subjects, renders the resources, and reconciles the consumer.
+`Ready` SHALL be true only after the controller registers the subjects, renders the resources, creates the CronWorkflows, and reconciles the consumer. A config with schedules and no triggers has no consumer.
 
 #### Scenario: Status records the applied generation
 
@@ -208,25 +289,38 @@ The `Ready` condition SHALL carry a reason and a message. The reasons SHALL be:
 
 The controller SHALL render these resources for each `OctobaConfig`:
 
-* One WorkflowTemplate per workflow, named by the workflow name
-* One work ConfigMap per workflow, named `<workflow-name>-work`
+* One WorkflowTemplate per trigger and schedule, named by the workflow name
+* One work ConfigMap per trigger and schedule, named `<workflow-name>-work`
+* One CronWorkflow per schedule, named by the schedule name
 * One OpenCode Secret mount when `openCodeSecret` is set
 
 The WorkflowTemplate SHALL run `octoba work` with the connection and limits from the [cluster config](cluster-config.md). It SHALL mount the work ConfigMap, the `octoba-nats` Secret, the configured Secrets, and `emptyDir` volumes at `/inputs`, `/outputs`, and `/workspace`. It SHALL mount the `octoba-git` Secret when the config lists repos. It SHALL mount the OpenCode Secret key when `openCodeSecret` is set.
 
-The work ConfigMap SHALL hold the command, args, repos, outputs, and dead-letter settings. It MUST NOT hold Secret data.
+A trigger WorkflowTemplate SHALL accept the source stream, epoch, sequence, subject, namespace, and workflow name as parameters, and SHALL pass the retry number. A schedule WorkflowTemplate SHALL accept the namespace and workflow name as parameters, SHALL pass the retry number, and SHALL use `{{workflow.name}}` as its run name. See [Schedule](schedule.md#requirement-cronworkflow-resource).
+
+The work ConfigMap SHALL hold the command, args, repos, outputs, and dead-letter settings. For a schedule it SHALL also hold the cron expression. It MUST NOT hold Secret data.
+
+The CronWorkflow SHALL reference the schedule's WorkflowTemplate and hold the schedule fields. See [Schedule](schedule.md#requirement-cronworkflow-resource).
 
 The controller SHALL set an ownerReference to the `OctobaConfig` on each generated resource and on the OpenCode Secret. It SHALL add the standard labels and the repository annotation. It SHALL adopt a resource only when the labels and annotation match.
 
 The controller SHALL delete generated resources that the spec no longer produces. The WorkflowTemplate SHALL set the TTL, mutex, and dead-letter retry settings from the spec.
 
-#### Scenario: Templates are rendered
+#### Scenario: Trigger templates are rendered
 
-- GIVEN a config with one prompt workflow
+- GIVEN a config with one prompt trigger
 - WHEN the controller reconciles
 - THEN one WorkflowTemplate and one work ConfigMap exist in the config namespace
 - AND the template runs `octoba work`
 - AND it mounts the work ConfigMap and the `octoba-nats` Secret
+
+#### Scenario: Schedule resources are rendered
+
+- GIVEN a config with one schedule
+- WHEN the controller reconciles
+- THEN one WorkflowTemplate, one work ConfigMap, and one CronWorkflow exist in the config namespace
+- AND the work ConfigMap holds the cron expression
+- AND the CronWorkflow references the template
 
 #### Scenario: OpenCode mount is optional
 
@@ -237,7 +331,7 @@ The controller SHALL delete generated resources that the spec no longer produces
 #### Scenario: Generated resources are owned
 
 - GIVEN a reconciled config
-- WHEN a generated WorkflowTemplate is read
+- WHEN a generated WorkflowTemplate or CronWorkflow is read
 - THEN it carries an ownerReference to the `OctobaConfig`
 - AND it carries the managed-by, part-of, and instance labels
 - AND it carries the repository annotation
@@ -247,6 +341,7 @@ The controller SHALL delete generated resources that the spec no longer produces
 - GIVEN a config with two workflows and both are applied
 - WHEN the config removes one workflow
 - THEN the controller deletes its WorkflowTemplate and work ConfigMap
+- AND it deletes its CronWorkflow when it was a schedule
 - AND the other workflow stays
 
 #### Scenario: Resource size is checked
@@ -259,9 +354,11 @@ The controller SHALL delete generated resources that the spec no longer produces
 
 The controller SHALL add these subjects to the [cluster config stream](cluster-config.md#requirement-nats-stream):
 
-* Every workflow subject pattern
-* Every output subject
-* Every dead-letter subject
+* Every trigger subject pattern
+* Every trigger output subject
+* Every trigger dead-letter subject
+* Every schedule output subject
+* Every schedule dead-letter subject
 
 It MUST NOT remove a subject. It SHALL add only missing subjects. It SHALL hold the stream lease while it reads and updates the stream. It SHALL set `Ready=False` with `reason: StreamRejectedSubject` when the stream rejects a subject or pattern.
 
@@ -272,6 +369,13 @@ It MUST NOT remove a subject. It SHALL add only missing subjects. It SHALL hold 
 - WHEN the controller reconciles
 - THEN the stream holds all three
 - AND a second reconcile adds none
+
+#### Scenario: Schedule subjects are added
+
+- GIVEN a config with a schedule whose output and dead-letter subjects are missing
+- WHEN the controller reconciles
+- THEN the stream holds both subjects
+- AND it adds no trigger pattern for the schedule
 
 #### Scenario: Subjects are never removed
 
@@ -288,7 +392,7 @@ It MUST NOT remove a subject. It SHALL add only missing subjects. It SHALL hold 
 
 ### Requirement: Activation Sequences
 
-The controller SHALL record an activation sequence for each subject pattern when it first applies the pattern. The sequence SHALL be `stream.State.LastSeq + 1` at that time.
+The controller SHALL record an activation sequence for each trigger subject pattern when it first applies the pattern. The sequence SHALL be `stream.State.LastSeq + 1` at that time. A schedule has no subject pattern and gets no activation sequence.
 
 A pattern that keeps its value SHALL keep its sequence. A new or changed pattern SHALL get a new sequence.
 
@@ -351,7 +455,7 @@ It MUST NOT require a CLI command to add the subjects. It SHALL retry on a Confi
 
 A finalizer SHALL stop dispatch and delete the consumer before the resource leaves the cluster.
 
-Kubernetes garbage collection SHALL delete the generated resources when the user deletes the `OctobaConfig`.
+Kubernetes garbage collection SHALL delete the generated resources when the user deletes the `OctobaConfig`. Argo SHALL delete the Workflows a deleted CronWorkflow started.
 
 The controller MUST NOT remove stream subjects, the `octoba-git` Secret, or chart resources when it deletes a config.
 
@@ -361,6 +465,13 @@ The controller MUST NOT remove stream subjects, the `octoba-git` Secret, or char
 - WHEN the user deletes the `OctobaConfig`
 - THEN the finalizer deletes the consumer
 - AND the generated resources are removed
+
+#### Scenario: Delete removes schedule runs
+
+- GIVEN a reconciled schedule that has started a run
+- WHEN the user deletes the `OctobaConfig`
+- THEN Kubernetes removes the CronWorkflow
+- AND Argo removes the Workflows the CronWorkflow started
 
 #### Scenario: Delete keeps shared resources
 

@@ -30,7 +30,7 @@ It SHALL fail when:
 
 It SHALL print the latest `Ready` condition reason and message on failure.
 
-It MUST NOT connect to NATS. It MUST NOT render WorkflowTemplates, work ConfigMaps, consumers, or stream subjects.
+It MUST NOT connect to NATS. It MUST NOT render WorkflowTemplates, work ConfigMaps, CronWorkflows, consumers, or stream subjects.
 
 It SHALL manage one `OctobaConfig` per repository. It MUST NOT delete generated resources. The controller removes resources the spec no longer produces.
 
@@ -101,7 +101,7 @@ It SHALL manage one `OctobaConfig` per repository. It MUST NOT delete generated 
 
 The `OctobaConfig` SHALL carry `app.kubernetes.io/managed-by: Octoba`, `app.kubernetes.io/part-of: <identifier>`, and the `octoba.io/repo` annotation.
 
-The [controller](octoba-config.md#requirement-resource-set) SHALL own the generated WorkflowTemplates, work ConfigMaps, and the OpenCode Secret.
+The [controller](octoba-config.md#requirement-resource-set) SHALL own the generated WorkflowTemplates, work ConfigMaps, CronWorkflows, and the OpenCode Secret.
 
 Shared resources SHALL carry `app.kubernetes.io/managed-by: Helm` and no `part-of` or `instance` label. The chart owns them.
 
@@ -228,7 +228,7 @@ It MUST NOT delete:
 * The controller Deployment, ServiceAccount, ClusterRole, or the chart RoleBindings
 * The webhook gateway
 * The cluster ConfigMap
-* Workflows already created
+* Workflows already created by triggers
 
 It SHALL accept `--repo` and `--timeout`. `--repo` SHALL default to the Git origin. `--timeout` SHALL default to `2m`.
 
@@ -252,11 +252,12 @@ It SHALL accept `--repo` and `--timeout`. `--repo` SHALL default to the Git orig
 - WHEN the user runs `octoba delete`
 - THEN the `octoba-git` Secret, `octoba-nats` copies, and chart resources stay
 - AND the stream subjects stay
-- AND created Workflows stay
+- AND Workflows created by triggers stay
+- AND schedule Workflows are removed with their CronWorkflow
 
 ### Requirement: Validation and Ordering
 
-`octoba apply` SHALL validate every field, default, mutual exclusion, workflow name, output, dead-letter subject, Secret, and namespace before it writes the `OctobaConfig`.
+`octoba apply` SHALL validate every field, default, mutual exclusion, trigger and schedule name, schedule cron expression, schedule field restriction, output, dead-letter subject, Secret, and namespace before it writes the `OctobaConfig`.
 
 A validation failure MUST change no resource.
 

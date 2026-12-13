@@ -92,7 +92,9 @@ The chart SHALL install the `OctobaConfig` CRD from a template with `helm.sh/res
 
 `helm upgrade` SHALL update the CRD schema. Removing the release SHALL keep the CRD and its resources.
 
-The CRD SHALL be installed before the controller starts and before `octoba apply` writes a config.
+The CRD SHALL be installed before the controller starts and before `octoba apply` writes a config. It SHALL hold the trigger and schedule lists.
+
+Schedules SHALL require an Argo Workflows installation with the `CronWorkflow` CRD.
 
 #### Scenario: CRD is installed
 - GIVEN a valid chart install
@@ -103,6 +105,18 @@ The CRD SHALL be installed before the controller starts and before `octoba apply
 - GIVEN an installed chart and a changed CRD schema
 - WHEN the user upgrades the chart
 - THEN the API server serves the new schema
+
+#### Scenario: CRD holds both workflow sources
+
+- GIVEN the installed CRD
+- WHEN a config with a trigger and a schedule is applied
+- THEN the API server accepts both `spec.triggers` and `spec.schedule`
+
+#### Scenario: Schedule requires the CronWorkflow CRD
+
+- GIVEN an Argo Workflows install without CronWorkflows
+- WHEN the user applies a config with a schedule
+- THEN the controller reports `Ready=False` with `reason: Invalid`
 
 ### Requirement: Controller Deployment
 The chart SHALL create one controller Deployment in the Octoba namespace. It SHALL run one replica with the `Recreate` strategy.
@@ -133,7 +147,7 @@ The controller SHALL be allowed to:
 
 * get, list, and watch `OctobaConfig` in every namespace
 * update `OctobaConfig/status` in every namespace
-* create, get, update, and delete WorkflowTemplates, work ConfigMaps, and owned Secrets in repo namespaces
+* create, get, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repo namespaces
 * create and get Workflows in repo namespaces
 * get, create, update, and delete Leases in the Octoba namespace
 * read ConfigMaps and Secrets in the Octoba namespace and repo namespaces
@@ -156,6 +170,12 @@ The controller SHALL be allowed to:
 #### Scenario: Controller creates Workflows
 - GIVEN a `repoNamespaces` entry named `orders`
 - WHEN the controller ServiceAccount creates and reads a Workflow in `orders`
+- THEN the API server allows each request
+
+#### Scenario: Controller manages CronWorkflows
+
+- GIVEN a `repoNamespaces` entry named `orders`
+- WHEN the controller ServiceAccount creates, updates, reads, lists, and deletes a CronWorkflow in `orders`
 - THEN the API server allows each request
 
 #### Scenario: Controller updates status
@@ -259,7 +279,7 @@ It SHALL accept `--namespace`, `--nats-url`, `--nats-secret`, `--nats-stream`, a
 ### Requirement: NATS Stream
 `stream` SHALL name the JetStream stream that carries application messages. The cluster administrator SHALL create it. The chart SHALL record it from `nats.stream`.
 
-The [controller](octoba-config.md#requirement-stream-subjects) SHALL add missing workflow, output, dead-letter, and webhook subjects. It MUST NOT remove a subject.
+The [controller](octoba-config.md#requirement-stream-subjects) SHALL add missing trigger patterns, trigger output subjects, trigger dead-letter subjects, schedule output subjects, schedule dead-letter subjects, and webhook subjects. It MUST NOT remove a subject.
 
 The controller SHALL hold a Kubernetes Lease named `octoba-stream-<hash>` in the Octoba namespace while it updates the stream. The hash SHALL use the stream name. The controller SHALL read the stream config under the lease, add its subjects, write the config, and release the lease.
 

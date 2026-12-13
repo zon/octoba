@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Consume the stream and create Argo Workflows for each [`OctobaConfig`](octoba-config.md). The controller owns one durable consumer per config and records its state in `status`. See [Consumers Design](../docs/design/consumers.md) and [Controller Design](../docs/design/controller.md).
+Consume the stream and create Argo Workflows for each trigger in an [`OctobaConfig`](octoba-config.md). The controller owns one durable consumer per config that has triggers and records its state in `status`. Schedules start workflows without the consumer. See [Consumers Design](../docs/design/consumers.md), [Controller Design](../docs/design/controller.md), and [Schedule](schedule.md).
 
 ## Requirements
 
@@ -52,7 +52,7 @@ A failing config SHALL set `Ready=False` on that resource. It MUST NOT stop othe
 - GIVEN a reconciled `OctobaConfig`
 - WHEN `limits` in the `cluster` ConfigMap changes
 - THEN the controller reconciles the config with the new limits
-- AND the rendered resources hold the new limits
+- AND the rendered WorkflowTemplates, work ConfigMaps, and CronWorkflows hold the new limits
 
 #### Scenario: Malformed cluster config is ignored
 
@@ -98,13 +98,13 @@ The Deployment SHALL run `octoba controller` with the image values. It SHALL ren
 
 ### Requirement: Consumer Ownership
 
-The controller SHALL create one durable consumer for each `OctobaConfig`. The name SHALL be `octoba-<hash>`, where the hash uses the repository identifier. The name SHALL use only characters NATS allows in a durable name. The description SHALL hold the repository host and path.
+The controller SHALL create one durable consumer for each `OctobaConfig` that has triggers. A schedule-only config has no consumer. The name SHALL be `octoba-<hash>`, where the hash uses the repository identifier. The name SHALL use only characters NATS allows in a durable name. The description SHALL hold the repository host and path.
 
 The controller SHALL reconcile configs, consumers, and status on startup, reconnect, and a periodic interval. It SHALL create missing consumers, replace changed consumers, and delete consumers with no config.
 
-#### Scenario: One consumer per config
+#### Scenario: One consumer per config with triggers
 
-- GIVEN two reconciled configs
+- GIVEN two reconciled configs with triggers
 - WHEN the stream is read
 - THEN it holds one consumer for each config
 
@@ -116,11 +116,13 @@ The controller SHALL reconcile configs, consumers, and status on startup, reconn
 
 ### Requirement: Consumer Filters
 
-The consumer filter list SHALL hold the subject patterns of the workflows in the config. Each pattern SHALL appear once. When one pattern covers another, the list MUST keep only the broader pattern. A pattern covers another when every subject that matches the other also matches it. Partly overlapping patterns SHALL both stay.
+The consumer filter list SHALL hold the subject patterns of the triggers in the config. Each pattern SHALL appear once. When one pattern covers another, the list MUST keep only the broader pattern. A pattern covers another when every subject that matches the other also matches it. Partly overlapping patterns SHALL both stay.
 
-The controller MUST still match each workflow's own patterns locally, so one filter may select a message for several workflows. A dead-letter subject that triggers no workflow is not a filter. Two configs that use the same pattern SHALL each receive the message.
+A schedule MUST NOT add a filter. Only triggers use the consumer.
 
-The controller SHALL delete the consumer when the config has no workflow patterns.
+The controller MUST still match each trigger's own patterns locally, so one filter may select a message for several triggers. A dead-letter subject that triggers no workflow is not a filter. Two configs that use the same pattern SHALL each receive the message.
+
+The controller SHALL delete the consumer when the config has no trigger patterns.
 
 #### Scenario: Broader pattern replaces a covered pattern
 
@@ -143,9 +145,22 @@ The controller SHALL delete the consumer when the config has no workflow pattern
 
 #### Scenario: No patterns deletes the consumer
 
-- GIVEN a config with no workflow patterns
+- GIVEN a config with no trigger patterns
 - WHEN the controller reconciles
 - THEN it deletes the consumer
+
+#### Scenario: Schedule-only config has no consumer
+
+- GIVEN a config with schedules and no triggers
+- WHEN the controller reconciles
+- THEN it creates no consumer
+
+#### Scenario: Adding a schedule keeps the consumer
+
+- GIVEN a reconciled config with one trigger
+- WHEN the config adds a schedule
+- THEN the consumer keeps its filters
+- AND the controller does not replace it
 
 #### Scenario: Shared pattern feeds both configs
 
@@ -160,7 +175,7 @@ The controller SHALL record the consumer state in `OctobaConfig.status`:
 * `epoch` — the stream creation time the consumer was built against
 * `resume` — the next stream sequence
 * `consumer` — the durable consumer name
-* `patterns` — each workflow's patterns with their activation sequences
+* `patterns` — each trigger's patterns with their activation sequences
 
 Only the controller SHALL write `status`.
 
@@ -178,7 +193,7 @@ Only the controller SHALL write `status`.
 
 ### Requirement: Consumer Change and Replacement
 
-A consumer-relevant change is a change to the set of workflow names, a workflow subject pattern, a pattern activation sequence, or the stream epoch.
+A consumer-relevant change is a change to the set of trigger names, a trigger subject pattern, a pattern activation sequence, or the stream epoch. A schedule change is not consumer-relevant.
 
 The controller SHALL replace the consumer on a consumer-relevant change. It SHALL delete the old consumer and create a new one that filters only on the new patterns. It MUST NOT keep the old filters. It SHALL reload other changes in place.
 
@@ -187,7 +202,7 @@ When it replaces a consumer, it SHALL:
 1. Stop pulling
 2. Check each new filter against the stream subjects
 3. Compute the start sequence
-4. Write `status` with the new epoch, `resume` set to the start sequence, and the new workflow set
+4. Write `status` with the new epoch, `resume` set to the start sequence, and the new trigger set
 5. Delete the old consumer
 6. Create the new consumer at the start sequence with the new filters
 7. Resume pulling
@@ -227,10 +242,17 @@ When a filter is invalid, it MUST keep the old consumer and set `Ready=False` wi
 
 #### Scenario: Other changes reload in place
 
-- GIVEN a change only to a workflow target namespace or dead-letter subject
+- GIVEN a change only to a trigger target namespace or dead-letter subject
 - WHEN the controller reconciles
 - THEN it keeps the consumer
 - AND it reloads the config in place
+
+#### Scenario: Schedule change keeps the consumer
+
+- GIVEN a reconciled config with a trigger and a schedule
+- WHEN only the schedule changes
+- THEN the controller keeps the consumer
+- AND it reloads the schedule in place
 
 ### Requirement: Start Position
 
@@ -241,7 +263,7 @@ The start sequence SHALL be the lower of:
 
 When no pattern has a new or changed activation sequence, the start sequence SHALL be the old position. The start sequence MUST be at least 1.
 
-A message SHALL trigger a workflow only when it matches a workflow pattern whose activation sequence is at or before the message sequence.
+A message SHALL trigger a workflow only when it matches a trigger pattern whose activation sequence is at or before the message sequence.
 
 #### Scenario: Unchanged patterns keep their backlog
 
@@ -376,7 +398,7 @@ The controller SHALL process one message at a time for each consumer.
 
 ### Requirement: Workflow Dispatch
 
-The controller SHALL process only the workflows in the config that owns the consumer. For each workflow whose pattern matches the message subject and whose activation sequence is at or before the message sequence, it SHALL create one Workflow in the workflow namespace. It MUST NOT copy the message body or resolve input mapping.
+The controller SHALL process only the triggers in the config that owns the consumer. A schedule MUST NOT receive a dispatched message. For each trigger whose pattern matches the message subject and whose activation sequence is at or before the message sequence, it SHALL create one Workflow in the workflow namespace. It MUST NOT copy the message body or resolve input mapping.
 
 A Workflow SHALL run the workflow's WorkflowTemplate. It SHALL pass the stream name, stream epoch, message sequence, source subject, target namespace, and configured workflow name as parameters.
 
@@ -384,18 +406,24 @@ The Workflow name SHALL be derived from the configured workflow name, stream nam
 
 A message delivered again MUST find the existing Workflow and count it as created. When the Workflow TTL has deleted it, a later delivery SHALL create a new one.
 
-#### Scenario: One Workflow per matching workflow
+#### Scenario: One Workflow per matching trigger
 
-- GIVEN a message that matches two workflows
+- GIVEN a message that matches two triggers
 - WHEN the controller dispatches
 - THEN it creates two Workflows
 
-#### Scenario: Non-matching workflows are ignored
+#### Scenario: Non-matching triggers are ignored
 
-- GIVEN a message that matches no workflow
+- GIVEN a message that matches no trigger
 - WHEN the controller dispatches
 - THEN it creates no Workflow
 - AND it acknowledges the message
+
+#### Scenario: Schedules are not dispatched
+
+- GIVEN a config with a schedule and no trigger that matches the message
+- WHEN the controller dispatches
+- THEN it creates no Workflow for the schedule
 
 #### Scenario: Workflow parameters
 
@@ -467,7 +495,7 @@ It SHALL acknowledge the message once every matching workflow resolves.
 
 ### Requirement: Dispatch Dead Letters
 
-The controller SHALL publish a dead letter when a workflow cannot be created. The envelope and headers SHALL follow the [Dead Letter](dead-letter.md) contract with phase `dispatch`.
+The controller SHALL publish a dead letter when a trigger workflow cannot be created. A schedule has no dispatch phase and no dispatch dead letter. The envelope and headers SHALL follow the [Dead Letter](../docs/design/dead-letter.md) contract with phase `dispatch`.
 
 It SHALL set `Nats-Msg-Id` from the source stream, stream epoch, sequence, target namespace, workflow name, and phase.
 
