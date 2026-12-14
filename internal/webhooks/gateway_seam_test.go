@@ -68,6 +68,46 @@ func TestGatewayServesSignedRequest(t *testing.T) {
 	}
 }
 
+func TestGatewayReturnsServiceUnavailableWhenNotReady(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, ConfigFilename)
+	if err := os.WriteFile(configPath, []byte(gatewayTestConfig), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	secretDir := filepath.Join(dir, "repos")
+	writeRepoSecret(t, secretDir, "octoba-webhooks", testSecret)
+	tlsDir := filepath.Join(dir, "tls")
+	writeGatewayCertificate(t, tlsDir, 1)
+
+	publisher := &fakeHandlerPublisher{}
+	ready := false
+	gateway, err := NewGateway(configPath, tlsDir, secretDir, publisher, 0, func() bool { return ready })
+	if err != nil {
+		t.Fatalf("NewGateway() error = %v", err)
+	}
+	url := startGateway(t, gateway)
+
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	if status := postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "push"); status != http.StatusServiceUnavailable {
+		t.Errorf("signed push status = %d, want %d", status, http.StatusServiceUnavailable)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want none", publisher.publishes)
+	}
+
+	if status := postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "issues"); status != http.StatusAccepted {
+		t.Errorf("filtered request status = %d, want %d", status, http.StatusAccepted)
+	}
+
+	ready = true
+	if status := postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "push"); status != http.StatusAccepted {
+		t.Errorf("signed push status when ready = %d, want %d", status, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 {
+		t.Errorf("publish calls = %d, want one", publisher.publishes)
+	}
+}
+
 func TestGatewayReloadsOnInterval(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, ConfigFilename)

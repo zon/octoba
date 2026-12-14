@@ -113,6 +113,7 @@ func (c *GatewayCmd) serveGateway(
 		c.SecretDir,
 		connected.Publisher,
 		payloadLimit,
+		connected.Connected,
 	)
 	if err != nil {
 		return err

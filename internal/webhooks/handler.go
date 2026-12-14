@@ -30,13 +30,23 @@ type Handler struct {
 	snapshot     atomic.Pointer[Snapshot]
 	publisher    MessagePublisher
 	payloadLimit int64
+	ready        func() bool
 }
 
-// NewHandler returns a handler that serves the snapshot.
-func NewHandler(snapshot *Snapshot, publisher MessagePublisher, payloadLimit int64) *Handler {
+// NewHandler returns a handler that serves the snapshot. A ready function
+// reports whether the handler can publish. A nil function always allows it.
+func NewHandler(
+	snapshot *Snapshot,
+	publisher MessagePublisher,
+	payloadLimit int64,
+	ready ...func() bool,
+) *Handler {
 	handler := &Handler{
 		publisher:    publisher,
 		payloadLimit: payloadLimit,
+	}
+	if len(ready) > 0 {
+		handler.ready = ready[0]
 	}
 	handler.snapshot.Store(snapshot)
 	return handler
@@ -89,6 +99,11 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 
 	if !matchesFilters(repo.Filters, body) {
 		response.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	if !h.canPublish() {
+		response.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 
@@ -181,6 +196,10 @@ func verifySignature(secret string, body []byte, header string) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(body)
 	return hmac.Equal(signature, mac.Sum(nil))
+}
+
+func (h *Handler) canPublish() bool {
+	return h.ready == nil || h.ready()
 }
 
 func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader http.Header) error {
