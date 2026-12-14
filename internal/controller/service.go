@@ -145,10 +145,8 @@ func (c *Controller) Run(ctx context.Context) error {
 		case event := <-c.Connection:
 			if !event.connected {
 				service.StopAll()
-				c.logf("controller: NATS disconnected; dispatch stopped")
 				continue
 			}
-			c.logf("controller: NATS reconnected; resuming dispatch")
 			c.reconcileAll(ctx, cluster, reconciler, service)
 		case configMap := <-configMapEvents:
 			if configMap == nil {
@@ -376,16 +374,26 @@ func (c *Controller) openStream(
 		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
 	reconnected := make(chan connectionEvent, 2)
-	conn.SetReconnectHandler(func(*nats.Conn) {
-		notifyConnection(reconnected, connectionEvent{connected: true})
-	})
-	conn.SetDisconnectHandler(func(*nats.Conn) {
-		notifyConnection(reconnected, connectionEvent{})
-	})
+	c.watchConnection(conn, reconnected)
 	c.Connection = reconnected
 	stream := &natsStream{conn: conn, jetstream: jetstream}
 	client := &natsStreamClient{natsStream: stream}
 	return client, stream, stream, stream.Close, nil
+}
+
+func (c *Controller) watchConnection(conn *nats.Conn, events chan connectionEvent) {
+	bootstrap.LogConnectionEvents(
+		conn,
+		func(format string, values ...any) {
+			c.logf("controller: "+format, values...)
+		},
+		func(error) {
+			notifyConnection(events, connectionEvent{})
+		},
+		func() {
+			notifyConnection(events, connectionEvent{connected: true})
+		},
+	)
 }
 
 func notifyConnection(events chan connectionEvent, event connectionEvent) {

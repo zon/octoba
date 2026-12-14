@@ -176,11 +176,45 @@ func logWait(logf func(string, ...any), format string, values ...any) {
 	logf(format, values...)
 }
 
+// LogConnectionEvents logs one line for each NATS disconnect and reconnect,
+// then calls the matching handler when one is set.
+func LogConnectionEvents(
+	conn *nats.Conn,
+	logf func(string, ...any),
+	disconnected func(error),
+	reconnected func(),
+) {
+	conn.SetDisconnectErrHandler(func(conn *nats.Conn, err error) {
+		logWait(logf, "NATS disconnected: %s", connectionReason(conn, err))
+		if disconnected != nil {
+			disconnected(err)
+		}
+	})
+	conn.SetReconnectHandler(func(conn *nats.Conn) {
+		logWait(logf, "NATS reconnected to %s", conn.ConnectedUrl())
+		if reconnected != nil {
+			reconnected()
+		}
+	})
+}
+
+func connectionReason(conn *nats.Conn, err error) string {
+	if err == nil {
+		err = conn.LastError()
+	}
+	if err == nil {
+		return "connection lost"
+	}
+	return err.Error()
+}
+
 func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]nats.Option, error) {
 	options := []nats.Option{
 		nats.Name(name),
 		// Never give up reconnecting because NATS stays down.
 		nats.MaxReconnects(-1),
+		// Closing our own connection is not an outage worth logging.
+		nats.NoCallbacksAfterClientClose(),
 	}
 
 	switch connection.Auth {

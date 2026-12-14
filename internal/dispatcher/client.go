@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/bootstrap"
@@ -36,7 +37,7 @@ func Connect(settings Settings, secret *corev1.Secret) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newClient(conn, jetstream), nil
+	return newClient(conn, jetstream, nil), nil
 }
 
 // ConnectWhenReady opens NATS and JetStream from the loaded settings and
@@ -67,17 +68,28 @@ func ConnectWhenReady(
 	if err != nil {
 		return nil, err
 	}
-	return newClient(conn, jetstream), nil
+	return newClient(conn, jetstream, logf), nil
 }
 
-func newClient(conn *nats.Conn, jetstream nats.JetStreamContext) *Client {
-	reconnected := make(chan struct{}, 1)
-	conn.SetReconnectHandler(func(*nats.Conn) {
-		select {
-		case reconnected <- struct{}{}:
-		default:
+func newClient(conn *nats.Conn, jetstream nats.JetStreamContext, logf func(string, ...any)) *Client {
+	if logf == nil {
+		logf = func(format string, values ...any) {
+			log.Printf("gateway: "+format, values...)
 		}
-	})
+	}
+
+	reconnected := make(chan struct{}, 1)
+	bootstrap.LogConnectionEvents(
+		conn,
+		logf,
+		nil,
+		func() {
+			select {
+			case reconnected <- struct{}{}:
+			default:
+			}
+		},
+	)
 
 	return &Client{
 		conn:        conn,
