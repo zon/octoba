@@ -11,6 +11,7 @@ import (
 
 	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/subjects"
+	"github.com/zon/octoba/internal/work"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -37,12 +38,16 @@ func (OSFilesystem) ReadFile(name string) ([]byte, error) {
 
 // Runtime holds the dependencies a validation loads or replaces.
 type Runtime struct {
+	ConfigPath string
 	Getenv     func(string) string
 	Filesystem Filesystem
 	Stdin      io.Reader
 }
 
 func (r Runtime) withDefaults() Runtime {
+	if r.ConfigPath == "" {
+		r.ConfigPath = work.ConfigPath
+	}
 	if r.Getenv == nil {
 		r.Getenv = os.Getenv
 	}
@@ -63,6 +68,15 @@ func Run(args Args, runtime Runtime) error {
 		return err
 	}
 
+	workConfig, err := work.LoadConfig(runtime.ConfigPath)
+	if err != nil {
+		return err
+	}
+	output, ok := workConfig.FindOutput(args.Subject)
+	if !ok {
+		return fmt.Errorf("subject %q: not an output in the work ConfigMap", args.Subject)
+	}
+
 	data, source, err := readInput(args, runtime)
 	if err != nil {
 		return err
@@ -72,7 +86,12 @@ func Run(args Args, runtime Runtime) error {
 	if err != nil {
 		return err
 	}
-	return ValidatePayload(source, data, limit)
+	if err := ValidatePayload(source, data, limit); err != nil {
+		return err
+	}
+
+	context := fmt.Sprintf("validate output subject %q schema %q", output.Subject, output.Schema)
+	return work.ValidateOutputSchema(workConfig, output, data, context)
 }
 
 // ValidateSubject reports whether subject is a literal NATS subject.
@@ -107,7 +126,7 @@ func ValidatePayload(source string, data []byte, limit int64) error {
 }
 
 func readInput(args Args, runtime Runtime) ([]byte, string, error) {
-	if args.File == "-" {
+	if args.File == "" || args.File == "-" {
 		data, err := io.ReadAll(runtime.Stdin)
 		if err != nil {
 			return nil, standardInput, fmt.Errorf("read %s: %w", standardInput, err)

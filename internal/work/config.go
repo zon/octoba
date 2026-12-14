@@ -33,6 +33,16 @@ type Config struct {
 	Cron       string                    `yaml:"cron,omitempty"`
 }
 
+// FindOutput returns the configured output that publishes to subject.
+func (c Config) FindOutput(subject string) (config.Output, bool) {
+	for _, output := range c.Out {
+		if output.Subject == subject {
+			return output, true
+		}
+	}
+	return config.Output{}, false
+}
+
 // LoadConfig reads and parses the work ConfigMap.
 func LoadConfig(path string) (Config, error) {
 	data, err := os.ReadFile(path)

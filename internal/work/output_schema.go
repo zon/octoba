@@ -15,9 +15,23 @@ func validateOutputSchema(work Config, args Args, output config.Output, data []b
 		return nil
 	}
 
-	name := output.Schema
-	context := fmt.Sprintf("validate workflow %q output subject %q schema %q", args.Name, output.Subject, name)
+	context := fmt.Sprintf(
+		"validate workflow %q output subject %q schema %q",
+		args.Name,
+		output.Subject,
+		output.Schema,
+	)
+	return ValidateOutputSchema(work, output, data, context)
+}
 
+// ValidateOutputSchema checks a configured output body against its named
+// schema. The context starts every error message.
+func ValidateOutputSchema(work Config, output config.Output, data []byte, context string) error {
+	if output.Schema == "" {
+		return nil
+	}
+
+	name := output.Schema
 	document, ok := work.Schemas[name]
 	if !ok || document == nil {
 		return fmt.Errorf("%s: schema document is missing from the work ConfigMap", context)
