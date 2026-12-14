@@ -157,6 +157,61 @@ func TestChartOctobaConfigCRDUsesObjectForms(t *testing.T) {
 	}
 }
 
+func TestChartOctobaConfigCRDAcceptsSchemasAndReferences(t *testing.T) {
+	resources := render(t, baseValues("shop"))
+	version := chartCRDVersion(t, find(t, resources, "CustomResourceDefinition", "", "octobaconfigs.octoba.io"))
+
+	schemas := chartCRDNestedMap(
+		t,
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "schemas",
+	)
+	if got, _, _ := unstructured.NestedString(schemas, "type"); got != "object" {
+		t.Errorf("schemas type = %q, want object", got)
+	}
+	entry := chartCRDNestedMap(t, schemas, "additionalProperties")
+	if got, _, _ := unstructured.NestedString(entry, "type"); got != "object" {
+		t.Errorf("schema entry type = %q, want object", got)
+	}
+	if got, _, _ := unstructured.NestedBool(entry, "x-kubernetes-preserve-unknown-fields"); !got {
+		t.Error("schema entry does not preserve unknown fields")
+	}
+
+	triggerInput := chartCRDNestedMap(
+		t,
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "triggers", "items", "properties", "input",
+	)
+	if got, _, _ := unstructured.NestedString(triggerInput, "type"); got != "object" {
+		t.Errorf("trigger input type = %q, want object", got)
+	}
+	inputSchema := chartCRDNestedMap(t, triggerInput, "properties", "schema")
+	if got, _, _ := unstructured.NestedString(inputSchema, "type"); got != "string" {
+		t.Errorf("trigger input schema type = %q, want string", got)
+	}
+
+	scheduleProperties := chartCRDNestedMap(
+		t,
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "schedule", "items", "properties",
+	)
+	if _, ok := scheduleProperties["input"]; ok {
+		t.Error("schedule properties include input")
+	}
+
+	for _, list := range []string{"triggers", "schedule"} {
+		output := chartCRDNestedMap(
+			t,
+			version,
+			"schema", "openAPIV3Schema", "properties", "spec", "properties", list, "items", "properties", "out", "items",
+		)
+		outputSchema := chartCRDNestedMap(t, output, "properties", "schema")
+		if got, _, _ := unstructured.NestedString(outputSchema, "type"); got != "string" {
+			t.Errorf("%s output schema type = %q, want string", list, got)
+		}
+	}
+}
+
 func chartCRDVersion(t *testing.T, crd *unstructured.Unstructured) map[string]any {
 	t.Helper()
 
@@ -187,4 +242,13 @@ func chartCRDNestedStrings(t *testing.T, object map[string]any, fields ...string
 		t.Fatalf("nested strings %v: found=%t err=%v", fields, found, err)
 	}
 	return values
+}
+
+func chartCRDNestedMap(t *testing.T, object map[string]any, fields ...string) map[string]any {
+	t.Helper()
+	value, found, err := unstructured.NestedMap(object, fields...)
+	if err != nil || !found {
+		t.Fatalf("nested map %v: found=%t err=%v", fields, found, err)
+	}
+	return value
 }

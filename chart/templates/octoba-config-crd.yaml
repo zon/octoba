@@ -44,6 +44,11 @@ spec:
                       type: string
                 model:
                   type: string
+                schemas:
+                  type: object
+                  additionalProperties:
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
                 deadLetter:
                   type: object
                   required:
@@ -99,6 +104,11 @@ spec:
                         minItems: 1
                         items:
                           type: string
+                      input:
+                        type: object
+                        properties:
+                          schema:
+                            type: string
                       prompt:
                         type: string
                       command:
@@ -149,6 +159,8 @@ spec:
                             file:
                               type: string
                             default:
+                              type: string
+                            schema:
                               type: string
                       secrets:
                         type: array
@@ -230,6 +242,8 @@ spec:
                             file:
                               type: string
                             default:
+                              type: string
+                            schema:
                               type: string
                       secrets:
                         type: array

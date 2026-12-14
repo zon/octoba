@@ -2,8 +2,12 @@ package apply
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/zon/octoba/internal/config"
 )
 
 func TestConvertConfigExpandsAuthoringValues(t *testing.T) {
@@ -475,6 +479,91 @@ triggers:
 func TestConvertConfigRejectsMissingConfig(t *testing.T) {
 	if _, err := ConvertConfig(nil, renderTestIdentity()); err == nil {
 		t.Fatal("ConvertConfig() error = nil, want an error")
+	}
+}
+
+func TestConvertConfigCopiesSchemaDocumentsAndReferences(t *testing.T) {
+	root := t.TempDir()
+	configPath := filepath.Join(root, ".octoba", "config.yaml")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) error = %v", filepath.Dir(configPath), err)
+	}
+	contents := `namespace: shop
+schemas:
+  order:
+    type: object
+    required: [id]
+    properties:
+      id: {type: string}
+  invoice: schemas/invoice.json
+triggers:
+  orders.created:
+    command: [run]
+    input:
+      schema: order
+    out:
+      - subject: review.created
+        schema: invoice
+`
+	if err := os.WriteFile(configPath, []byte(contents), 0o644); err != nil {
+		t.Fatalf("WriteFile(%q) error = %v", configPath, err)
+	}
+	schemaPath := filepath.Join(root, "schemas", "invoice.json")
+	if err := os.MkdirAll(filepath.Dir(schemaPath), 0o755); err != nil {
+		t.Fatalf("MkdirAll(%q) error = %v", filepath.Dir(schemaPath), err)
+	}
+	schemaContents := `{
+  "type": "object",
+  "required": ["total"],
+  "properties": {"total": {"type": "number"}},
+  "$defs": {"money": {"type": "number"}},
+  "x-vendor": {"anything": [1, 2]}
+}`
+	if err := os.WriteFile(schemaPath, []byte(schemaContents), 0o644); err != nil {
+		t.Fatalf("WriteFile(%q) error = %v", schemaPath, err)
+	}
+
+	set, err := config.Load(root)
+	if err != nil {
+		t.Fatalf("config.Load() error = %v", err)
+	}
+	got, err := ConvertConfig(set.Configs[0], renderTestIdentity())
+	if err != nil {
+		t.Fatalf("ConvertConfig() error = %v", err)
+	}
+
+	documents := got.Spec.Schemas
+	if len(documents) != 2 {
+		t.Fatalf("schemas = %#v, want two documents", documents)
+	}
+	if documents["order"]["type"] != "object" {
+		t.Errorf("order schema = %#v, want the inline document", documents["order"])
+	}
+	invoice := documents["invoice"]
+	if invoice["type"] != "object" {
+		t.Errorf("invoice schema = %#v, want the loaded file document", invoice)
+	}
+	if _, ok := invoice["$defs"]; !ok {
+		t.Errorf("invoice schema = %#v, want its $defs keyword", invoice)
+	}
+	if _, ok := invoice["x-vendor"]; !ok {
+		t.Errorf("invoice schema = %#v, want its extension keyword", invoice)
+	}
+
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("json.Marshal() error = %v", err)
+	}
+	if strings.Contains(string(data), "schemas/invoice.json") {
+		t.Errorf("OctobaConfig JSON = %s, want no schema file path", data)
+	}
+
+	workflow := octobaConfigWorkflow(t, got, "zon-orders-1a2b3c4d-orders-created")
+	if workflow.Input == nil || workflow.Input.Schema != "order" {
+		t.Errorf("workflow input = %#v, want the order schema reference", workflow.Input)
+	}
+	if len(workflow.Out) != 1 || workflow.Out[0].Schema != "invoice" {
+		t.Errorf("workflow outputs = %#v, want the invoice schema reference", workflow.Out)
 	}
 }
 
