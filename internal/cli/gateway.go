@@ -78,7 +78,38 @@ func (c *GatewayCmd) run(ctx context.Context) error {
 	}
 	defer listener.Close()
 
-	return gateway.Serve(ctx, listener)
+	return serveUntilConnectionCloses(ctx, client.Closed, func(ctx context.Context) error {
+		return gateway.Serve(ctx, listener)
+	})
+}
+
+// serveUntilConnectionCloses serves the gateway until the context ends, serving
+// fails, or its NATS connection closes for a reason retries cannot fix.
+func serveUntilConnectionCloses(
+	ctx context.Context,
+	closed <-chan error,
+	serve func(context.Context) error,
+) error {
+	serveCtx, stop := context.WithCancel(ctx)
+	defer stop()
+
+	lost := make(chan error, 1)
+	go func() {
+		select {
+		case err := <-closed:
+			lost <- err
+			stop()
+		case <-serveCtx.Done():
+		}
+	}()
+
+	err := serve(serveCtx)
+	select {
+	case reason := <-lost:
+		return fmt.Errorf("NATS connection closed: %w", reason)
+	default:
+		return err
+	}
 }
 
 func (c *GatewayCmd) logf(format string, values ...any) {

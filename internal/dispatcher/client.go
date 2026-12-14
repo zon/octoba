@@ -19,6 +19,7 @@ type Client struct {
 	JetStream   JetStream
 	Publisher   MessagePublisher
 	Reconnected <-chan struct{}
+	Closed      <-chan error
 }
 
 // Connect opens NATS and JetStream from the loaded settings and credentials.
@@ -79,6 +80,7 @@ func newClient(conn *nats.Conn, jetstream nats.JetStreamContext, logf func(strin
 	}
 
 	reconnected := make(chan struct{}, 1)
+	closed := make(chan error, 1)
 	bootstrap.LogConnectionEvents(
 		conn,
 		logf,
@@ -89,6 +91,12 @@ func newClient(conn *nats.Conn, jetstream nats.JetStreamContext, logf func(strin
 			default:
 			}
 		},
+		func(err error) {
+			select {
+			case closed <- err:
+			default:
+			}
+		},
 	)
 
 	return &Client{
@@ -96,6 +104,7 @@ func newClient(conn *nats.Conn, jetstream nats.JetStreamContext, logf func(strin
 		JetStream:   jetStream{context: jetstream},
 		Publisher:   jetStream{context: jetstream},
 		Reconnected: reconnected,
+		Closed:      closed,
 	}
 }
 

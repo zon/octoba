@@ -1828,7 +1828,7 @@ func TestControllerLogsNATSDisconnectAndReconnect(t *testing.T) {
 	logs := &logRecorder{}
 	controller := &Controller{Logger: log.New(logs, "", 0)}
 	connection := make(chan connectionEvent, 2)
-	controller.watchConnection(conn, connection)
+	controller.watchConnection(conn, connection, nil)
 
 	conn.Opts.ReconnectWait = time.Millisecond
 	conn.Opts.ReconnectJitter = time.Millisecond

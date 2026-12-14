@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log"
 	"net"
 	"os"
@@ -116,6 +117,40 @@ func TestGatewayRejectsInvalidNATSSecretWithoutRetrying(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), "waiting for NATS") {
 		t.Errorf("run() retried an invalid Secret:\n%s", logs.String())
+	}
+}
+
+func TestGatewayExitsWhenNATSConnectionCloses(t *testing.T) {
+	closed := make(chan error, 1)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	started := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- serveUntilConnectionCloses(ctx, closed, func(serveCtx context.Context) error {
+			close(started)
+			<-serveCtx.Done()
+			return nil
+		})
+	}()
+
+	<-started
+	closed <- errors.New("nats: authorization violation")
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("error = nil, want a non-zero exit")
+		}
+		if !strings.Contains(err.Error(), "NATS connection closed") {
+			t.Errorf("error does not say the connection closed: %v", err)
+		}
+		if !strings.Contains(err.Error(), "authorization") {
+			t.Errorf("error does not name the reason: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gateway did not stop after the NATS connection closed")
 	}
 }
 

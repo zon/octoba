@@ -60,6 +60,7 @@ type Controller struct {
 	Clock        dispatcher.Clock
 	Dispatch     *DispatchService
 	Connection   <-chan connectionEvent
+	Closed       <-chan error
 }
 
 type configEvent struct {
@@ -142,6 +143,8 @@ func (c *Controller) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case err := <-c.Closed:
+			return fmt.Errorf("controller: NATS connection closed: %w", err)
 		case event := <-c.Connection:
 			if !event.connected {
 				service.StopAll()
@@ -374,14 +377,20 @@ func (c *Controller) openStream(
 		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
 	reconnected := make(chan connectionEvent, 2)
-	c.watchConnection(conn, reconnected)
+	closed := make(chan error, 1)
+	c.watchConnection(conn, reconnected, closed)
 	c.Connection = reconnected
+	c.Closed = closed
 	stream := &natsStream{conn: conn, jetstream: jetstream}
 	client := &natsStreamClient{natsStream: stream}
 	return client, stream, stream, stream.Close, nil
 }
 
-func (c *Controller) watchConnection(conn *nats.Conn, events chan connectionEvent) {
+func (c *Controller) watchConnection(
+	conn *nats.Conn,
+	events chan connectionEvent,
+	closed chan error,
+) {
 	bootstrap.LogConnectionEvents(
 		conn,
 		func(format string, values ...any) {
@@ -392,6 +401,15 @@ func (c *Controller) watchConnection(conn *nats.Conn, events chan connectionEven
 		},
 		func() {
 			notifyConnection(events, connectionEvent{connected: true})
+		},
+		func(err error) {
+			if closed == nil {
+				return
+			}
+			select {
+			case closed <- err:
+			default:
+			}
 		},
 	)
 }

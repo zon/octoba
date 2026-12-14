@@ -63,6 +63,41 @@ func TestGatewayLogsNATSDisconnectAndReconnect(t *testing.T) {
 	}
 }
 
+func TestGatewayClientReportsPermanentConnectionClose(t *testing.T) {
+	server := startClientTestNATS(t, -1)
+	port := server.Addr().(*net.TCPAddr).Port
+	logs := &clientLogBuffer{}
+	logger := log.New(logs, "octoba gateway: ", 0)
+
+	client, err := ConnectWhenReady(
+		context.Background(),
+		Settings{URL: server.ClientURL()},
+		&corev1.Secret{},
+		logger.Printf,
+	)
+	if err != nil {
+		t.Fatalf("ConnectWhenReady() error = %v", err)
+	}
+	t.Cleanup(client.Close)
+	shortenClientReconnectDelay(client.conn)
+
+	server.Shutdown()
+	startClientAuthNATS(t, port)
+
+	select {
+	case err := <-client.Closed:
+		if !strings.Contains(strings.ToLower(err.Error()), "authorization") {
+			t.Errorf("closed reason = %v, want an authorization failure", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("connection did not close; connected = %t, last error = %v", client.conn.IsConnected(), client.conn.LastError())
+	}
+
+	if !strings.Contains(logs.String(), "octoba gateway: NATS connection closed: ") {
+		t.Errorf("close log does not name the gateway and reason:\n%s", logs.String())
+	}
+}
+
 func startClientTestNATS(t *testing.T, port int) *natsserver.Server {
 	t.Helper()
 
@@ -73,6 +108,31 @@ func startClientTestNATS(t *testing.T, port int) *natsserver.Server {
 		StoreDir:  t.TempDir(),
 		NoLog:     true,
 		NoSigs:    true,
+	})
+	if err != nil {
+		t.Fatalf("create NATS server: %v", err)
+	}
+	go server.Start()
+	if !server.ReadyForConnections(10 * time.Second) {
+		server.Shutdown()
+		t.Fatal("NATS server did not become ready")
+	}
+	t.Cleanup(server.Shutdown)
+	return server
+}
+
+func startClientAuthNATS(t *testing.T, port int) *natsserver.Server {
+	t.Helper()
+
+	server, err := natsserver.NewServer(&natsserver.Options{
+		Host:      "127.0.0.1",
+		Port:      port,
+		JetStream: true,
+		StoreDir:  t.TempDir(),
+		NoLog:     true,
+		NoSigs:    true,
+		Username:  "octoba",
+		Password:  "secret",
 	})
 	if err != nil {
 		t.Fatalf("create NATS server: %v", err)

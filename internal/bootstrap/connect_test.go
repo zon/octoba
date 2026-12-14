@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -255,4 +256,89 @@ func TestConnectJetStreamWhenReadyRejectsMalformedCredentialWithoutRetrying(t *t
 	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
 		t.Errorf("ConnectJetStreamWhenReady() took %s, want an immediate error", elapsed)
 	}
+}
+
+func TestLogConnectionEventsLogsPermanentClose(t *testing.T) {
+	server := startReconnectNATSServer(t, -1)
+	port := server.Addr().(*net.TCPAddr).Port
+
+	conn, _, err := ConnectJetStreamWhenReady(
+		context.Background(),
+		Connection{URL: server.ClientURL(), Secret: "nats"},
+		&corev1.Secret{},
+		"octoba-gateway",
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("ConnectJetStreamWhenReady() error = %v", err)
+	}
+	t.Cleanup(conn.Close)
+	shortenReconnectDelay(conn)
+
+	logs := &bootstrapLogBuffer{}
+	closed := make(chan error, 1)
+	LogConnectionEvents(conn, logs.printf, nil, nil, func(err error) {
+		closed <- err
+	})
+
+	server.Shutdown()
+	startAuthNATSServer(t, port)
+
+	select {
+	case err := <-closed:
+		if !strings.Contains(strings.ToLower(err.Error()), "authorization") {
+			t.Errorf("closed reason = %v, want an authorization failure", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("connection did not close; connected = %t, last error = %v", conn.IsConnected(), conn.LastError())
+	}
+
+	if !strings.Contains(logs.String(), "NATS connection closed: ") {
+		t.Errorf("close log does not name the reason:\n%s", logs.String())
+	}
+	if !strings.Contains(strings.ToLower(logs.String()), "authorization") {
+		t.Errorf("close log does not name the authorization failure:\n%s", logs.String())
+	}
+}
+
+func startAuthNATSServer(t *testing.T, port int) *natsserver.Server {
+	t.Helper()
+
+	server, err := natsserver.NewServer(&natsserver.Options{
+		Host:      "127.0.0.1",
+		Port:      port,
+		JetStream: true,
+		StoreDir:  t.TempDir(),
+		NoLog:     true,
+		NoSigs:    true,
+		Username:  "octoba",
+		Password:  "secret",
+	})
+	if err != nil {
+		t.Fatalf("create NATS server: %v", err)
+	}
+	go server.Start()
+	if !server.ReadyForConnections(10 * time.Second) {
+		server.Shutdown()
+		t.Fatal("NATS server did not become ready")
+	}
+	t.Cleanup(server.Shutdown)
+	return server
+}
+
+type bootstrapLogBuffer struct {
+	mu      sync.Mutex
+	builder strings.Builder
+}
+
+func (b *bootstrapLogBuffer) printf(format string, values ...any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	fmt.Fprintf(&b.builder, format+"\n", values...)
+}
+
+func (b *bootstrapLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.builder.String()
 }

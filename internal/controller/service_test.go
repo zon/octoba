@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -654,6 +655,56 @@ func TestControllerRunRejectsInvalidNATSSecretWithoutRetrying(t *testing.T) {
 				t.Errorf("Run() retried an invalid Secret")
 			}
 		})
+	}
+}
+
+func TestControllerRunExitsWhenNATSConnectionCloses(t *testing.T) {
+	kubernetesClient := fake.NewSimpleClientset(testClusterConfigMap(t))
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+	)
+	service := &DispatchService{
+		Messages:   newLifecycleMessageStream(),
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+	connection := make(chan connectionEvent, 2)
+	closed := make(chan error, 1)
+	controller := &Controller{
+		Kubernetes:   kubernetesClient,
+		Dynamic:      dynamicClient,
+		Namespace:    "octoba",
+		ResyncPeriod: time.Hour,
+		Stream:       testConsumerStream(0, nil),
+		Consumers:    newFakeConsumerClient(),
+		Messages:     service.Messages,
+		Dispatch:     service,
+		Connection:   connection,
+		Closed:       closed,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- controller.Run(ctx)
+	}()
+
+	closed <- errors.New("nats: authorization violation")
+
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "authorization") {
+			t.Fatalf("Run() error = %v, want the NATS close reason", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run() did not stop after the NATS connection closed")
 	}
 }
 

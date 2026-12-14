@@ -176,13 +176,14 @@ func logWait(logf func(string, ...any), format string, values ...any) {
 	logf(format, values...)
 }
 
-// LogConnectionEvents logs one line for each NATS disconnect and reconnect,
-// then calls the matching handler when one is set.
+// LogConnectionEvents logs one line for each NATS disconnect, reconnect, and
+// permanent close, then calls the matching handler when one is set.
 func LogConnectionEvents(
 	conn *nats.Conn,
 	logf func(string, ...any),
 	disconnected func(error),
 	reconnected func(),
+	closed func(error),
 ) {
 	conn.SetDisconnectErrHandler(func(conn *nats.Conn, err error) {
 		logWait(logf, "NATS disconnected: %s", connectionReason(conn, err))
@@ -196,16 +197,27 @@ func LogConnectionEvents(
 			reconnected()
 		}
 	})
+	conn.SetClosedHandler(func(conn *nats.Conn) {
+		err := connectionError(conn, nil)
+		logWait(logf, "NATS connection closed: %s", err)
+		if closed != nil {
+			closed(err)
+		}
+	})
 }
 
 func connectionReason(conn *nats.Conn, err error) string {
+	return connectionError(conn, err).Error()
+}
+
+func connectionError(conn *nats.Conn, err error) error {
 	if err == nil {
 		err = conn.LastError()
 	}
 	if err == nil {
-		return "connection lost"
+		return errors.New("connection lost")
 	}
-	return err.Error()
+	return err
 }
 
 func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]nats.Option, error) {
