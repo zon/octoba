@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -600,6 +601,102 @@ func TestControllerRunWaitsForNATSAtStartup(t *testing.T) {
 			t.Fatalf("Run() error = %v, want a clean stop during the wait", err)
 		}
 	case <-time.After(time.Second):
+		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func TestControllerStartsWhileNATSIsDownAndReconcilesWhenItReturns(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+	_, portText, err := net.SplitHostPort(address)
+	if err != nil {
+		t.Fatalf("split address: %v", err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatalf("parse port: %v", err)
+	}
+
+	clusterConfig := testClusterConfigMap(t)
+	clusterConfig.Data[bootstrap.ConfigMapKey] = strings.Replace(
+		clusterConfig.Data[bootstrap.ConfigMapKey],
+		"nats://nats.octoba.svc:4222",
+		"nats://"+address,
+		1,
+	)
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"},
+		Data: map[string][]byte{
+			"username": []byte("octoba"),
+			"password": []byte("secret"),
+		},
+	}
+
+	cfg := testConfig()
+	kubernetesClient := fake.NewSimpleClientset(
+		append([]runtime.Object{clusterConfig, secret}, testControllerSecrets()...)...,
+	)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		storedConfig(t, cfg),
+	)
+
+	logs := &logRecorder{}
+	controller := &Controller{
+		Kubernetes:   kubernetesClient,
+		Dynamic:      dynamicClient,
+		Namespace:    "octoba",
+		ResyncPeriod: time.Hour,
+		Logger:       log.New(logs, "", 0),
+		Workflows:    newRecordingWorkflowCreator(),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- controller.Run(ctx)
+	}()
+
+	waitForLogCount(t, logs, "waiting for NATS", 1)
+
+	server := startControllerNATSPort(t, port)
+	connection, err := nats.Connect(server.ClientURL())
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(connection.Close)
+	jetstream, err := connection.JetStream()
+	if err != nil {
+		t.Fatalf("create JetStream client: %v", err)
+	}
+	if _, err := jetstream.AddStream(&nats.StreamConfig{
+		Name:     "octoba",
+		Subjects: []string{"orders.created", "orders.manual"},
+	}); err != nil {
+		t.Fatalf("add stream: %v", err)
+	}
+
+	waitForReconciledConfig(t, dynamicClient, cfg)
+	if logs.count("waiting for NATS") < 1 {
+		t.Error("controller did not log that it was waiting for NATS")
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v, want a clean stop", err)
+		}
+	case <-time.After(5 * time.Second):
 		t.Fatal("Run() did not stop after its context was cancelled")
 	}
 }
