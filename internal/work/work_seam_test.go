@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,6 +87,116 @@ func TestRunWritesMessageInputs(t *testing.T) {
 	}
 	if runner.calls != 1 {
 		t.Errorf("runner calls = %d, want one command", runner.calls)
+	}
+}
+
+func TestRunWaitsForNATSAtStartupThenExitsOne(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+
+	environment := workEnvironment()
+	getenv := func(name string) string {
+		if name == bootstrap.EnvNATSURL {
+			return "nats://" + address
+		}
+		return environment(name)
+	}
+
+	started := time.Now()
+	err = Run(context.Background(), Args{
+		Stream:   "octoba",
+		Epoch:    "2026-12-02T12:00:00Z",
+		Sequence: 42,
+		Subject:  "orders.created",
+	}, Runtime{
+		ConfigPath:     writeConfig(t, "command: [run]\nattempts: 1\n"),
+		Getenv:         getenv,
+		Secret:         &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+		ConnectTimeout: 100 * time.Millisecond,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Run() error = %v, want context.DeadlineExceeded", err)
+	}
+	if code := ExitCode(err); code != 1 {
+		t.Errorf("ExitCode() = %d, want 1", code)
+	}
+	if !strings.Contains(err.Error(), "NATS") || !strings.Contains(err.Error(), "nats://"+address) {
+		t.Errorf("error = %q, want it to name NATS and the server", err)
+	}
+	if elapsed := time.Since(started); elapsed < 100*time.Millisecond {
+		t.Errorf("Run() stopped after %s, want it to wait for NATS", elapsed)
+	} else if elapsed > 2*time.Second {
+		t.Errorf("Run() took %s, want it to stop at the timeout", elapsed)
+	}
+}
+
+func TestRunSourceOutageExitsOne(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name    string
+		message *nats.RawStreamMsg
+		getErr  error
+		infoErr error
+	}{
+		{
+			name:   "fetch message",
+			getErr: nats.ErrConnectionClosed,
+		},
+		{
+			name:    "read stream",
+			message: &nats.RawStreamMsg{Data: []byte(`{}`)},
+			infoErr: nats.ErrTimeout,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			files := newFakeFilesystem()
+			runner := &fakeRunner{}
+
+			err := Run(context.Background(), Args{
+				Stream:   "octoba",
+				Epoch:    created.Format(time.RFC3339),
+				Sequence: 42,
+				Subject:  "orders.created",
+			}, Runtime{
+				ConfigPath: writeConfig(t, "command: [run]\nattempts: 1\n"),
+				InputDir:   "/inputs",
+				Getenv:     workEnvironment(),
+				Filesystem: files,
+				JetStream: &fakeJetStream{
+					message: tt.message,
+					getErr:  tt.getErr,
+					info:    &nats.StreamInfo{Created: created},
+					infoErr: tt.infoErr,
+				},
+				Clock:  fakeClock{now: created},
+				Runner: runner,
+				Secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+			})
+			if err == nil {
+				t.Fatal("Run() error = nil, want a NATS outage failure")
+			}
+			if InputExitCode(err) {
+				t.Errorf("Run() error = %T, want a step failure for a NATS outage", err)
+			}
+			if code := ExitCode(err); code != 1 {
+				t.Errorf("ExitCode() = %d, want 1", code)
+			}
+			if !strings.Contains(err.Error(), "NATS") {
+				t.Errorf("error = %q, want it to name NATS", err)
+			}
+			if files.writes != 0 {
+				t.Errorf("wrote %d files, want no inputs", files.writes)
+			}
+			if runner.calls != 0 {
+				t.Errorf("runner calls = %d, want no command", runner.calls)
+			}
+		})
 	}
 }
 
@@ -563,8 +674,8 @@ func TestRunInputFailuresExitThree(t *testing.T) {
 			epoch: created.Format(time.RFC3339),
 		},
 		{
-			name:   "fetch fails",
-			getErr: errors.New("NATS unavailable"),
+			name:   "fetch rejected",
+			getErr: errors.New("message fetch rejected"),
 			info:   &nats.StreamInfo{Created: created},
 			epoch:  created.Format(time.RFC3339),
 		},

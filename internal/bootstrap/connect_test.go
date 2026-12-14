@@ -1,0 +1,344 @@
+package bootstrap
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	natsserver "github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
+	corev1 "k8s.io/api/core/v1"
+)
+
+func TestConnectWithRetryRetriesUntilConnected(t *testing.T) {
+	attempts := 0
+	var logs []string
+	connect := func(string, ...nats.Option) (*nats.Conn, error) {
+		attempts++
+		if attempts < 3 {
+			return nil, nats.ErrNoServers
+		}
+		return &nats.Conn{}, nil
+	}
+
+	conn, err := connectWithRetry(
+		context.Background(),
+		"nats://nats.octoba.svc:4222",
+		nil,
+		time.Millisecond,
+		func(format string, values ...any) {
+			logs = append(logs, fmt.Sprintf(format, values...))
+		},
+		connect,
+	)
+	if err != nil {
+		t.Fatalf("connectWithRetry() error = %v", err)
+	}
+	if conn == nil {
+		t.Fatal("connectWithRetry() connection = nil")
+	}
+	if attempts != 3 {
+		t.Errorf("connect attempts = %d, want 3", attempts)
+	}
+	if len(logs) != 2 {
+		t.Fatalf("wait logs = %v, want one for each retry", logs)
+	}
+	for _, line := range logs {
+		if !strings.Contains(line, "waiting for NATS") {
+			t.Errorf("wait log %q does not say it is waiting for NATS", line)
+		}
+		if !strings.Contains(line, "nats://nats.octoba.svc:4222") {
+			t.Errorf("wait log %q does not name the NATS URL", line)
+		}
+	}
+}
+
+func TestConnectWithRetryStopsWhenContextEnds(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	attempts := 0
+
+	_, err := connectWithRetry(
+		ctx,
+		"nats://127.0.0.1:4222",
+		nil,
+		time.Hour,
+		func(string, ...any) {
+			cancel()
+		},
+		func(string, ...nats.Option) (*nats.Conn, error) {
+			attempts++
+			return nil, nats.ErrNoServers
+		},
+	)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("connectWithRetry() error = %v, want context.Canceled", err)
+	}
+	if attempts != 1 {
+		t.Errorf("connect attempts = %d, want 1 before the context ended", attempts)
+	}
+}
+
+func TestConnectWithRetryReturnsPermanentError(t *testing.T) {
+	attempts := 0
+	logs := 0
+
+	_, err := connectWithRetry(
+		context.Background(),
+		"nats://127.0.0.1:4222",
+		nil,
+		time.Millisecond,
+		func(string, ...any) {
+			logs++
+		},
+		func(string, ...nats.Option) (*nats.Conn, error) {
+			attempts++
+			return nil, fmt.Errorf("connect: %w", nats.ErrAuthorization)
+		},
+	)
+	if !errors.Is(err, nats.ErrAuthorization) {
+		t.Fatalf("connectWithRetry() error = %v, want nats.ErrAuthorization", err)
+	}
+	if attempts != 1 {
+		t.Errorf("connect attempts = %d, want no retry after an authentication failure", attempts)
+	}
+	if logs != 0 {
+		t.Errorf("wait logs = %d, want none for a permanent failure", logs)
+	}
+}
+
+func TestGatewayAndControllerReconnectWithoutLimit(t *testing.T) {
+	cases := []struct {
+		name       string
+		clientName string
+	}{
+		{name: "gateway", clientName: "octoba-dispatcher"},
+		{name: "controller", clientName: "octoba-controller"},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server := startReconnectNATSServer(t, -1)
+			port := server.Addr().(*net.TCPAddr).Port
+			conn, _, err := ConnectJetStreamWhenReady(
+				context.Background(),
+				Connection{URL: server.ClientURL(), Secret: "nats"},
+				&corev1.Secret{},
+				testCase.clientName,
+				nil,
+			)
+			if err != nil {
+				t.Fatalf("ConnectJetStreamWhenReady() error = %v", err)
+			}
+			t.Cleanup(conn.Close)
+
+			shortenReconnectDelay(conn)
+			server.Shutdown()
+			waitForDisconnect(t, conn)
+
+			// Give the client longer than the default limit of 60 attempts to
+			// reconnect while NATS stays down.
+			time.Sleep(time.Second)
+			if conn.IsClosed() {
+				t.Fatal("connection closed because NATS stayed down")
+			}
+
+			server = startReconnectNATSServer(t, port)
+			t.Cleanup(server.Shutdown)
+			waitForConnection(t, conn)
+		})
+	}
+}
+
+func startReconnectNATSServer(t *testing.T, port int) *natsserver.Server {
+	t.Helper()
+
+	server, err := natsserver.NewServer(&natsserver.Options{
+		Host:      "127.0.0.1",
+		Port:      port,
+		JetStream: true,
+		StoreDir:  t.TempDir(),
+		NoLog:     true,
+		NoSigs:    true,
+	})
+	if err != nil {
+		t.Fatalf("create NATS server: %v", err)
+	}
+	go server.Start()
+	if !server.ReadyForConnections(10 * time.Second) {
+		server.Shutdown()
+		t.Fatal("NATS server did not become ready")
+	}
+	return server
+}
+
+func shortenReconnectDelay(conn *nats.Conn) {
+	conn.Opts.ReconnectWait = time.Millisecond
+	conn.Opts.ReconnectJitter = time.Millisecond
+	conn.Opts.ReconnectJitterTLS = time.Millisecond
+}
+
+func waitForDisconnect(t *testing.T, conn *nats.Conn) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for conn.IsConnected() {
+		if time.Now().After(deadline) {
+			t.Fatal("connection did not disconnect after NATS shut down")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func waitForConnection(t *testing.T, conn *nats.Conn) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !conn.IsConnected() {
+		if time.Now().After(deadline) {
+			t.Fatal("connection did not reconnect after NATS returned")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestConnectJetStreamWhenReadyRejectsInvalidSecretWithoutRetrying(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	connection := Connection{
+		URL:    "nats://127.0.0.1:4222",
+		Secret: "nats",
+		Auth:   AuthBasic,
+		TLS:    true,
+	}
+	secret := &corev1.Secret{Data: map[string][]byte{
+		"username": []byte("octoba"),
+		"password": []byte("secret"),
+		"ca.crt":   []byte("not a certificate"),
+	}}
+
+	started := time.Now()
+	_, _, err := ConnectJetStreamWhenReady(ctx, connection, secret, "octoba-controller", nil)
+	if err == nil || !strings.Contains(err.Error(), "ca.crt") {
+		t.Fatalf("ConnectJetStreamWhenReady() error = %v, want the invalid Secret reason", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("ConnectJetStreamWhenReady() took %s, want an immediate error", elapsed)
+	}
+}
+
+func TestConnectJetStreamWhenReadyRejectsMalformedCredentialWithoutRetrying(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	connection := Connection{
+		URL:    "nats://127.0.0.1:4222",
+		Secret: "nats",
+		Auth:   AuthCredential,
+	}
+	secret := &corev1.Secret{Data: map[string][]byte{
+		"creds": []byte("not a credential"),
+	}}
+
+	started := time.Now()
+	_, _, err := ConnectJetStreamWhenReady(ctx, connection, secret, "octoba-gateway", nil)
+	if err == nil || !strings.Contains(err.Error(), "creds") {
+		t.Fatalf("ConnectJetStreamWhenReady() error = %v, want the invalid credential reason", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ConnectJetStreamWhenReady() error = %v, want no retry", err)
+	}
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Errorf("ConnectJetStreamWhenReady() took %s, want an immediate error", elapsed)
+	}
+}
+
+func TestLogConnectionEventsLogsPermanentClose(t *testing.T) {
+	server := startReconnectNATSServer(t, -1)
+	port := server.Addr().(*net.TCPAddr).Port
+
+	conn, _, err := ConnectJetStreamWhenReady(
+		context.Background(),
+		Connection{URL: server.ClientURL(), Secret: "nats"},
+		&corev1.Secret{},
+		"octoba-gateway",
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("ConnectJetStreamWhenReady() error = %v", err)
+	}
+	t.Cleanup(conn.Close)
+	shortenReconnectDelay(conn)
+
+	logs := &bootstrapLogBuffer{}
+	closed := make(chan error, 1)
+	LogConnectionEvents(conn, logs.printf, nil, nil, func(err error) {
+		closed <- err
+	})
+
+	server.Shutdown()
+	startAuthNATSServer(t, port)
+
+	select {
+	case err := <-closed:
+		if !strings.Contains(strings.ToLower(err.Error()), "authorization") {
+			t.Errorf("closed reason = %v, want an authorization failure", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("connection did not close; connected = %t, last error = %v", conn.IsConnected(), conn.LastError())
+	}
+
+	if !strings.Contains(logs.String(), "NATS connection closed: ") {
+		t.Errorf("close log does not name the reason:\n%s", logs.String())
+	}
+	if !strings.Contains(strings.ToLower(logs.String()), "authorization") {
+		t.Errorf("close log does not name the authorization failure:\n%s", logs.String())
+	}
+}
+
+func startAuthNATSServer(t *testing.T, port int) *natsserver.Server {
+	t.Helper()
+
+	server, err := natsserver.NewServer(&natsserver.Options{
+		Host:      "127.0.0.1",
+		Port:      port,
+		JetStream: true,
+		StoreDir:  t.TempDir(),
+		NoLog:     true,
+		NoSigs:    true,
+		Username:  "octoba",
+		Password:  "secret",
+	})
+	if err != nil {
+		t.Fatalf("create NATS server: %v", err)
+	}
+	go server.Start()
+	if !server.ReadyForConnections(10 * time.Second) {
+		server.Shutdown()
+		t.Fatal("NATS server did not become ready")
+	}
+	t.Cleanup(server.Shutdown)
+	return server
+}
+
+type bootstrapLogBuffer struct {
+	mu      sync.Mutex
+	builder strings.Builder
+}
+
+func (b *bootstrapLogBuffer) printf(format string, values ...any) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	fmt.Fprintf(&b.builder, format+"\n", values...)
+}
+
+func (b *bootstrapLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.builder.String()
+}

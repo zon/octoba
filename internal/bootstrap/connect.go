@@ -1,14 +1,20 @@
 package bootstrap
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"log"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 	corev1 "k8s.io/api/core/v1"
 )
+
+const defaultConnectRetryDelay = 2 * time.Second
 
 type natsConnection struct {
 	conn      *nats.Conn
@@ -75,7 +81,42 @@ func ConnectJetStream(connection Connection, secret *corev1.Secret, name string)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect to NATS %q: %w", connection.URL, err)
 	}
+	return jetStreamConnection(conn)
+}
 
+// ConnectJetStreamWhenReady opens a NATS connection and returns its JetStream
+// context. While NATS is unreachable it retries and logs that it is waiting,
+// until the connection opens or the context ends.
+func ConnectJetStreamWhenReady(
+	ctx context.Context,
+	connection Connection,
+	secret *corev1.Secret,
+	name string,
+	logf func(string, ...any),
+) (*nats.Conn, nats.JetStreamContext, error) {
+	options, err := natsOptions(connection, secret, name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("NATS Secret %q: %w", connection.Secret, err)
+	}
+
+	conn, err := connectWithRetry(
+		ctx,
+		connection.URL,
+		options,
+		defaultConnectRetryDelay,
+		logf,
+		nats.Connect,
+	)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
+		return nil, nil, fmt.Errorf("connect to NATS %q: %w", connection.URL, err)
+	}
+	return jetStreamConnection(conn)
+}
+
+func jetStreamConnection(conn *nats.Conn) (*nats.Conn, nats.JetStreamContext, error) {
 	jetstream, err := conn.JetStream()
 	if err != nil {
 		conn.Close()
@@ -84,8 +125,109 @@ func ConnectJetStream(connection Connection, secret *corev1.Secret, name string)
 	return conn, jetstream, nil
 }
 
+func connectWithRetry(
+	ctx context.Context,
+	url string,
+	options []nats.Option,
+	delay time.Duration,
+	logf func(string, ...any),
+	connect func(string, ...nats.Option) (*nats.Conn, error),
+) (*nats.Conn, error) {
+	if delay <= 0 {
+		delay = defaultConnectRetryDelay
+	}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		conn, err := connect(url, options...)
+		if err == nil {
+			return conn, nil
+		}
+		if permanentConnectError(err) {
+			return nil, err
+		}
+
+		logWait(logf, "waiting for NATS at %q: %v", url, err)
+
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func permanentConnectError(err error) bool {
+	return errors.Is(err, nats.ErrAuthorization) ||
+		errors.Is(err, nats.ErrAuthExpired) ||
+		errors.Is(err, nats.ErrAuthRevoked)
+}
+
+func logWait(logf func(string, ...any), format string, values ...any) {
+	if logf == nil {
+		log.Printf(format, values...)
+		return
+	}
+	logf(format, values...)
+}
+
+// LogConnectionEvents logs one line for each NATS disconnect, reconnect, and
+// permanent close, then calls the matching handler when one is set.
+func LogConnectionEvents(
+	conn *nats.Conn,
+	logf func(string, ...any),
+	disconnected func(error),
+	reconnected func(),
+	closed func(error),
+) {
+	conn.SetDisconnectErrHandler(func(conn *nats.Conn, err error) {
+		logWait(logf, "NATS disconnected: %s", connectionReason(conn, err))
+		if disconnected != nil {
+			disconnected(err)
+		}
+	})
+	conn.SetReconnectHandler(func(conn *nats.Conn) {
+		logWait(logf, "NATS reconnected to %s", conn.ConnectedUrl())
+		if reconnected != nil {
+			reconnected()
+		}
+	})
+	conn.SetClosedHandler(func(conn *nats.Conn) {
+		err := connectionError(conn, nil)
+		logWait(logf, "NATS connection closed: %s", err)
+		if closed != nil {
+			closed(err)
+		}
+	})
+}
+
+func connectionReason(conn *nats.Conn, err error) string {
+	return connectionError(conn, err).Error()
+}
+
+func connectionError(conn *nats.Conn, err error) error {
+	if err == nil {
+		err = conn.LastError()
+	}
+	if err == nil {
+		return errors.New("connection lost")
+	}
+	return err
+}
+
 func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]nats.Option, error) {
-	options := []nats.Option{nats.Name(name)}
+	options := []nats.Option{
+		nats.Name(name),
+		// Never give up reconnecting because NATS stays down.
+		nats.MaxReconnects(-1),
+		// Closing our own connection is not an outage worth logging.
+		nats.NoCallbacksAfterClientClose(),
+	}
 
 	switch connection.Auth {
 	case AuthBasic:
@@ -93,7 +235,11 @@ func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]n
 	case AuthToken:
 		options = append(options, nats.Token(string(secret.Data["token"])))
 	case AuthCredential:
-		options = append(options, nats.UserCredentialBytes(secret.Data["creds"]))
+		option, err := credentialOption(secret.Data["creds"])
+		if err != nil {
+			return nil, err
+		}
+		options = append(options, option)
 	case AuthNKey:
 		option, err := nkeyOption(secret.Data["nkey"])
 		if err != nil {
@@ -110,6 +256,18 @@ func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]n
 		options = append(options, nats.Secure(config))
 	}
 	return options, nil
+}
+
+func credentialOption(data []byte) (nats.Option, error) {
+	if _, err := nkeys.ParseDecoratedJWT(data); err != nil {
+		return nil, fmt.Errorf("creds: %w", err)
+	}
+	keyPair, err := nkeys.ParseDecoratedNKey(data)
+	if err != nil {
+		return nil, fmt.Errorf("creds: %w", err)
+	}
+	keyPair.Wipe()
+	return nats.UserCredentialBytes(data), nil
 }
 
 func nkeyOption(seed []byte) (nats.Option, error) {

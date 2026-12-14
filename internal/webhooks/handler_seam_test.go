@@ -212,6 +212,97 @@ func TestHandlerReturnsServiceUnavailableWhenPublishFails(t *testing.T) {
 	}
 }
 
+func TestHandlerReturnsServiceUnavailableWhenNotReady(t *testing.T) {
+	publisher := &fakeHandlerPublisher{}
+	handler := NewHandler(testSnapshot(), publisher, 0, func() bool { return false })
+
+	response := serve(
+		handler,
+		http.MethodPost,
+		`{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+		"push",
+	)
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want none", publisher.publishes)
+	}
+}
+
+func TestHandlerAcceptsFilteredOrIgnoredRequestWhenNotReady(t *testing.T) {
+	rejectBot := Filters{
+		Reject: []Filter{{Path: "sender.login", Values: []string{"dependabot[bot]"}}},
+	}
+	tests := []struct {
+		name     string
+		snapshot *Snapshot
+		body     string
+		event    string
+	}{
+		{
+			name:     "unknown repo",
+			snapshot: testSnapshot(),
+			body:     `{"repository":{"html_url":"https://github.com/zon/other"}}`,
+			event:    "push",
+		},
+		{
+			name:     "missing event",
+			snapshot: testSnapshot(),
+			body:     `{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+			event:    "",
+		},
+		{
+			name:     "filtered event",
+			snapshot: testSnapshot(),
+			body:     `{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+			event:    "issues",
+		},
+		{
+			name:     "rejected filter",
+			snapshot: filterSnapshot(rejectBot),
+			body:     `{"repository":{"html_url":"https://github.com/zon/octoba"},"sender":{"login":"dependabot[bot]"}}`,
+			event:    "push",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := NewHandler(tt.snapshot, publisher, 0, func() bool { return false })
+
+			response := serve(handler, http.MethodPost, tt.body, tt.event)
+
+			if response.Code != http.StatusAccepted {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+		})
+	}
+}
+
+func TestHandlerPublishesWhenReady(t *testing.T) {
+	publisher := &fakeHandlerPublisher{}
+	ready := false
+	handler := NewHandler(testSnapshot(), publisher, 0, func() bool { return ready })
+
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	if response := serve(handler, http.MethodPost, body, "push"); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status while not ready = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+
+	ready = true
+	if response := serve(handler, http.MethodPost, body, "push"); response.Code != http.StatusAccepted {
+		t.Errorf("status when ready = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 {
+		t.Errorf("publish calls = %d, want one", publisher.publishes)
+	}
+}
+
 func TestHandlerFiltersEvents(t *testing.T) {
 	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
 	openBody := `{"repository":{"html_url":"https://gitlab.com/group/subgroup/project"}}`

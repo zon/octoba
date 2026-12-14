@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"log"
 	"os"
 	"os/signal"
 	"syscall"
@@ -34,5 +35,6 @@ func (*ControllerCmd) Run(app *App) error {
 		Kubernetes: client,
 		Dynamic:    dynamicClient,
 		Namespace:  namespace,
+		Logger:     log.New(os.Stderr, "", 0),
 	}).Run(ctx)
 }

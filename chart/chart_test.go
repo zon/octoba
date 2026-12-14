@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"reflect"
 	"sort"
 	"strings"
@@ -93,6 +94,22 @@ func TestRenderSharedResources(t *testing.T) {
 	assertNoDispatcherResources(t, resources)
 	assertNoWebhookResources(t, resources)
 	assertChartLabels(t, resources)
+}
+
+func TestChartVersionIsPatchBump(t *testing.T) {
+	data, err := os.ReadFile("Chart.yaml")
+	if err != nil {
+		t.Fatalf("read Chart.yaml: %v", err)
+	}
+	var metadata struct {
+		Version string `yaml:"version"`
+	}
+	if err := yaml.Unmarshal(data, &metadata); err != nil {
+		t.Fatalf("decode Chart.yaml: %v", err)
+	}
+	if got := metadata.Version; got != "0.1.1" {
+		t.Errorf("chart version = %q, want 0.1.1", got)
+	}
 }
 
 func TestRenderControllerResources(t *testing.T) {
@@ -389,6 +406,18 @@ func TestRenderWebhooks(t *testing.T) {
 	}
 	if len(container.Ports) != 1 || container.Ports[0].ContainerPort != 8443 {
 		t.Errorf("ports = %+v, want 8443", container.Ports)
+	}
+	if container.ReadinessProbe == nil || container.ReadinessProbe.HTTPGet == nil {
+		t.Fatalf("readiness probe = %+v, want an HTTP GET", container.ReadinessProbe)
+	}
+	if got := container.ReadinessProbe.HTTPGet.Path; got != "/readyz" {
+		t.Errorf("readiness probe path = %q, want /readyz", got)
+	}
+	if got := container.ReadinessProbe.HTTPGet.Port.IntValue(); got != 8081 {
+		t.Errorf("readiness probe port = %d, want 8081", got)
+	}
+	if container.ReadinessProbe.TCPSocket != nil {
+		t.Errorf("readiness probe = %+v, want no TCP socket", container.ReadinessProbe)
 	}
 	wantEnv := map[string]string{
 		"NATS_URL":         "nats://nats.octoba.svc:4222",

@@ -60,6 +60,7 @@ type Controller struct {
 	Clock        dispatcher.Clock
 	Dispatch     *DispatchService
 	Connection   <-chan connectionEvent
+	Closed       <-chan error
 }
 
 type configEvent struct {
@@ -90,6 +91,9 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 	stream, consumers, messages, closeStream, err := c.openStream(ctx, cluster)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
 	defer closeStream()
@@ -139,13 +143,13 @@ func (c *Controller) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case err := <-c.Closed:
+			return fmt.Errorf("controller: NATS connection closed: %w", err)
 		case event := <-c.Connection:
 			if !event.connected {
 				service.StopAll()
-				c.logf("controller: NATS disconnected; dispatch stopped")
 				continue
 			}
-			c.logf("controller: NATS reconnected; resuming dispatch")
 			c.reconcileAll(ctx, cluster, reconciler, service)
 		case configMap := <-configMapEvents:
 			if configMap == nil {
@@ -360,21 +364,54 @@ func (c *Controller) openStream(
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
-	conn, jetstream, err := bootstrap.ConnectJetStream(connection, secret, "octoba-controller")
+	conn, jetstream, err := bootstrap.ConnectJetStreamWhenReady(
+		ctx,
+		connection,
+		secret,
+		"octoba-controller",
+		func(format string, values ...any) {
+			c.logf("controller: "+format, values...)
+		},
+	)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
 	reconnected := make(chan connectionEvent, 2)
-	conn.SetReconnectHandler(func(*nats.Conn) {
-		notifyConnection(reconnected, connectionEvent{connected: true})
-	})
-	conn.SetDisconnectHandler(func(*nats.Conn) {
-		notifyConnection(reconnected, connectionEvent{})
-	})
+	closed := make(chan error, 1)
+	c.watchConnection(conn, reconnected, closed)
 	c.Connection = reconnected
+	c.Closed = closed
 	stream := &natsStream{conn: conn, jetstream: jetstream}
 	client := &natsStreamClient{natsStream: stream}
 	return client, stream, stream, stream.Close, nil
+}
+
+func (c *Controller) watchConnection(
+	conn *nats.Conn,
+	events chan connectionEvent,
+	closed chan error,
+) {
+	bootstrap.LogConnectionEvents(
+		conn,
+		func(format string, values ...any) {
+			c.logf("controller: "+format, values...)
+		},
+		func(error) {
+			notifyConnection(events, connectionEvent{})
+		},
+		func() {
+			notifyConnection(events, connectionEvent{connected: true})
+		},
+		func(err error) {
+			if closed == nil {
+				return
+			}
+			select {
+			case closed <- err:
+			default:
+			}
+		},
+	)
 }
 
 func notifyConnection(events chan connectionEvent, event connectionEvent) {

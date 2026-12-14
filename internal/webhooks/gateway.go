@@ -43,6 +43,7 @@ func NewGateway(
 	configPath, certDir, secretDir string,
 	publisher MessagePublisher,
 	payloadLimit int64,
+	ready ...func() bool,
 ) (*Gateway, error) {
 	snapshot, err := LoadSnapshot(configPath, secretDir)
 	if err != nil {
@@ -50,7 +51,7 @@ func NewGateway(
 	}
 
 	gateway := &Gateway{
-		handler:        NewHandler(snapshot, publisher, payloadLimit),
+		handler:        NewHandler(snapshot, publisher, payloadLimit, ready...),
 		configPath:     configPath,
 		certDir:        certDir,
 		secretDir:      secretDir,

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"reflect"
 	"strconv"
 	"strings"
@@ -17,8 +18,10 @@ import (
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
+	"github.com/zon/octoba/internal/bootstrap"
 	"github.com/zon/octoba/internal/dispatcher"
 	"github.com/zon/octoba/internal/subjects"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -1341,10 +1344,15 @@ func TestControllerReconcileStartsDispatchForConfig(t *testing.T) {
 
 func startControllerNATS(t *testing.T) *natsserver.Server {
 	t.Helper()
+	return startControllerNATSPort(t, -1)
+}
+
+func startControllerNATSPort(t *testing.T, port int) *natsserver.Server {
+	t.Helper()
 
 	server, err := natsserver.NewServer(&natsserver.Options{
 		Host:      "127.0.0.1",
-		Port:      -1,
+		Port:      port,
 		JetStream: true,
 		StoreDir:  t.TempDir(),
 		NoLog:     true,
@@ -1799,6 +1807,84 @@ func TestControllerRunStopsDispatchOnDisconnectAndResumesOnReconnect(t *testing.
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func TestControllerLogsNATSDisconnectAndReconnect(t *testing.T) {
+	server := startControllerNATSPort(t, -1)
+	port := server.Addr().(*net.TCPAddr).Port
+	conn, _, err := bootstrap.ConnectJetStreamWhenReady(
+		context.Background(),
+		bootstrap.Connection{URL: server.ClientURL(), Secret: "nats"},
+		&corev1.Secret{},
+		"octoba-controller",
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("connect to NATS: %v", err)
+	}
+	t.Cleanup(conn.Close)
+
+	logs := &logRecorder{}
+	controller := &Controller{Logger: log.New(logs, "", 0)}
+	connection := make(chan connectionEvent, 2)
+	controller.watchConnection(conn, connection, nil)
+
+	conn.Opts.ReconnectWait = time.Millisecond
+	conn.Opts.ReconnectJitter = time.Millisecond
+	conn.Opts.ReconnectJitterTLS = time.Millisecond
+	server.Shutdown()
+	waitForControllerConnection(t, conn, false)
+	waitForLogCount(t, logs, "controller: NATS disconnected", 1)
+	waitForConnectionEvent(t, connection, false)
+
+	server = startControllerNATSPort(t, port)
+	waitForControllerConnection(t, conn, true)
+	waitForLogCount(t, logs, "controller: NATS reconnected", 1)
+	waitForConnectionEvent(t, connection, true)
+
+	if got := logs.count("NATS disconnected"); got != 1 {
+		t.Errorf("disconnect log lines = %d, want one", got)
+	}
+	if got := logs.count("NATS reconnected"); got != 1 {
+		t.Errorf("reconnect log lines = %d, want one", got)
+	}
+	if got := logs.count("controller: NATS disconnected: "); got != 1 {
+		t.Errorf("disconnect log does not name the reason: %d lines", got)
+	}
+	if got := logs.count("controller: NATS reconnected to " + conn.ConnectedUrl()); got != 1 {
+		t.Errorf("reconnect log does not name the server: %d lines", got)
+	}
+
+	conn.Close()
+	time.Sleep(20 * time.Millisecond)
+	if got := logs.count("NATS disconnected"); got != 1 {
+		t.Errorf("closing the client logged a disconnect: %d lines", got)
+	}
+}
+
+func waitForControllerConnection(t *testing.T, conn *nats.Conn, connected bool) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for conn.IsConnected() != connected {
+		if time.Now().After(deadline) {
+			t.Fatalf("connection connected = %t, want %t", conn.IsConnected(), connected)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func waitForConnectionEvent(t *testing.T, events <-chan connectionEvent, connected bool) {
+	t.Helper()
+
+	select {
+	case event := <-events:
+		if event.connected != connected {
+			t.Fatalf("connection event connected = %t, want %t", event.connected, connected)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("connection event connected = %t was not sent", connected)
 	}
 }
 

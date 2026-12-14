@@ -94,11 +94,17 @@ repos:
 	if len(container.Ports) != 1 || container.Ports[0].ContainerPort != 8443 {
 		t.Errorf("container ports = %v, want container port 8443", container.Ports)
 	}
-	if container.ReadinessProbe == nil || container.ReadinessProbe.TCPSocket == nil {
-		t.Fatal("container readiness probe = nil, want a TCP probe")
+	if container.ReadinessProbe == nil || container.ReadinessProbe.HTTPGet == nil {
+		t.Fatalf("container readiness probe = %+v, want an HTTP GET", container.ReadinessProbe)
 	}
-	if got := container.ReadinessProbe.TCPSocket.Port.IntValue(); got != 8443 {
-		t.Errorf("readiness probe port = %d, want 8443", got)
+	if got := container.ReadinessProbe.HTTPGet.Path; got != ReadyPath {
+		t.Errorf("readiness probe path = %q, want %q", got, ReadyPath)
+	}
+	if got := container.ReadinessProbe.HTTPGet.Port.IntValue(); got != int(ReadyPort) {
+		t.Errorf("readiness probe port = %d, want %d", got, ReadyPort)
+	}
+	if container.ReadinessProbe.TCPSocket != nil {
+		t.Errorf("container readiness probe = %+v, want no TCP socket", container.ReadinessProbe)
 	}
 
 	wantEnv := map[string]string{

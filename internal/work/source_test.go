@@ -1,8 +1,10 @@
 package work
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -252,6 +254,39 @@ func TestBuildPlanRejectsEpochMismatch(t *testing.T) {
 	}
 	if failure.ExitCode() != 3 {
 		t.Errorf("ExitCode() = %d, want 3", failure.ExitCode())
+	}
+}
+
+func TestNATSUnavailable(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "connection closed", err: nats.ErrConnectionClosed, want: true},
+		{name: "wrapped timeout", err: fmt.Errorf("fetch: %w", nats.ErrTimeout), want: true},
+		{name: "reconnecting", err: nats.ErrConnectionReconnecting, want: true},
+		{name: "no responders", err: nats.ErrNoResponders, want: true},
+		{name: "no stream response", err: nats.ErrNoStreamResponse, want: true},
+		{name: "deadline", err: context.DeadlineExceeded, want: true},
+		{name: "canceled", err: context.Canceled, want: true},
+		{
+			name: "server unavailable",
+			err:  &nats.APIError{Code: 503, Description: "unavailable"},
+			want: true,
+		},
+		{name: "message not found", err: nats.ErrMsgNotFound, want: false},
+		{name: "stream not found", err: nats.ErrStreamNotFound, want: false},
+		{name: "other failure", err: errors.New("boom"), want: false},
+		{name: "nil", err: nil, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := natsUnavailable(tt.err); got != tt.want {
+				t.Errorf("natsUnavailable(%v) = %t, want %t", tt.err, got, tt.want)
+			}
+		})
 	}
 }
 

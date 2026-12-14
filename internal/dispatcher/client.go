@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"context"
 	"fmt"
+	"log"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/bootstrap"
@@ -18,6 +19,7 @@ type Client struct {
 	JetStream   JetStream
 	Publisher   MessagePublisher
 	Reconnected <-chan struct{}
+	Closed      <-chan error
 }
 
 // Connect opens NATS and JetStream from the loaded settings and credentials.
@@ -36,21 +38,74 @@ func Connect(settings Settings, secret *corev1.Secret) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newClient(conn, jetstream, nil), nil
+}
+
+// ConnectWhenReady opens NATS and JetStream from the loaded settings and
+// credentials, retrying until NATS is reachable or the context ends.
+func ConnectWhenReady(
+	ctx context.Context,
+	settings Settings,
+	secret *corev1.Secret,
+	logf func(string, ...any),
+) (*Client, error) {
+	if secret == nil {
+		return nil, fmt.Errorf("NATS Secret is nil")
+	}
+
+	connection := bootstrap.Connection{
+		URL:    settings.URL,
+		Secret: secret.Name,
+		Auth:   settings.Auth,
+		TLS:    settings.TLS,
+	}
+	conn, jetstream, err := bootstrap.ConnectJetStreamWhenReady(
+		ctx,
+		connection,
+		secret,
+		"octoba-dispatcher",
+		logf,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return newClient(conn, jetstream, logf), nil
+}
+
+func newClient(conn *nats.Conn, jetstream nats.JetStreamContext, logf func(string, ...any)) *Client {
+	if logf == nil {
+		logf = func(format string, values ...any) {
+			log.Printf("gateway: "+format, values...)
+		}
+	}
 
 	reconnected := make(chan struct{}, 1)
-	conn.SetReconnectHandler(func(*nats.Conn) {
-		select {
-		case reconnected <- struct{}{}:
-		default:
-		}
-	})
+	closed := make(chan error, 1)
+	bootstrap.LogConnectionEvents(
+		conn,
+		logf,
+		nil,
+		func() {
+			select {
+			case reconnected <- struct{}{}:
+			default:
+			}
+		},
+		func(err error) {
+			select {
+			case closed <- err:
+			default:
+			}
+		},
+	)
 
 	return &Client{
 		conn:        conn,
 		JetStream:   jetStream{context: jetstream},
 		Publisher:   jetStream{context: jetstream},
 		Reconnected: reconnected,
-	}, nil
+		Closed:      closed,
+	}
 }
 
 // Close closes the NATS connection.
@@ -59,6 +114,14 @@ func (c *Client) Close() {
 		return
 	}
 	c.conn.Close()
+}
+
+// Connected reports whether the NATS connection is open.
+func (c *Client) Connected() bool {
+	if c == nil || c.conn == nil {
+		return false
+	}
+	return c.conn.IsConnected()
 }
 
 // MaxPayload returns the connected server's maximum message payload.

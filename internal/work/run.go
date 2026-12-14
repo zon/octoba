@@ -3,8 +3,10 @@ package work
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 )
@@ -14,27 +16,28 @@ type Connector func(Settings, *corev1.Secret) (*Client, error)
 
 // Runtime holds the dependencies a work run loads or replaces.
 type Runtime struct {
-	ConfigPath    string
-	CredentialDir string
-	InputDir      string
-	WorkspaceDir  string
-	GitDir        string
-	Getenv        func(string) string
-	Environ       func() []string
-	Executable    string
-	Filesystem    Filesystem
-	JetStream     JetStream
-	Publisher     MessagePublisher
-	Clock         Clock
-	Runner        Runner
-	Cloner        Cloner
-	Tokens        TokenSource
-	Stdin         io.Reader
-	Stdout        io.Writer
-	Stderr        io.Writer
-	Signals       <-chan os.Signal
-	Secret        *corev1.Secret
-	Connect       Connector
+	ConfigPath     string
+	CredentialDir  string
+	InputDir       string
+	WorkspaceDir   string
+	GitDir         string
+	Getenv         func(string) string
+	Environ        func() []string
+	Executable     string
+	Filesystem     Filesystem
+	JetStream      JetStream
+	Publisher      MessagePublisher
+	Clock          Clock
+	Runner         Runner
+	Cloner         Cloner
+	Tokens         TokenSource
+	Stdin          io.Reader
+	Stdout         io.Writer
+	Stderr         io.Writer
+	Signals        <-chan os.Signal
+	Secret         *corev1.Secret
+	Connect        Connector
+	ConnectTimeout time.Duration
 }
 
 func (r Runtime) withDefaults() Runtime {
@@ -62,7 +65,39 @@ func (r Runtime) withDefaults() Runtime {
 	if r.Clock == nil {
 		r.Clock = SystemClock{}
 	}
+	if r.ConnectTimeout <= 0 {
+		r.ConnectTimeout = defaultConnectTimeout
+	}
 	return r
+}
+
+func openClient(
+	ctx context.Context,
+	timeout time.Duration,
+	connect Connector,
+	settings Settings,
+	secret *corev1.Secret,
+) (*Client, error) {
+	if timeout <= 0 {
+		timeout = defaultConnectTimeout
+	}
+
+	var client *Client
+	var err error
+	if connect == nil {
+		connectCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		client, err = ConnectWhenReady(connectCtx, settings, secret)
+	} else {
+		client, err = connect(settings, secret)
+	}
+	if err == nil {
+		return client, nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("wait up to %s for NATS at %q: %w", timeout, settings.URL, err)
+	}
+	return nil, err
 }
 
 // Run loads the work step, fetches its source message, writes its inputs, and
@@ -91,11 +126,7 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 	publisher := runtime.Publisher
 	var client *Client
 	if jetstream == nil {
-		connect := runtime.Connect
-		if connect == nil {
-			connect = Connect
-		}
-		client, err = connect(settings, secret)
+		client, err = openClient(ctx, runtime.ConnectTimeout, runtime.Connect, settings, secret)
 		if err != nil {
 			return err
 		}
