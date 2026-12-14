@@ -43,12 +43,19 @@ func (d *DeadLetter) UnmarshalYAML(value *yaml.Node) error {
 // records whether the workflow sets prompt, subjects, or input, so an empty
 // prompt is rejected and a schedule cannot set subjects or input.
 func (w *Workflow) UnmarshalYAML(value *yaml.Node) error {
+	mutexNode, decodeNode := takeMappingValue(value, "mutex")
 	type workflow Workflow
 	var parsed workflow
-	if err := value.Decode(&parsed); err != nil {
+	if err := decodeNode.Decode(&parsed); err != nil {
 		return err
 	}
 	*w = Workflow(parsed)
+	mutex, mutexFromName, err := parseWorkflowMutex(mutexNode)
+	if err != nil {
+		return err
+	}
+	w.Mutex = mutex
+	w.mutexFromName = mutexFromName
 	w.deadLetterSet = hasMappingKey(value, "deadLetter")
 	w.promptSet = hasMappingKey(value, "prompt")
 	w.subjectsSet = hasMappingKey(value, "subjects")
@@ -66,6 +73,27 @@ func hasMappingKey(value *yaml.Node, key string) bool {
 		}
 	}
 	return false
+}
+
+func takeMappingValue(value *yaml.Node, key string) (*yaml.Node, *yaml.Node) {
+	if value.Kind != yaml.MappingNode {
+		return nil, value
+	}
+	var taken *yaml.Node
+	content := make([]*yaml.Node, 0, len(value.Content))
+	for index := 0; index+1 < len(value.Content); index += 2 {
+		if value.Content[index].Value == key {
+			taken = value.Content[index+1]
+			continue
+		}
+		content = append(content, value.Content[index], value.Content[index+1])
+	}
+	if taken == nil {
+		return nil, value
+	}
+	copied := *value
+	copied.Content = content
+	return taken, &copied
 }
 
 func (c *Config) validateTopLevelDeadLetter() error {

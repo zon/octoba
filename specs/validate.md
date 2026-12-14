@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Check one output before a workflow publishes it. See [Commands Design](../docs/design/commands.md#octoba-validate-subject-file), [Schema Output Validation](schema.md#requirement-output-validation), and [Publish](publish.md).
+Check one output before a workflow publishes it. See [Commands Design](../docs/design/commands.md#octoba-validate-subject-file), [Schema Output Validation](schema.md#requirement-output-validation), and [Output](output.md).
 
 ## Requirements
 

@@ -191,7 +191,7 @@ triggers:
       - |
         printf '%%s' '%s' > /tmp/valid.json
         octoba validate %s /tmp/valid.json
-        octoba publish %s /tmp/valid.json
+        octoba output %s /tmp/valid.json
     out:
       - subject: %s
         schema: processed

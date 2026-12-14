@@ -43,6 +43,7 @@ repos:
   - uri: github.com/zon/octoba
   - uri: gitlab.com/group/service.git
     dir: service
+    branch: dev
     workingDir: true
 attempts: 1
 `),
@@ -79,6 +80,7 @@ attempts: 1
 		{
 			URL:        "git@gitlab.com:group/service.git",
 			Directory:  "/workspace/service",
+			Branch:     "dev",
 			Transport:  config.SSHTransport,
 			PrivateKey: privateKey,
 			KnownHosts: knownHosts,

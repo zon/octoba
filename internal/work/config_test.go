@@ -16,6 +16,7 @@ repos:
     dir: octoba
   - uri: gitlab.com/group/service.git
     dir: service
+    branch: dev
     workingDir: true
 attempts: 3
 deadLetter:
@@ -43,7 +44,7 @@ out:
 	if work.Repos[0].URI != "github.com/zon/octoba" || work.Repos[0].Dir != "octoba" || work.Repos[0].WorkingDir {
 		t.Errorf("Repos[0] = %+v", work.Repos[0])
 	}
-	if work.Repos[1].URI != "gitlab.com/group/service.git" || work.Repos[1].Dir != "service" || !work.Repos[1].WorkingDir {
+	if work.Repos[1].URI != "gitlab.com/group/service.git" || work.Repos[1].Dir != "service" || work.Repos[1].Branch != "dev" || !work.Repos[1].WorkingDir {
 		t.Errorf("Repos[1] = %+v", work.Repos[1])
 	}
 	if work.Attempts != 3 {

@@ -2,76 +2,94 @@
 
 ## Purpose
 
-Check one output and write its output file before a workflow publishes it. See [Commands Design](../docs/design/commands.md#octoba-publish-subject-file), [Validate](validate.md), and [Schema Output Validation](schema.md#requirement-output-validation).
+Post a Workflow that publishes one message to a trigger subject. See [Commands Design](../docs/design/commands.md#octoba-publish-subject-file).
 
 ## Requirements
 
 ### Requirement: Publish Command
 
-`octoba publish <subject> [<file>]` SHALL use the same subject, output, JSON, payload, and schema checks as [`octoba validate`](validate.md#requirement-validate-command). It SHALL read `<file>`, or standard input when `<file>` is absent or `-`.
+`octoba publish <subject> [<file>]` SHALL read `<file>`, or standard input when `<file>` is `-`. It SHALL use an empty payload when `<file>` is absent. It SHALL require `<subject>` to be a literal NATS subject with no wildcard and no empty token.
 
-When every check passes, it SHALL write the content to the file path of the named output in the work ConfigMap. It SHALL create or replace that file. It MUST NOT connect to NATS.
+It SHALL read the `OctobaConfig` resources in the target namespace. The target namespace SHALL come from `--namespace`, or from the `namespace` in `.octoba/config.yaml` when `--namespace` is absent. It MUST match `<subject>` against the trigger subject patterns of those resources.
 
-It SHALL exit 0 when it writes the file. It SHALL exit 1 when a check fails, the work ConfigMap or input cannot be read, the subject is not an output, or the file cannot be written. The error SHALL name the failing subject, file, output, schema, or check.
+It SHALL fail before creating a Workflow when a matching trigger sets `input.schema`. It SHALL fail before creating a Workflow when a matching trigger requires an input and the payload is empty. An empty payload SHALL be allowed when no matching trigger requires an input. The error SHALL name the subject and the failing trigger, schema, input, file, or subject check.
 
-`octoba work` SHALL publish the written file after the command succeeds, like any other output. See [Output Publishing](work.md#requirement-output-publishing).
+It SHALL read the `cluster` ConfigMap named by the matching config's `spec.octobaNamespace` for the NATS connection, payload limit, and workflow TTL. It SHALL reject a payload larger than `limits.natsPayload`.
 
-#### Scenario: File argument writes the output file
+It SHALL post one Argo Workflow in the target namespace. The Workflow SHALL publish the payload to `<subject>` as a NATS message through the workflow output path. It SHALL use the image from the matching trigger or its `OctobaConfig`. The Workflow SHALL carry the NATS connection environment and mount the `octoba-nats` Secret.
 
-- GIVEN a checked output subject and a valid JSON file
-- WHEN the user runs `octoba publish orders.done result.json`
-- THEN the output file holds the file content
+The command SHALL NOT connect to NATS. It SHALL exit 0 when it creates the Workflow. It SHALL exit 1 when a check fails, the config or payload cannot be read, no trigger matches, or the API rejects the Workflow.
+
+#### Scenario: Message is published through a posted Workflow
+
+- GIVEN a naming namespace with a trigger for `orders.created` and no input
+- WHEN the user runs `octoba publish orders.created message.json --namespace orders`
+- THEN one Workflow exists in `orders`
+- AND the Workflow publishes the file content to `orders.created`
 - AND the command exits with code 0
 
-#### Scenario: Standard input writes the output file
+#### Scenario: Standard input supplies the message
 
-- GIVEN a checked output subject and valid JSON on standard input
-- WHEN the user runs `jq -n '{id: 1}' | octoba publish orders.done`
-- THEN the output file holds the standard input
+- GIVEN a trigger for `orders.created` and no input
+- WHEN the user runs `jq -n '{id: 1}' | octoba publish orders.created - --namespace orders`
+- THEN the Workflow publishes the standard input to `orders.created`
 - AND the command exits with code 0
 
-#### Scenario: Custom output file path
+#### Scenario: Omitted file uses an empty payload
 
-- GIVEN an output with `file: review.json`
-- WHEN the user runs `octoba publish review.created review.json`
-- THEN the command writes `review.json`
+- GIVEN a trigger for `orders.created` and no input
+- WHEN the user runs `octoba publish orders.created --namespace orders` without a file
+- THEN the Workflow publishes an empty message to `orders.created`
+- AND it does not read standard input
+- AND the command exits with code 0
 
-#### Scenario: Check failure writes nothing
+#### Scenario: Trigger input schema fails before the Workflow
 
-- GIVEN a body that fails a subject, JSON, payload, or schema check
+- GIVEN a matching trigger with `input.schema: order`
 - WHEN the user runs `octoba publish`
 - THEN the command exits with code 1
-- AND it writes no output file
+- AND the error names the subject, trigger, and schema
+- AND it creates no Workflow
 
-#### Scenario: Unexpected subject is rejected
+#### Scenario: Required input rejects an empty payload
 
-- GIVEN a subject that is not one of the workflow's outputs
+- GIVEN a matching trigger with `input` and no schema
+- WHEN the user runs `octoba publish` with an empty payload
+- THEN the command exits with code 1
+- AND the error names the subject and trigger
+- AND it creates no Workflow
+
+#### Scenario: Payload exceeds the limit
+
+- GIVEN a payload larger than `limits.natsPayload`
+- WHEN the user runs `octoba publish`
+- THEN the command exits with code 1
+- AND the error names the payload limit
+- AND it creates no Workflow
+
+#### Scenario: Unknown subject is rejected
+
+- GIVEN no trigger in the namespace matches the subject
 - WHEN the user runs `octoba publish`
 - THEN the command exits with code 1
 - AND the error names the subject
+- AND it creates no Workflow
 
-#### Scenario: File cannot be written
+#### Scenario: Wildcard subject is rejected
 
-- GIVEN a valid body and an output path the process cannot write
+- GIVEN a subject with `*` or `>`
 - WHEN the user runs `octoba publish`
 - THEN the command exits with code 1
-- AND the error names the output file
+- AND the error names the subject and literal check
 
-#### Scenario: Work publishes the written file
+#### Scenario: Namespace comes from the local config
 
-- GIVEN a command that runs `octoba publish` and succeeds
-- WHEN `octoba work` publishes the outputs
-- THEN the stream holds the published file on its output subject
+- GIVEN `.octoba/config.yaml` sets `namespace: orders`
+- WHEN the user runs `octoba publish orders.created` without `--namespace`
+- THEN the command targets namespace `orders`
 
-#### Scenario: No NATS connection
+#### Scenario: No NATS connection from the command
 
 - GIVEN no reachable NATS server
 - WHEN the user runs `octoba publish`
-- THEN the command does not connect to NATS
-- AND it still writes the output file
-
-#### Scenario: Missing argument
-
-- GIVEN a missing subject argument
-- WHEN the user runs `octoba publish`
-- THEN the command exits with code 1
+- THEN the command posts the Workflow without connecting to NATS

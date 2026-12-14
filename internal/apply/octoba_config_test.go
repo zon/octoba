@@ -23,6 +23,7 @@ repos:
   - github.com/zon/octoba
   - uri: https://github.com/zon/other
     dir: other
+    branch: dev
     workingDir: true
     githubInstallationId: "42"
 triggers:
@@ -96,6 +97,7 @@ triggers:
 	}
 	if spec.Repos[1].URI != "https://github.com/zon/other" ||
 		spec.Repos[1].Dir != "other" ||
+		spec.Repos[1].Branch != "dev" ||
 		!spec.Repos[1].WorkingDir ||
 		spec.Repos[1].GitHubInstallationID != "42" {
 		t.Errorf("second repo = %#v, want the expanded repository object", spec.Repos[1])
@@ -171,6 +173,34 @@ triggers:
 	wantOpenCodeSecret := RenderOpenCodeSecretName(identity.Identifier, "config")
 	if spec.OpenCodeSecret != wantOpenCodeSecret {
 		t.Errorf("openCodeSecret = %q, want %q", spec.OpenCodeSecret, wantOpenCodeSecret)
+	}
+}
+
+func TestConvertConfigResolvesBooleanMutexToWorkflowConfigName(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: shop
+triggers:
+  orders.created:
+    command: [run]
+    mutex: true
+  dependencies.update:
+    name: find-outdated-dependencies
+    command: [run]
+    mutex: true
+`)
+
+	got, err := ConvertConfig(cfg, renderTestIdentity())
+	if err != nil {
+		t.Fatalf("ConvertConfig() error = %v", err)
+	}
+
+	orders := octobaConfigWorkflow(t, got, "zon-orders-1a2b3c4d-orders-created")
+	if orders.Mutex != "orders-created" {
+		t.Errorf("mutex = %q, want orders-created", orders.Mutex)
+	}
+	named := octobaConfigWorkflow(t, got, "find-outdated-dependencies")
+	if named.Mutex != "find-outdated-dependencies" {
+		t.Errorf("named mutex = %q, want find-outdated-dependencies", named.Mutex)
 	}
 }
 

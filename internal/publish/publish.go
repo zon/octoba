@@ -1,27 +1,40 @@
-// Package publish checks an output and writes its file before a workflow
-// publishes it.
+// Package publish posts a Workflow that publishes one message to a trigger
+// subject through the workflow output path.
 package publish
 
 import (
+	"context"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
+	"sort"
+	"strings"
 
+	"github.com/zon/octoba/internal/apply"
+	"github.com/zon/octoba/internal/bootstrap"
+	"github.com/zon/octoba/internal/subjects"
 	"github.com/zon/octoba/internal/validate"
-	"github.com/zon/octoba/internal/work"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 )
 
-// Args identify the subject and input a publish checks.
-type Args = validate.Args
+const standardInput = "standard input"
 
-// Filesystem reads a publish input file and writes the output file.
-type Filesystem interface {
-	ReadFile(name string) ([]byte, error)
-	WriteFile(name string, data []byte, perm fs.FileMode) error
+// Args identify the namespace, subject, and input a publish checks.
+type Args struct {
+	Namespace string
+	Subject   string
+	File      string
 }
 
-// OSFilesystem reads and writes files on the local filesystem.
+// Filesystem reads a publish input file.
+type Filesystem interface {
+	ReadFile(name string) ([]byte, error)
+}
+
+// OSFilesystem reads files on the local filesystem.
 type OSFilesystem struct{}
 
 // ReadFile reads one local file.
@@ -29,26 +42,15 @@ func (OSFilesystem) ReadFile(name string) ([]byte, error) {
 	return os.ReadFile(name)
 }
 
-// WriteFile writes one local file.
-func (OSFilesystem) WriteFile(name string, data []byte, perm fs.FileMode) error {
-	return os.WriteFile(name, data, perm)
-}
-
 // Runtime holds the dependencies a publish loads or replaces.
 type Runtime struct {
-	ConfigPath string
-	Getenv     func(string) string
+	Client     kubernetes.Interface
+	Dynamic    dynamic.Interface
 	Filesystem Filesystem
 	Stdin      io.Reader
 }
 
 func (r Runtime) withDefaults() Runtime {
-	if r.ConfigPath == "" {
-		r.ConfigPath = work.ConfigPath
-	}
-	if r.Getenv == nil {
-		r.Getenv = os.Getenv
-	}
 	if r.Filesystem == nil {
 		r.Filesystem = OSFilesystem{}
 	}
@@ -58,23 +60,228 @@ func (r Runtime) withDefaults() Runtime {
 	return r
 }
 
-// Run checks the subject and content, then writes the output file.
+type matchedTrigger struct {
+	config  *apply.OctobaConfig
+	trigger *apply.OctobaTrigger
+}
+
+// Run checks the subject and payload, then posts a Workflow that publishes
+// the message to the subject.
 func Run(args Args, runtime Runtime) error {
+	return RunContext(context.Background(), args, runtime)
+}
+
+// RunContext checks the subject and payload, then posts a Workflow that
+// publishes the message to the subject.
+func RunContext(ctx context.Context, args Args, runtime Runtime) error {
 	runtime = runtime.withDefaults()
 
-	checked, err := validate.Check(args, validate.Runtime{
-		ConfigPath: runtime.ConfigPath,
-		Getenv:     runtime.Getenv,
-		Filesystem: runtime.Filesystem,
-		Stdin:      runtime.Stdin,
-	})
+	if strings.TrimSpace(args.Namespace) == "" {
+		return fmt.Errorf("publish: namespace is required")
+	}
+	if err := validate.ValidateSubject(args.Subject); err != nil {
+		return err
+	}
+	if runtime.Dynamic == nil {
+		return fmt.Errorf("publish subject %q: dynamic Kubernetes client is nil", args.Subject)
+	}
+	if runtime.Client == nil {
+		return fmt.Errorf("publish subject %q: Kubernetes client is nil", args.Subject)
+	}
+
+	configs, err := apply.NewOctobaConfigStore(runtime.Dynamic).List(ctx, args.Namespace)
 	if err != nil {
 		return err
 	}
+	matches, err := matchingTriggers(args.Namespace, configs, args.Subject)
+	if err != nil {
+		return err
+	}
+	if err := checkInputSchema(args.Subject, matches); err != nil {
+		return err
+	}
 
-	path := checked.Output.FilePath()
-	if err := runtime.Filesystem.WriteFile(path, checked.Data, 0o644); err != nil {
-		return fmt.Errorf("write output file %q: %w", path, err)
+	data, source, err := readInput(args, runtime)
+	if err != nil {
+		return err
+	}
+	if err := checkInputPayload(args.Subject, matches, data); err != nil {
+		return err
+	}
+
+	first := matches[0]
+	cluster, err := apply.LoadClusterConfig(
+		ctx,
+		runtime.Client.CoreV1().ConfigMaps(first.config.Spec.OctobaNamespace),
+		first.config.Spec.OctobaNamespace,
+	)
+	if err != nil {
+		return err
+	}
+	if err := checkPayloadLimit(args.Subject, source, data, cluster); err != nil {
+		return err
+	}
+
+	workflow, err := renderWorkflow(args, first, cluster, data)
+	if err != nil {
+		return err
+	}
+	if _, err := runtime.Dynamic.Resource(workflowResource).
+		Namespace(args.Namespace).
+		Create(ctx, workflow, metav1.CreateOptions{}); err != nil {
+		return fmt.Errorf(
+			"create publish Workflow in namespace %q: %w",
+			args.Namespace,
+			err,
+		)
 	}
 	return nil
+}
+
+func matchingTriggers(namespace string, configs []*apply.OctobaConfig, subject string) ([]matchedTrigger, error) {
+	sorted := append([]*apply.OctobaConfig(nil), configs...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Namespace != sorted[j].Namespace {
+			return sorted[i].Namespace < sorted[j].Namespace
+		}
+		return sorted[i].Name < sorted[j].Name
+	})
+
+	var matches []matchedTrigger
+	for _, cfg := range sorted {
+		if cfg == nil {
+			continue
+		}
+		for index := range cfg.Spec.Triggers {
+			trigger := &cfg.Spec.Triggers[index]
+			for _, pattern := range trigger.Subjects {
+				if !subjects.Match(pattern, subject) {
+					continue
+				}
+				matches = append(matches, matchedTrigger{config: cfg, trigger: trigger})
+				break
+			}
+		}
+	}
+	if len(matches) == 0 {
+		return nil, fmt.Errorf(
+			"publish subject %q: no trigger in namespace %q matches",
+			subject,
+			namespace,
+		)
+	}
+	return matches, nil
+}
+
+func checkInputSchema(subject string, matches []matchedTrigger) error {
+	for _, match := range matches {
+		trigger := match.trigger
+		if trigger.Input == nil || trigger.Input.Schema == "" {
+			continue
+		}
+		return fmt.Errorf(
+			"publish subject %q: trigger %q requires an input with schema %q; input schemas are not validated by publish",
+			subject,
+			trigger.Name,
+			trigger.Input.Schema,
+		)
+	}
+	return nil
+}
+
+func checkInputPayload(subject string, matches []matchedTrigger, data []byte) error {
+	if len(data) > 0 {
+		return nil
+	}
+	for _, match := range matches {
+		trigger := match.trigger
+		if trigger.Input == nil {
+			continue
+		}
+		return fmt.Errorf(
+			"publish subject %q: trigger %q requires an input",
+			subject,
+			trigger.Name,
+		)
+	}
+	return nil
+}
+
+func checkPayloadLimit(subject string, source string, data []byte, cluster *apply.ClusterConfig) error {
+	if cluster == nil || strings.TrimSpace(cluster.Limits.NATSPayload) == "" {
+		return nil
+	}
+	limit, err := resource.ParseQuantity(cluster.Limits.NATSPayload)
+	if err != nil || limit.Sign() <= 0 {
+		return fmt.Errorf(
+			"cluster config limits.natsPayload: invalid quantity %q",
+			cluster.Limits.NATSPayload,
+		)
+	}
+	if int64(len(data)) > limit.Value() {
+		return fmt.Errorf(
+			"publish %s for subject %q: %d bytes exceeds the NATS payload limit of %d bytes",
+			source,
+			subject,
+			len(data),
+			limit.Value(),
+		)
+	}
+	return nil
+}
+
+func readInput(args Args, runtime Runtime) ([]byte, string, error) {
+	switch args.File {
+	case "":
+		return nil, "empty payload", nil
+	case "-":
+		data, err := io.ReadAll(runtime.Stdin)
+		if err != nil {
+			return nil, standardInput, fmt.Errorf("read %s: %w", standardInput, err)
+		}
+		return data, standardInput, nil
+	default:
+		data, err := runtime.Filesystem.ReadFile(args.File)
+		if err != nil {
+			return nil, args.File, fmt.Errorf("read file %q: %w", args.File, err)
+		}
+		return data, fmt.Sprintf("file %q", args.File), nil
+	}
+}
+
+func workflowImage(subject string, match matchedTrigger) (string, error) {
+	image := match.trigger.Image
+	if image == nil {
+		image = match.config.Spec.Image
+	}
+	if image == nil || strings.TrimSpace(image.Repository) == "" {
+		return "", fmt.Errorf(
+			"publish subject %q: trigger %q has no image",
+			subject,
+			match.trigger.Name,
+		)
+	}
+	if image.Tag == "" {
+		return image.Repository, nil
+	}
+	return image.Repository + ":" + image.Tag, nil
+}
+
+func publishEnvironment(cluster *apply.ClusterConfig, payload []byte) []any {
+	return []any{
+		envVar(bootstrap.EnvNATSURL, cluster.NATS.URL),
+		envVar(bootstrap.EnvNATSSecret, apply.NATSSecretName),
+		envVar(bootstrap.EnvNATSAuth, string(cluster.NATS.Auth)),
+		envVar(bootstrap.EnvNATSTLS, fmt.Sprint(cluster.NATS.TLS)),
+		envVar(bootstrap.EnvNATSStream, cluster.NATS.Stream),
+		envVar(bootstrap.EnvNATSMaxPayload, cluster.Limits.NATSPayload),
+		envVar(bootstrap.EnvDispatchAttempts, fmt.Sprint(cluster.Limits.DispatchAttempts)),
+		envVar(bootstrap.EnvDispatchTimeout, cluster.Limits.DispatchTimeout),
+		envVar(bootstrap.EnvWorkflowTTL, cluster.Limits.WorkflowTTL),
+		envVar(PayloadEnv, encodePayload(payload)),
+	}
+}
+
+func envVar(name, value string) map[string]any {
+	return map[string]any{"name": name, "value": value}
 }

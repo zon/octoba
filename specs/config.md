@@ -135,6 +135,8 @@ Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git
 
 Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config MUST NOT use the same `dir`.
 
+An entry MAY set `branch`. When set, the work step checks out that branch. Without it, the work step uses the default branch.
+
 An entry MAY set `workingDir`. It MUST default to `false`. At most one entry MAY set it to `true`. A second entry that sets it to `true` MUST be an error.
 
 An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUST be set only on an HTTPS repo. Without it, the work step resolves the installation. See [Git Auth](../docs/design/git-auth.md#installation).
@@ -182,6 +184,12 @@ An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUS
 - GIVEN an SSH repo with `githubInstallationId: "7890"`
 - WHEN the config is validated
 - THEN the command reports an error naming the field
+
+#### Scenario: Repository branch
+
+- GIVEN a repo with `branch: dev`
+- WHEN the config is validated
+- THEN the repo keeps `dev` as its branch
 
 #### Scenario: Duplicate repository directory
 
@@ -530,7 +538,7 @@ A schema MAY be unused. See [Schema Documents](schema.md#requirement-schema-docu
 
 ### Requirement: Workflow Mutex
 
-A workflow MAY set `mutex` to a DNS label. It MUST NOT use input mapping. Without `mutex`, the workflow MUST have no mutex.
+A workflow MAY set `mutex` to a DNS label or a boolean. A string value MUST NOT use input mapping. When `mutex` is `true`, the workflow MUST use its configured workflow name as the mutex. The configured name is the explicit workflow `name` when set, otherwise the default workflow name without the repository identifier prefix. When `mutex` is `false` or absent, the workflow MUST have no mutex.
 
 Workflows that use the same mutex in one namespace MUST run one at a time. See [Argo Synchronization](https://argo-workflows.readthedocs.io/en/latest/synchronization/).
 
@@ -539,6 +547,24 @@ Workflows that use the same mutex in one namespace MUST run one at a time. See [
 - GIVEN a workflow with `mutex: orders-deploy`
 - WHEN the config is validated
 - THEN the workflow uses the mutex `orders-deploy`
+
+#### Scenario: Boolean mutex uses the configured workflow name
+
+- GIVEN a workflow with `name: find-outdated-dependencies` and `mutex: true`
+- WHEN the config is validated
+- THEN the workflow uses the mutex `find-outdated-dependencies`
+
+#### Scenario: Boolean mutex uses the default config name without the repository prefix
+
+- GIVEN a trigger for `orders.created` without an explicit name and with `mutex: true`
+- WHEN the config is validated
+- THEN the workflow uses the mutex `orders-created`
+
+#### Scenario: Boolean false has no mutex
+
+- GIVEN a workflow with `mutex: false`
+- WHEN the config is validated
+- THEN the workflow has no mutex
 
 #### Scenario: No mutex
 

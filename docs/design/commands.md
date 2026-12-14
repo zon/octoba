@@ -133,7 +133,7 @@ It exits 0 when every check passes. It exits 1 on a check failure, a missing fil
 
 The work step provides the environment, including the payload limit from the cluster config.
 
-## `octoba publish <subject> [<file>]`
+## `octoba output <subject> [<file>]`
 
 Uses the same interface and checks as [`octoba validate`](#octoba-validate-subject-file), then writes one [output](config.md#output) file. Like `octoba validate`, it does not connect to NATS.
 
@@ -141,4 +141,24 @@ It exits 0 when it writes the file. It exits 1 when it cannot write the file or 
 
 [`octoba work`](work.md#output) publishes the file when the command finishes, like any other output.
 
-The workflow command calls it directly, for example `octoba publish orders.done result.json` or `jq -n '{id: 1}' | octoba publish orders.done`.
+The workflow command calls it directly, for example `octoba output orders.done result.json` or `jq -n '{id: 1}' | octoba output orders.done`.
+
+## `octoba publish <subject> [<file>]`
+
+Posts an Argo Workflow in the target namespace that publishes one message to `<subject>` through the workflow output path. It reads `<file>`, or standard input when `<file>` is `-`. It uses an empty payload when `<file>` is absent. It does not connect to NATS.
+
+It reads the `OctobaConfig` resources in the target namespace, which comes from `--namespace`, or from `namespace` in [`.octoba/config.yaml`](config.md) when the flag is absent. It matches `<subject>` against trigger subject patterns. The subject must be a literal NATS subject.
+
+It fails before creating the Workflow when a matching trigger sets `input.schema`. It also fails when a matching trigger requires an input and the payload is empty. An empty payload is allowed when no matching trigger requires an input.
+
+It reads the `cluster` ConfigMap for the NATS connection, payload limit, and workflow TTL. The Workflow uses the matching trigger's image or the config image.
+
+It exits 0 when it creates the Workflow. It exits 1 when a check fails, no trigger matches, a file cannot be read, or the API rejects the Workflow.
+
+## `octoba input`
+
+Prints the workflow input to standard output. It reads the message body from `/inputs/body.json`, which [`octoba work`](work.md#input) writes before the command runs.
+
+When the file is absent, such as in a [schedule](schedule.md) step, it prints nothing and exits 0. It exits 1 when it cannot read the input or write standard output. It does not read the work ConfigMap or connect to NATS.
+
+The workflow command calls it directly, for example `octoba input | jq .id`.

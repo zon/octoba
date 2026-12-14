@@ -127,6 +127,8 @@ The repository goes into the work directory under its base name. The base name i
 
 `dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`. Two repositories in one config file must not use the same directory.
 
+`branch` checks out that branch after the clone. Without it, the clone uses the default branch.
+
 `workingDir` makes the repository directory the working directory for the workflow command. It defaults to `false`. At most one repository in a config file may set it to `true`. A config file with more than one fails validation.
 
 Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. One Secret serves the whole namespace and holds credentials for every transport the config uses. See [Git Auth](git-auth.md#credentials) for the required keys and the Secret example.
@@ -231,7 +233,7 @@ model: string            # overrides the root model
 deadLetter: <subject | <dead-letter> | null> # overrides the default
 secrets: [<secret>]      # adds to or overrides the top-level mounts
 ttl: string              # overrides the cluster workflow TTL
-mutex: string            # serializes workflows that share this name
+mutex: string | boolean  # serializes workflows; true uses the workflow name
 prompt: string           # OpenCode message. Required when command is absent
 command: [string]        # workflow command. Required when prompt is absent
 args: [string]           # command args. Mutually exclusive with prompt
@@ -247,7 +249,7 @@ The default for a trigger is the normalized `<repository identifier>-<subject pa
 
 `ttl` sets how long Octoba keeps a finished Workflow. It uses a duration, for example `72h`. It defaults to `limits.workflowTTL` in the [cluster config](cluster-config.md#limits). See [Argo Workflows](argo.md#workflows).
 
-`mutex` serializes Workflows that use the same value in the same namespace. Argo runs one of them at a time and queues the rest in creation order. It must be a DNS label and cannot use input mapping. Without it, the Workflow has no mutex.
+`mutex` serializes Workflows that use the same value in the same namespace. Argo runs one of them at a time and queues the rest in creation order. Set it to a DNS label to share that name, or `true` to use the workflow's configured name. The configured name is the explicit workflow `name` when set, otherwise the default workflow name without the repository identifier prefix. Set it to `false` or omit it for no mutex. A string value must be a DNS label and cannot use input mapping.
 
 Octoba errors if two workflows produce the same name. That includes a trigger and a schedule, and two short defaults that collide. Set an explicit `name` on one workflow.
 
@@ -285,7 +287,7 @@ When workflows complete, they publish UTF-8 JSON messages to the NATS subjects m
 
 For example, `review.created` produces `OUTPUT_REVIEW_CREATED` and `/outputs/review-created.json`.
 
-The environment variable holds the file path. `octoba work` sets it for the workflow command. The command writes the output to that path. It may also call [`octoba validate`](commands.md#octoba-validate-subject-file) to check the body or [`octoba publish`](commands.md#octoba-publish-subject-file) to check and write it.
+The environment variable holds the file path. `octoba work` sets it for the workflow command. The command writes the output to that path. It may also call [`octoba validate`](commands.md#octoba-validate-subject-file) to check the body or [`octoba output`](commands.md#octoba-output-subject-file) to check and write it.
 
 Output can be an object instead of a string. The object can override the environment variable or file path, provide a default value, name a schema, and turn on fanout:
 
@@ -298,7 +300,7 @@ schema: string
 fanout: boolean
 ```
 
-`schema` names a [schema](#schemas). Octoba checks the body against it before publishing, whether the body came from the output file or `octoba publish`. See [Schema](schema.md#output).
+`schema` names a [schema](#schemas). Octoba checks the body against it before publishing, whether the body came from the output file or `octoba output`. See [Schema](schema.md#output).
 
 When `fanout` is true, the output body must be a JSON array. Octoba publishes one message for each item to the output subject. A schema on a fanout output must allow arrays. A conflicting schema fails validation.
 

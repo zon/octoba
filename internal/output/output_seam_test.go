@@ -1,6 +1,6 @@
 //go:build seam
 
-package publish
+package output
 
 import (
 	"errors"

@@ -27,6 +27,7 @@ const (
 type Clone struct {
 	URL        string
 	Directory  string
+	Branch     string
 	Transport  config.Transport
 	PrivateKey string
 	KnownHosts string
@@ -88,6 +89,7 @@ func cloneSpecs(ctx context.Context, repos []config.Repo, workspace, gitDir stri
 		clone := Clone{
 			URL:       cloneURL,
 			Directory: filepath.Join(workspace, repo.Dir),
+			Branch:    repo.Branch,
 			Transport: transport,
 		}
 
@@ -160,7 +162,7 @@ func sshCloneCommand(ctx context.Context, clone Clone) (*exec.Cmd, func(), error
 		return nil, func() {}, err
 	}
 	sshCommand := gitSSHCommand(privateKey, clone.KnownHosts)
-	command := exec.CommandContext(ctx, "git", "clone", clone.URL, clone.Directory)
+	command := exec.CommandContext(ctx, "git", cloneArgs(clone)...)
 	command.Env = setEnvironment(os.Environ(), "GIT_TERMINAL_PROMPT", "0")
 	command.Env = setEnvironment(command.Env, "GIT_SSH_COMMAND", sshCommand)
 	return command, cleanup, nil
@@ -196,9 +198,17 @@ func httpsCloneCommand(ctx context.Context, clone Clone) (*exec.Cmd, func(), err
 	environment = setEnvironment(environment, "GH_CONFIG_DIR", configDir)
 	environment = configureCredentialHelper(environment, host)
 
-	command := exec.CommandContext(ctx, "git", "clone", clone.URL, clone.Directory)
+	command := exec.CommandContext(ctx, "git", cloneArgs(clone)...)
 	command.Env = environment
 	return command, cleanup, nil
+}
+
+func cloneArgs(clone Clone) []string {
+	args := []string{"clone"}
+	if clone.Branch != "" {
+		args = append(args, "--branch", clone.Branch)
+	}
+	return append(args, clone.URL, clone.Directory)
 }
 
 func configureCredentialHelper(environment []string, host string) []string {

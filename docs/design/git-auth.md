@@ -69,7 +69,7 @@ A reinstall creates a new installation ID. Update the config and re-run `octoba 
 
 ## Work
 
-The WorkflowTemplate mounts the Secret at `/etc/octoba/git`. The work step reads only the keys for the transports it uses. It never prompts for credentials.
+The WorkflowTemplate mounts the Secret at `/etc/octoba/git`. The work step reads only the keys for the transports it uses. It checks out the repo's `branch` when set. It never prompts for credentials.
 
 ### SSH
 

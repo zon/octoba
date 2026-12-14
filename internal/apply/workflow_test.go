@@ -460,6 +460,7 @@ repos:
   - uri: github.com/zon/octoba
   - uri: gitlab.com/group/service.git
     dir: service
+    branch: dev
     workingDir: true
   - uri: https://github.com/zon/other.git
     githubInstallationId: "7890"
@@ -523,7 +524,7 @@ triggers:
 	}
 	wantRepos := []config.Repo{
 		{URI: "github.com/zon/octoba", Dir: "octoba"},
-		{URI: "gitlab.com/group/service.git", Dir: "service", WorkingDir: true},
+		{URI: "gitlab.com/group/service.git", Dir: "service", Branch: "dev", WorkingDir: true},
 		{URI: "https://github.com/zon/other.git", Dir: "other", GitHubInstallationID: "7890"},
 	}
 	if len(work.Repos) != len(wantRepos) {
@@ -531,7 +532,7 @@ triggers:
 	}
 	for index, want := range wantRepos {
 		got := work.Repos[index]
-		if got.URI != want.URI || got.Dir != want.Dir || got.WorkingDir != want.WorkingDir || got.GitHubInstallationID != want.GitHubInstallationID {
+		if got.URI != want.URI || got.Dir != want.Dir || got.Branch != want.Branch || got.WorkingDir != want.WorkingDir || got.GitHubInstallationID != want.GitHubInstallationID {
 			t.Errorf("repos[%d] = %+v, want %+v", index, got, want)
 		}
 	}

@@ -138,6 +138,8 @@ It MUST NOT prompt for credentials.
 
 A clone, installation lookup, or token exchange failure SHALL make `octoba work` exit with code 1. It MUST NOT run the command or publish output.
 
+When a repo sets `branch`, it SHALL clone and check out that branch. A branch that cannot be checked out SHALL be a clone failure.
+
 The command SHALL run in `/workspace` by default. When a repo sets `workingDir: true`, the command SHALL run in that repo's directory.
 
 #### Scenario: Repositories are cloned
@@ -146,6 +148,19 @@ The command SHALL run in `/workspace` by default. When a repo sets `workingDir: 
 - WHEN `octoba work` runs
 - THEN both repositories are cloned into their directories under `/workspace`
 - AND the command runs after both clones finish
+
+#### Scenario: Repository branch is checked out
+
+- GIVEN a repo with `branch: dev`
+- WHEN `octoba work` clones it
+- THEN the `dev` branch is checked out
+
+#### Scenario: Missing branch fails the clone
+
+- GIVEN a repo with a `branch` that does not exist
+- WHEN `octoba work` clones it
+- THEN it exits with code 1
+- AND it does not run the command
 
 #### Scenario: Directory override
 
@@ -277,7 +292,7 @@ When the work ConfigMap lists only SSH repos, it SHALL NOT set any of these vari
 
 ### Requirement: Command Execution
 
-`octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`, so the command can run `octoba validate` and `octoba publish`.
+`octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`, so the command can run `octoba validate` and `octoba output`.
 
 It SHALL run the resolved command with its resolved arguments as a child process. It SHALL forward signals, wait for the child to exit, and pass the child's standard output and error through.
 
@@ -290,7 +305,7 @@ A non-zero child exit SHALL make `octoba work` exit with code 1. It MUST NOT pub
 - WHEN the command runs
 - THEN `OUTPUT_REVIEW_CREATED` holds `/outputs/review-created.json`
 - AND `octoba` is on `PATH`
-- AND the command can run `octoba validate` and `octoba publish`
+- AND the command can run `octoba validate` and `octoba output`
 
 #### Scenario: Child exit is a failure
 
