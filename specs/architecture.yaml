@@ -31,6 +31,9 @@
 - path: internal/validate
   description: Checks an output subject and payload before publishing.
 
+- path: internal/publish
+  description: Writes a checked output file before a workflow publishes it.
+
 - path: internal/version
   description: Reports the version of the running build.
 
