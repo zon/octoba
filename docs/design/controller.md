@@ -78,6 +78,7 @@ The controller ServiceAccount can:
 * get, list, and watch `OctobaConfig` in every namespace
 * update `OctobaConfig` finalizers in every namespace
 * update `OctobaConfig/status` in every namespace
+* get the `cronworkflows.argoproj.io` CustomResourceDefinition
 * create, get, list, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repository namespaces
 * create and get Workflows in repository namespaces
 * get, create, update, and delete Leases in the Octoba namespace

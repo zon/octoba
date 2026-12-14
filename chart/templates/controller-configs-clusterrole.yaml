@@ -11,3 +11,7 @@ rules:
   - apiGroups: ["octoba.io"]
     resources: ["octobaconfigs/status"]
     verbs: ["get", "update", "patch"]
+  - apiGroups: ["apiextensions.k8s.io"]
+    resources: ["customresourcedefinitions"]
+    resourceNames: ["cronworkflows.argoproj.io"]
+    verbs: ["get"]

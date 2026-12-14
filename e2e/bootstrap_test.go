@@ -636,6 +636,7 @@ func assertControllerAccess(t *testing.T, ctx context.Context, expectation expec
 	}
 	assertRule(t, configsRole.Rules, "octoba.io", "octobaconfigs", []string{"get", "list", "watch", "update"})
 	assertRule(t, configsRole.Rules, "octoba.io", "octobaconfigs/status", []string{"get", "update", "patch"})
+	assertRule(t, configsRole.Rules, "apiextensions.k8s.io", "customresourcedefinitions", []string{"get"})
 
 	configsBinding, err := e2eCluster.client.RbacV1().ClusterRoleBindings().Get(ctx, chartConfigsRoleName, metav1.GetOptions{})
 	if err != nil {
