@@ -116,6 +116,14 @@ func (c *Client) Close() {
 	c.conn.Close()
 }
 
+// Connected reports whether the NATS connection is open.
+func (c *Client) Connected() bool {
+	if c == nil || c.conn == nil {
+		return false
+	}
+	return c.conn.IsConnected()
+}
+
 // MaxPayload returns the connected server's maximum message payload.
 func (c *Client) MaxPayload() int64 {
 	if c == nil || c.conn == nil {

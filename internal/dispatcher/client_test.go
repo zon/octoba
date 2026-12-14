@@ -98,6 +98,39 @@ func TestGatewayClientReportsPermanentConnectionClose(t *testing.T) {
 	}
 }
 
+func TestGatewayClientReportsConnectionState(t *testing.T) {
+	server := startClientTestNATS(t, -1)
+	port := server.Addr().(*net.TCPAddr).Port
+
+	client, err := ConnectWhenReady(
+		context.Background(),
+		Settings{URL: server.ClientURL()},
+		&corev1.Secret{},
+		nil,
+	)
+	if err != nil {
+		t.Fatalf("ConnectWhenReady() error = %v", err)
+	}
+	t.Cleanup(client.Close)
+	shortenClientReconnectDelay(client.conn)
+
+	if !client.Connected() {
+		t.Fatal("Connected() = false, want true with an open connection")
+	}
+
+	server.Shutdown()
+	waitForClientConnection(t, client.conn, false)
+	if client.Connected() {
+		t.Error("Connected() = true, want false during an outage")
+	}
+
+	server = startClientTestNATS(t, port)
+	waitForClientConnection(t, client.conn, true)
+	if !client.Connected() {
+		t.Error("Connected() = false, want true after the connection returns")
+	}
+}
+
 func startClientTestNATS(t *testing.T, port int) *natsserver.Server {
 	t.Helper()
 

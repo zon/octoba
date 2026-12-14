@@ -8,10 +8,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/zon/octoba/internal/dispatcher"
 	"github.com/zon/octoba/internal/webhooks"
+	corev1 "k8s.io/api/core/v1"
 )
 
 // GatewayCmd runs the webhook gateway.
@@ -21,6 +23,7 @@ type GatewayCmd struct {
 	TLSDir        string      `name:"tls-dir" aliases:"tls" default:"/etc/octoba/tls" help:"Directory holding tls.crt and tls.key."`
 	SecretDir     string      `name:"secret-dir" aliases:"repos,repos-dir,secret,secrets" default:"/etc/octoba/repos" help:"Directory holding repo Secrets."`
 	Listen        string      `default:":8443" help:"Address to listen on."`
+	ReadyListen   string      `name:"ready-listen" default:":8081" help:"Address to listen on for readiness probes."`
 	Logger        *log.Logger `kong:"-"`
 }
 
@@ -41,7 +44,48 @@ func (c *GatewayCmd) run(ctx context.Context) error {
 		return err
 	}
 
-	client, err := dispatcher.ConnectWhenReady(ctx, dispatcher.Settings{
+	readyListener, err := net.Listen("tcp", c.ReadyListen)
+	if err != nil {
+		return fmt.Errorf("listen for readiness on %q: %w", c.ReadyListen, err)
+	}
+	defer readyListener.Close()
+
+	var client atomic.Pointer[dispatcher.Client]
+	ready := func() bool {
+		connected := client.Load()
+		return connected != nil && connected.Connected()
+	}
+
+	serveCtx, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+
+	served := make(chan error, 2)
+	go func() {
+		served <- webhooks.ServeReady(serveCtx, readyListener, ready)
+	}()
+	go func() {
+		served <- c.serveGateway(serveCtx, settings, credentials, &client)
+	}()
+
+	first := <-served
+	stopServing()
+	second := <-served
+	if ctx.Err() != nil {
+		return nil
+	}
+	if first != nil {
+		return first
+	}
+	return second
+}
+
+func (c *GatewayCmd) serveGateway(
+	ctx context.Context,
+	settings webhooks.Settings,
+	credentials *corev1.Secret,
+	client *atomic.Pointer[dispatcher.Client],
+) error {
+	connected, err := dispatcher.ConnectWhenReady(ctx, dispatcher.Settings{
 		URL:          settings.URL,
 		Auth:         settings.Auth,
 		TLS:          settings.TLS,
@@ -54,18 +98,20 @@ func (c *GatewayCmd) run(ctx context.Context) error {
 		}
 		return err
 	}
-	defer client.Close()
+	defer connected.Close()
+	client.Store(connected)
+	defer client.Store(nil)
 
 	payloadLimit := settings.PayloadLimit
 	if payloadLimit <= 0 {
-		payloadLimit = client.MaxPayload()
+		payloadLimit = connected.MaxPayload()
 	}
 
 	gateway, err := webhooks.NewGateway(
 		filepath.Join(c.ConfigDir, webhooks.ConfigFilename),
 		c.TLSDir,
 		c.SecretDir,
-		client.Publisher,
+		connected.Publisher,
 		payloadLimit,
 	)
 	if err != nil {
@@ -78,7 +124,7 @@ func (c *GatewayCmd) run(ctx context.Context) error {
 	}
 	defer listener.Close()
 
-	return serveUntilConnectionCloses(ctx, client.Closed, func(ctx context.Context) error {
+	return serveUntilConnectionCloses(ctx, connected.Closed, func(ctx context.Context) error {
 		return gateway.Serve(ctx, listener)
 	})
 }
