@@ -148,6 +148,9 @@ func BuildPlan(args Args, work Config, settings Settings, source Source, inputDi
 	if inputDir == "" {
 		inputDir = InputDir
 	}
+	if err := validateInputSchema(work, args, source); err != nil {
+		return nil, err
+	}
 	headers, err := json.Marshal(sourceHeaders(source.Headers))
 	if err != nil {
 		return nil, fmt.Errorf("encode message headers: %w", err)

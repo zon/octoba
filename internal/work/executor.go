@@ -86,6 +86,9 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 		if err := validateOutput(output, plan.Settings.PayloadLimit); err != nil {
 			return e.fail(ctx, plan, err)
 		}
+		if err := validateOutputSchema(plan.Config, plan.Args, configured, data); err != nil {
+			return e.fail(ctx, plan, err)
+		}
 		if err := publishOutput(ctx, e.Publisher, plan, output); err != nil {
 			return e.fail(ctx, plan, err)
 		}

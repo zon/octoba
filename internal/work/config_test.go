@@ -74,6 +74,33 @@ attempts: 1
 	}
 }
 
+func TestLoadConfigReadsSchemasAndInput(t *testing.T) {
+	work, err := LoadConfig(writeConfig(t, `
+input:
+  schema: order
+schemas:
+  order:
+    type: object
+    properties:
+      id: {type: string}
+command: [run]
+attempts: 1
+`))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if work.Input == nil || work.Input.Schema != "order" {
+		t.Errorf("Input = %+v, want the order schema reference", work.Input)
+	}
+	document, ok := work.Schemas["order"]
+	if !ok {
+		t.Fatalf("Schemas = %#v, want the order document", work.Schemas)
+	}
+	if document["type"] != "object" {
+		t.Errorf("order schema type = %v, want object", document["type"])
+	}
+}
+
 func TestLoadConfigErrors(t *testing.T) {
 	tests := []struct {
 		name    string

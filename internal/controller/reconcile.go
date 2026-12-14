@@ -124,7 +124,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	if err != nil {
 		return conditionError(ReasonInvalid, "render OctobaConfig %q: %v", cfg.Name, err)
 	}
-	if err := validateResourceSizes(rendered); err != nil {
+	if err := validateResourceSizes(cfg, rendered); err != nil {
 		return err
 	}
 	existing, err := r.Resources.ListExisting(ctx, []string{cfg.Namespace})

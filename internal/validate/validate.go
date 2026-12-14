@@ -10,7 +10,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/zon/octoba/internal/bootstrap"
+	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/subjects"
+	"github.com/zon/octoba/internal/work"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -20,6 +22,12 @@ const standardInput = "standard input"
 type Args struct {
 	Subject string
 	File    string
+}
+
+// Checked is a named output and the content that passed its checks.
+type Checked struct {
+	Output config.Output
+	Data   []byte
 }
 
 // Filesystem reads a validation input file.
@@ -37,12 +45,16 @@ func (OSFilesystem) ReadFile(name string) ([]byte, error) {
 
 // Runtime holds the dependencies a validation loads or replaces.
 type Runtime struct {
+	ConfigPath string
 	Getenv     func(string) string
 	Filesystem Filesystem
 	Stdin      io.Reader
 }
 
 func (r Runtime) withDefaults() Runtime {
+	if r.ConfigPath == "" {
+		r.ConfigPath = work.ConfigPath
+	}
 	if r.Getenv == nil {
 		r.Getenv = os.Getenv
 	}
@@ -57,22 +69,45 @@ func (r Runtime) withDefaults() Runtime {
 
 // Run validates the subject and the file or standard input content.
 func Run(args Args, runtime Runtime) error {
+	_, err := Check(args, runtime)
+	return err
+}
+
+// Check validates the subject and content, then returns the named output.
+func Check(args Args, runtime Runtime) (Checked, error) {
 	runtime = runtime.withDefaults()
 
 	if err := ValidateSubject(args.Subject); err != nil {
-		return err
+		return Checked{}, err
+	}
+
+	workConfig, err := work.LoadConfig(runtime.ConfigPath)
+	if err != nil {
+		return Checked{}, err
+	}
+	output, ok := workConfig.FindOutput(args.Subject)
+	if !ok {
+		return Checked{}, fmt.Errorf("subject %q: not an output in the work ConfigMap", args.Subject)
 	}
 
 	data, source, err := readInput(args, runtime)
 	if err != nil {
-		return err
+		return Checked{}, err
 	}
 
 	limit, err := payloadLimit(runtime.Getenv)
 	if err != nil {
-		return err
+		return Checked{}, err
 	}
-	return ValidatePayload(source, data, limit)
+	if err := ValidatePayload(source, data, limit); err != nil {
+		return Checked{}, err
+	}
+
+	context := fmt.Sprintf("output subject %q schema %q", output.Subject, output.Schema)
+	if err := work.ValidateOutputSchema(workConfig, output, data, context); err != nil {
+		return Checked{}, err
+	}
+	return Checked{Output: output, Data: data}, nil
 }
 
 // ValidateSubject reports whether subject is a literal NATS subject.
@@ -107,7 +142,7 @@ func ValidatePayload(source string, data []byte, limit int64) error {
 }
 
 func readInput(args Args, runtime Runtime) ([]byte, string, error) {
-	if args.File == "-" {
+	if args.File == "" || args.File == "-" {
 		data, err := io.ReadAll(runtime.Stdin)
 		if err != nil {
 			return nil, standardInput, fmt.Errorf("read %s: %w", standardInput, err)

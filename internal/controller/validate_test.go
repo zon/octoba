@@ -213,6 +213,16 @@ func TestReconcileRejectsInvalidSchedules(t *testing.T) {
 			contains: []string{"subjects", "must not be set"},
 		},
 		{
+			name: "input",
+			schedule: apply.OctobaWorkflow{
+				Name:    "weekday-report",
+				Cron:    "@hourly",
+				Input:   &config.Input{Schema: "order"},
+				Command: []string{"run"},
+			},
+			contains: []string{"input", "must not be set"},
+		},
+		{
 			name: "prompt mapping",
 			schedule: apply.OctobaWorkflow{
 				Name:   "weekday-report",
@@ -373,6 +383,151 @@ func TestReconcileRejectsEmptyWorkflowLists(t *testing.T) {
 	}
 }
 
+func TestReconcileCompilesSchemaDocuments(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"order": {
+			"type":     "object",
+			"required": []any{"id"},
+			"properties": map[string]any{
+				"id": map[string]any{"type": "string"},
+			},
+		},
+	}
+	cfg.Spec.Triggers[0].Input = &config.Input{Schema: "order"}
+	cfg.Spec.Triggers[0].Out[0].Schema = "order"
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	if err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	assertReady(t, status.last, "True", ReasonReconciled)
+	if len(store.creates) == 0 {
+		t.Error("Reconcile() created no generated resources, want the workflow resources")
+	}
+}
+
+func TestReconcileRecompilesStoredSchemas(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"order": {"type": "object"},
+	}
+	cfg.Spec.Triggers[0].Input = &config.Input{Schema: "order"}
+
+	if err := testReconciler(&memoryStore{}, testSecrets(cfg), &memoryStatus{}).Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("first Reconcile() error = %v", err)
+	}
+
+	cfg.Spec.Schemas["order"]["type"] = "banana"
+	store := &memoryStore{}
+	status := &memoryStatus{}
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("second Reconcile() error = nil, want the changed document to fail")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "order", "/type")
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
+func TestReconcileRejectsInvalidSchemaDocuments(t *testing.T) {
+	tests := []struct {
+		name     string
+		schemas  map[string]map[string]any
+		contains []string
+	}{
+		{
+			name:     "does not compile",
+			schemas:  map[string]map[string]any{"order": {"type": "banana"}},
+			contains: []string{"order", "/type"},
+		},
+		{
+			name:     "not an object",
+			schemas:  map[string]map[string]any{"order": nil},
+			contains: []string{"order", "object"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Spec.Schemas = tt.schemas
+			store := &memoryStore{}
+			status := &memoryStatus{}
+
+			err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+			if err == nil {
+				t.Fatal("Reconcile() error = nil, want an invalid schema document")
+			}
+			assertReady(t, status.last, "False", ReasonInvalid)
+			assertMessage(t, status.last, tt.contains...)
+			if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+				t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+			}
+		})
+	}
+}
+
+func TestReconcileRejectsMissingSchemaReferences(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   func() *apply.OctobaConfig
+		contains []string
+	}{
+		{
+			name: "trigger input",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Schemas = map[string]map[string]any{"order": {"type": "object"}}
+				cfg.Spec.Triggers[0].Input = &config.Input{Schema: "absent"}
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].input.schema", "absent", "schema"},
+		},
+		{
+			name: "trigger output",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Schemas = map[string]map[string]any{"order": {"type": "object"}}
+				cfg.Spec.Triggers[0].Out = []config.Output{{Subject: "orders.done", Schema: "absent"}}
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].out[0].schema", "absent", "schema"},
+		},
+		{
+			name: "schedule output",
+			config: func() *apply.OctobaConfig {
+				cfg := testScheduleConfig("weekday-report", "@hourly")
+				cfg.Spec.Schemas = map[string]map[string]any{"order": {"type": "object"}}
+				cfg.Spec.Schedule[0].Out = []config.Output{{Subject: "review.created", Schema: "absent"}}
+				return cfg
+			},
+			contains: []string{"spec.schedule[0].out[0].schema", "absent", "schema"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := tt.config()
+			store := &memoryStore{}
+			status := &memoryStatus{}
+
+			err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+			if err == nil {
+				t.Fatal("Reconcile() error = nil, want a missing schema reference")
+			}
+			assertReady(t, status.last, "False", ReasonInvalid)
+			assertMessage(t, status.last, tt.contains...)
+			if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+				t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+			}
+		})
+	}
+}
+
 func TestReconcileAcceptsScheduleWithoutTriggers(t *testing.T) {
 	cfg := testConfig()
 	schedule := cfg.Spec.Triggers[0]
@@ -403,6 +558,47 @@ func TestReconcileReportsInvalidRenderedResourceSize(t *testing.T) {
 	assertReady(t, status.last, "False", ReasonInvalid)
 	if len(store.creates) != 0 {
 		t.Errorf("creates = %d, want 0", len(store.creates))
+	}
+}
+
+func TestReconcileReportsOversizedSchemas(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"unused": {"type": "object", "description": strings.Repeat("a", maxResourceBytes)},
+	}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want an oversized schema map")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "spec.schemas")
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
+func TestReconcileReportsOversizedWorkConfigMapFromSchema(t *testing.T) {
+	cfg := testConfig()
+	size := maxResourceBytes * 3 / 5
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"order": {"type": "object", "description": strings.Repeat("a", size)},
+	}
+	cfg.Spec.Triggers[1].Input = &config.Input{Schema: "order"}
+	cfg.Spec.Triggers[1].Args = []string{strings.Repeat("b", size)}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want an oversized work ConfigMap")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "orders-manual-work", "ConfigMap")
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
 	}
 }
 

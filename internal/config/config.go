@@ -44,6 +44,7 @@ type Config struct {
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
 	Model           string               `yaml:"model"`
+	Schemas         map[string]*Schema   `yaml:"schemas"`
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
@@ -102,6 +103,7 @@ type Workflow struct {
 	DeadLetter     *DeadLetter   `yaml:"deadLetter"`
 	TTL            string        `yaml:"ttl"`
 	Mutex          *string       `yaml:"mutex"`
+	Input          *Input        `yaml:"input"`
 	EffectiveTTL   time.Duration `yaml:"-"`
 	EffectiveModel string        `yaml:"-"`
 	Out            []Output      `yaml:"out"`
@@ -111,8 +113,14 @@ type Workflow struct {
 	deadLetterSet bool
 	promptSet     bool
 	subjectsSet   bool
+	inputSet      bool
 	explicitName  string
 	nameResolved  bool
+}
+
+// Input validates a trigger's source body against a named schema.
+type Input struct {
+	Schema string `yaml:"schema" json:"schema,omitempty"`
 }
 
 // Set holds the repository config.
@@ -218,6 +226,9 @@ func loadFile(root string, load loadOptions) (*Config, error) {
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace
 	}
+	if err := config.resolveSchemas(root); err != nil {
+		return nil, err
+	}
 	if err := config.validateInputMappings(); err != nil {
 		return nil, err
 	}
@@ -316,6 +327,9 @@ func (c *Config) validateTrigger(pattern string, workflow *Workflow, workflowTTL
 
 	prefix := fmt.Sprintf("triggers.%s", pattern)
 	if err := c.validateWorkflowFields(prefix, workflow, workflowTTL); err != nil {
+		return err
+	}
+	if err := c.validateInputSchema(prefix, workflow); err != nil {
 		return err
 	}
 	if err := c.validateWorkflowDeadLetter(prefix, workflow); err != nil {

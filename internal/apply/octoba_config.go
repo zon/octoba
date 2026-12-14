@@ -48,15 +48,16 @@ type OctobaCondition struct {
 
 // OctobaConfigSpec holds the resolved repository config.
 type OctobaConfigSpec struct {
-	OctobaNamespace string            `json:"octobaNamespace" yaml:"octobaNamespace"`
-	Image           *OctobaImage      `json:"image,omitempty" yaml:"image,omitempty"`
-	Model           string            `json:"model,omitempty" yaml:"model,omitempty"`
-	DeadLetter      *OctobaDeadLetter `json:"deadLetter,omitempty" yaml:"deadLetter,omitempty"`
-	OpenCodeSecret  string            `json:"openCodeSecret,omitempty" yaml:"openCodeSecret,omitempty"`
-	Secrets         []OctobaSecret    `json:"secrets,omitempty" yaml:"secrets,omitempty"`
-	Repos           []OctobaRepo      `json:"repos,omitempty" yaml:"repos,omitempty"`
-	Triggers        []OctobaTrigger   `json:"triggers,omitempty" yaml:"triggers,omitempty"`
-	Schedule        []OctobaSchedule  `json:"schedule,omitempty" yaml:"schedule,omitempty"`
+	OctobaNamespace string                    `json:"octobaNamespace" yaml:"octobaNamespace"`
+	Image           *OctobaImage              `json:"image,omitempty" yaml:"image,omitempty"`
+	Model           string                    `json:"model,omitempty" yaml:"model,omitempty"`
+	Schemas         map[string]map[string]any `json:"schemas,omitempty" yaml:"schemas,omitempty"`
+	DeadLetter      *OctobaDeadLetter         `json:"deadLetter,omitempty" yaml:"deadLetter,omitempty"`
+	OpenCodeSecret  string                    `json:"openCodeSecret,omitempty" yaml:"openCodeSecret,omitempty"`
+	Secrets         []OctobaSecret            `json:"secrets,omitempty" yaml:"secrets,omitempty"`
+	Repos           []OctobaRepo              `json:"repos,omitempty" yaml:"repos,omitempty"`
+	Triggers        []OctobaTrigger           `json:"triggers,omitempty" yaml:"triggers,omitempty"`
+	Schedule        []OctobaSchedule          `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 }
 
 // OctobaWorkflow holds the workflow fields shared by triggers and schedules.
@@ -64,6 +65,7 @@ type OctobaWorkflow struct {
 	Name       string            `json:"name" yaml:"name"`
 	Subjects   []string          `json:"subjects,omitempty" yaml:"subjects,omitempty"`
 	Cron       string            `json:"cron,omitempty" yaml:"cron,omitempty"`
+	Input      *OctobaInput      `json:"input,omitempty" yaml:"input,omitempty"`
 	Prompt     string            `json:"prompt,omitempty" yaml:"prompt,omitempty"`
 	Command    []string          `json:"command,omitempty" yaml:"command,omitempty"`
 	Args       []string          `json:"args,omitempty" yaml:"args,omitempty"`
@@ -93,6 +95,9 @@ type OctobaSecret = config.Secret
 
 // OctobaRepo is one Git repository the work step clones.
 type OctobaRepo = config.Repo
+
+// OctobaInput is the schema reference that validates a trigger's source body.
+type OctobaInput = config.Input
 
 // OctobaOutput is one workflow output.
 type OctobaOutput = config.Output
@@ -137,6 +142,7 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 			OctobaNamespace: cfg.OctobaNamespace,
 			Image:           convertImage(cfg.Image),
 			Model:           cfg.Model,
+			Schemas:         convertSchemas(cfg.Schemas),
 			DeadLetter:      convertDeadLetter(cfg.DeadLetter),
 			OpenCodeSecret:  secret,
 			Secrets:         convertSecrets(cfg.Secrets),
@@ -228,6 +234,7 @@ func convertSchedules(cfg *config.Config) []OctobaSchedule {
 func convertWorkflow(workflow *config.Workflow) OctobaWorkflow {
 	return OctobaWorkflow{
 		Name:       workflow.Name,
+		Input:      convertInput(workflow.Input),
 		Prompt:     workflow.Prompt,
 		Command:    append([]string(nil), workflow.Command...),
 		Args:       append([]string(nil), workflow.Args...),
@@ -239,6 +246,37 @@ func convertWorkflow(workflow *config.Workflow) OctobaWorkflow {
 		Out:        convertOutputs(workflow.Out),
 		Secrets:    convertSecrets(workflow.Secrets),
 	}
+}
+
+func convertInput(input *config.Input) *OctobaInput {
+	if input == nil {
+		return nil
+	}
+	copied := *input
+	return &copied
+}
+
+func convertSchemas(schemas map[string]*config.Schema) map[string]map[string]any {
+	if len(schemas) == 0 {
+		return nil
+	}
+
+	converted := make(map[string]map[string]any, len(schemas))
+	for name, document := range schemas {
+		if document == nil || document.Document == nil {
+			continue
+		}
+		converted[name] = copySchemaDocument(document.Document)
+	}
+	return converted
+}
+
+func copySchemaDocument(document map[string]any) map[string]any {
+	copied := make(map[string]any, len(document))
+	for keyword, value := range document {
+		copied[keyword] = value
+	}
+	return copied
 }
 
 func convertSubjects(pattern string, subjects []string) []string {

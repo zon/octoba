@@ -5,18 +5,28 @@ package validate
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/zon/octoba/internal/bootstrap"
 )
 
+const validateWorkConfig = `
+command: [run]
+out:
+  - subject: orders.created
+`
+
 func TestRunValidFile(t *testing.T) {
+	configPath := writeValidateConfig(t, validateWorkConfig)
 	files := fakeFilesystem{files: map[string][]byte{
 		"order.json": []byte(`{"order":123}`),
 	}}
 
 	err := Run(Args{Subject: "orders.created", File: "order.json"}, Runtime{
+		ConfigPath: configPath,
 		Getenv:     emptyEnv,
 		Filesystem: files,
 	})
@@ -26,9 +36,25 @@ func TestRunValidFile(t *testing.T) {
 }
 
 func TestRunValidStandardInput(t *testing.T) {
+	configPath := writeValidateConfig(t, validateWorkConfig)
+
 	err := Run(Args{Subject: "orders.created", File: "-"}, Runtime{
-		Getenv: emptyEnv,
-		Stdin:  strings.NewReader(`{"order":123}`),
+		ConfigPath: configPath,
+		Getenv:     emptyEnv,
+		Stdin:      strings.NewReader(`{"order":123}`),
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+}
+
+func TestRunReadsStandardInputWithoutFile(t *testing.T) {
+	configPath := writeValidateConfig(t, validateWorkConfig)
+
+	err := Run(Args{Subject: "orders.created"}, Runtime{
+		ConfigPath: configPath,
+		Getenv:     emptyEnv,
+		Stdin:      strings.NewReader(`{"order":123}`),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -48,9 +74,12 @@ func TestRunRejectsNonLiteralSubject(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			configPath := writeValidateConfig(t, validateWorkConfig)
+
 			err := Run(Args{Subject: tt.subject, File: "-"}, Runtime{
-				Getenv: emptyEnv,
-				Stdin:  strings.NewReader(`{"order":123}`),
+				ConfigPath: configPath,
+				Getenv:     emptyEnv,
+				Stdin:      strings.NewReader(`{"order":123}`),
 			})
 			if err == nil {
 				t.Fatal("Run() error = nil, want a subject failure")
@@ -65,7 +94,46 @@ func TestRunRejectsNonLiteralSubject(t *testing.T) {
 	}
 }
 
+func TestRunRejectsUnexpectedSubject(t *testing.T) {
+	configPath := writeValidateConfig(t, validateWorkConfig)
+
+	err := Run(Args{Subject: "orders.deleted", File: "-"}, Runtime{
+		ConfigPath: configPath,
+		Getenv:     emptyEnv,
+		Stdin:      strings.NewReader(`{"order":123}`),
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want an output subject failure")
+	}
+	if !strings.Contains(err.Error(), "orders.deleted") {
+		t.Errorf("error = %q, want it to name the subject", err)
+	}
+	if !strings.Contains(err.Error(), "output") {
+		t.Errorf("error = %q, want it to name the output check", err)
+	}
+}
+
+func TestRunRejectsMissingWorkConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing.yaml")
+
+	err := Run(Args{Subject: "orders.created", File: "-"}, Runtime{
+		ConfigPath: path,
+		Getenv:     emptyEnv,
+		Stdin:      strings.NewReader(`{"order":123}`),
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a work ConfigMap failure")
+	}
+	if !strings.Contains(err.Error(), "work ConfigMap") {
+		t.Errorf("error = %q, want it to name the work ConfigMap", err)
+	}
+	if !strings.Contains(err.Error(), path) {
+		t.Errorf("error = %q, want it to name %q", err, path)
+	}
+}
+
 func TestRunRejectsInvalidContent(t *testing.T) {
+	configPath := writeValidateConfig(t, validateWorkConfig)
 	tests := []struct {
 		name string
 		data []byte
@@ -80,6 +148,7 @@ func TestRunRejectsInvalidContent(t *testing.T) {
 			files := fakeFilesystem{files: map[string][]byte{"order.json": tt.data}}
 
 			err := Run(Args{Subject: "orders.created", File: "order.json"}, Runtime{
+				ConfigPath: configPath,
 				Getenv:     emptyEnv,
 				Filesystem: files,
 			})
@@ -97,11 +166,13 @@ func TestRunRejectsInvalidContent(t *testing.T) {
 }
 
 func TestRunRejectsOversizedPayload(t *testing.T) {
+	configPath := writeValidateConfig(t, validateWorkConfig)
 	files := fakeFilesystem{files: map[string][]byte{
 		"order.json": []byte(`{"order":123}`),
 	}}
 
 	err := Run(Args{Subject: "orders.created", File: "order.json"}, Runtime{
+		ConfigPath: configPath,
 		Getenv:     mapEnv(map[string]string{bootstrap.EnvNATSMaxPayload: "10"}),
 		Filesystem: files,
 	})
@@ -117,10 +188,12 @@ func TestRunRejectsOversizedPayload(t *testing.T) {
 }
 
 func TestRunWithoutPayloadLimit(t *testing.T) {
+	configPath := writeValidateConfig(t, validateWorkConfig)
 	data := []byte(`{"order":"` + strings.Repeat("x", 4096) + `"}`)
 	files := fakeFilesystem{files: map[string][]byte{"order.json": data}}
 
 	err := Run(Args{Subject: "orders.created", File: "order.json"}, Runtime{
+		ConfigPath: configPath,
 		Getenv:     emptyEnv,
 		Filesystem: files,
 	})
@@ -130,7 +203,10 @@ func TestRunWithoutPayloadLimit(t *testing.T) {
 }
 
 func TestRunReportsUnreadableFile(t *testing.T) {
+	configPath := writeValidateConfig(t, validateWorkConfig)
+
 	err := Run(Args{Subject: "orders.created", File: "order.json"}, Runtime{
+		ConfigPath: configPath,
 		Getenv:     emptyEnv,
 		Filesystem: fakeFilesystem{err: errors.New("permission denied")},
 	})
@@ -143,6 +219,92 @@ func TestRunReportsUnreadableFile(t *testing.T) {
 	if !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("error = %q, want the read failure", err)
 	}
+}
+
+func TestRunAcceptsSchemaMatch(t *testing.T) {
+	configPath := writeValidateConfig(t, schemaWorkConfig)
+	files := fakeFilesystem{files: map[string][]byte{
+		"order.json": []byte(`{"id":"123"}`),
+	}}
+
+	err := Run(Args{Subject: "orders.created", File: "order.json"}, Runtime{
+		ConfigPath: configPath,
+		Getenv:     emptyEnv,
+		Filesystem: files,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+}
+
+func TestRunRejectsSchemaMismatch(t *testing.T) {
+	configPath := writeValidateConfig(t, schemaWorkConfig)
+	files := fakeFilesystem{files: map[string][]byte{
+		"order.json": []byte(`{"id":123}`),
+	}}
+
+	err := Run(Args{Subject: "orders.created", File: "order.json"}, Runtime{
+		ConfigPath: configPath,
+		Getenv:     emptyEnv,
+		Filesystem: files,
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a schema failure")
+	}
+	for _, want := range []string{"orders.created", "order", "/id"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+func TestRunRejectsMissingSchemaDocument(t *testing.T) {
+	configPath := writeValidateConfig(t, `
+command: [run]
+out:
+  - subject: orders.created
+    schema: absent
+`)
+	files := fakeFilesystem{files: map[string][]byte{
+		"order.json": []byte(`{"id":"123"}`),
+	}}
+
+	err := Run(Args{Subject: "orders.created", File: "order.json"}, Runtime{
+		ConfigPath: configPath,
+		Getenv:     emptyEnv,
+		Filesystem: files,
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a missing schema failure")
+	}
+	for _, want := range []string{"orders.created", "absent", "missing"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to contain %q", err, want)
+		}
+	}
+}
+
+const schemaWorkConfig = `
+command: [run]
+schemas:
+  order:
+    type: object
+    required: [id]
+    properties:
+      id: {type: string}
+out:
+  - subject: orders.created
+    schema: order
+`
+
+func writeValidateConfig(t *testing.T, content string) string {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "work.yaml")
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatalf("write work config: %v", err)
+	}
+	return path
 }
 
 type fakeFilesystem struct {

@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/config"
 )
 
 func TestBuildPlanWritesMessageInputs(t *testing.T) {
@@ -62,6 +64,167 @@ func TestBuildPlanWritesMessageInputs(t *testing.T) {
 	}
 	if len(decoded["Content-Type"]) != 1 || decoded["Content-Type"][0] != "application/json" {
 		t.Errorf("Content-Type = %v", decoded["Content-Type"])
+	}
+}
+
+func TestBuildPlanValidatesInputSchema(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	order := map[string]any{
+		"type":     "object",
+		"required": []any{"id"},
+		"properties": map[string]any{
+			"id": map[string]any{"type": "string"},
+		},
+	}
+	work := Config{
+		Input:   &config.Input{Schema: "order"},
+		Schemas: map[string]map[string]any{"order": order},
+	}
+
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "valid body", body: `{"id":"123"}`},
+		{
+			name: "missing property",
+			body: `{"other":true}`,
+			want: "missing property 'id'",
+		},
+		{
+			name: "wrong type",
+			body: `{"id":123}`,
+			want: "/id",
+		},
+		{
+			name: "invalid JSON",
+			body: `not json`,
+			want: "not valid JSON",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := Source{
+				Stream:   "octoba",
+				Epoch:    created.Format(time.RFC3339),
+				Subject:  "orders.created",
+				Sequence: 42,
+				Headers:  nats.Header{"Tenant": {"acme"}},
+				Body:     []byte(tt.body),
+				Created:  created,
+			}
+			args := Args{
+				Stream:   "octoba",
+				Epoch:    source.Epoch,
+				Sequence: 42,
+				Subject:  source.Subject,
+				Name:     "orders-created",
+			}
+
+			plan, err := BuildPlan(args, work, Settings{}, source, "/inputs")
+			if tt.want == "" {
+				if err != nil {
+					t.Fatalf("BuildPlan() error = %v", err)
+				}
+				if len(plan.Inputs) != 2 {
+					t.Errorf("Inputs = %+v, want body and headers", plan.Inputs)
+				}
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("BuildPlan() error = nil, want %q", tt.want)
+			}
+			var failure *InputFailure
+			if !errors.As(err, &failure) {
+				t.Fatalf("BuildPlan() error = %T, want *InputFailure", err)
+			}
+			if failure.ExitCode() != 3 {
+				t.Errorf("ExitCode() = %d, want 3", failure.ExitCode())
+			}
+			for _, text := range []string{"orders-created", "orders.created", "order", tt.want} {
+				if !strings.Contains(err.Error(), text) {
+					t.Errorf("error = %q, want it to contain %q", err, text)
+				}
+			}
+		})
+	}
+}
+
+func TestBuildPlanSkipsInputSchemaWithoutReference(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	source := Source{
+		Stream:  "octoba",
+		Epoch:   created.Format(time.RFC3339),
+		Subject: "orders.created",
+		Body:    []byte(`{"id":123}`),
+		Created: created,
+	}
+	args := Args{Stream: "octoba", Epoch: source.Epoch, Sequence: 42, Subject: source.Subject}
+	work := Config{
+		Schemas: map[string]map[string]any{
+			"order": {"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}},
+		},
+	}
+
+	plan, err := BuildPlan(args, work, Settings{}, source, "/inputs")
+	if err != nil {
+		t.Fatalf("BuildPlan() error = %v", err)
+	}
+	if len(plan.Inputs) != 2 {
+		t.Errorf("Inputs = %+v, want body and headers", plan.Inputs)
+	}
+}
+
+func TestBuildPlanChecksOnlyInputBody(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	source := Source{
+		Stream:   "octoba",
+		Epoch:    created.Format(time.RFC3339),
+		Subject:  "not-the-body",
+		Sequence: 42,
+		Headers:  nats.Header{"Content-Type": {"text/plain"}},
+		Body:     []byte(`{"id":"123"}`),
+		Created:  created,
+	}
+	args := Args{Stream: "octoba", Epoch: source.Epoch, Sequence: 42, Subject: source.Subject}
+	work := Config{
+		Input: &config.Input{Schema: "order"},
+		Schemas: map[string]map[string]any{
+			"order": {
+				"type":                 "object",
+				"required":             []any{"id"},
+				"additionalProperties": false,
+				"properties": map[string]any{
+					"id": map[string]any{"type": "string"},
+				},
+			},
+		},
+	}
+
+	if _, err := BuildPlan(args, work, Settings{}, source, "/inputs"); err != nil {
+		t.Fatalf("BuildPlan() error = %v, want only the body to be checked", err)
+	}
+}
+
+func TestBuildPlanScheduleSkipsInputSchema(t *testing.T) {
+	args := Args{Run: "weekday-report-4k2p9", Name: "weekday-report"}
+	work := Config{
+		Cron:  "0 9 * * 1-5",
+		Input: &config.Input{Schema: "order"},
+		Schemas: map[string]map[string]any{
+			"order": {"type": "object", "required": []any{"id"}},
+		},
+	}
+
+	plan, err := BuildPlan(args, work, Settings{}, Source{Body: []byte(`{}`)}, "/inputs")
+	if err != nil {
+		t.Fatalf("BuildPlan() error = %v", err)
+	}
+	if len(plan.Inputs) != 0 {
+		t.Errorf("Inputs = %+v, want none", plan.Inputs)
 	}
 }
 

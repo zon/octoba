@@ -89,6 +89,11 @@ func validateWorkflowInputMappings(file, prefix string, workflow *Workflow, allo
 	if err := validateSecretMappings(workflow.Secrets, file, field("secrets")); err != nil {
 		return err
 	}
+	if workflow.Input != nil {
+		if err := validateDisallowedInputMapping(file, field("input.schema"), workflow.Input.Schema); err != nil {
+			return err
+		}
+	}
 
 	validateInput := validateAllowedInputMapping
 	if !allowMapping {
@@ -129,6 +134,9 @@ func validateOutputInputMappings(file, field string, output Output, allowMapping
 		return err
 	}
 	if err := validateDisallowedInputMapping(file, field+".file", output.File); err != nil {
+		return err
+	}
+	if err := validateDisallowedInputMapping(file, field+".schema", output.Schema); err != nil {
 		return err
 	}
 	if allowMapping {

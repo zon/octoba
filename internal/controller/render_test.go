@@ -300,6 +300,82 @@ func TestRenderResourcesRequiresWorkflowName(t *testing.T) {
 	}
 }
 
+func TestRenderResourcesIncludesOnlyReferencedSchemas(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"order": {
+			"type": "object",
+			"properties": map[string]any{
+				"id": map[string]any{"type": "string"},
+			},
+		},
+		"invoice": {"type": "object"},
+		"unused":  {"type": "object"},
+	}
+	cfg.Spec.Triggers[0].Input = &config.Input{Schema: "order"}
+	cfg.Spec.Triggers[0].Out = []config.Output{{Subject: "orders.done", Schema: "invoice"}}
+
+	rendered, err := RenderResources(cfg, testCluster())
+	if err != nil {
+		t.Fatalf("RenderResources() error = %v", err)
+	}
+
+	work := readWorkConfig(t, findWorkConfigMap(t, rendered, "orders-created-work"))
+	if work.Input == nil || work.Input.Schema != "order" {
+		t.Errorf("work input = %+v, want the order schema reference", work.Input)
+	}
+	if len(work.Out) != 1 || work.Out[0].Schema != "invoice" {
+		t.Errorf("work outputs = %+v, want the invoice schema reference", work.Out)
+	}
+	if len(work.Schemas) != 2 {
+		t.Fatalf("work schemas = %d, want order and invoice", len(work.Schemas))
+	}
+	if work.Schemas["order"]["type"] != "object" {
+		t.Errorf("work order schema = %#v, want the stored document", work.Schemas["order"])
+	}
+	if _, ok := work.Schemas["invoice"]; !ok {
+		t.Error("work schemas are missing the output schema")
+	}
+	if _, ok := work.Schemas["unused"]; ok {
+		t.Error("work schemas include an unused schema")
+	}
+
+	other := readWorkConfig(t, findWorkConfigMap(t, rendered, "orders-manual-work"))
+	if len(other.Schemas) != 0 {
+		t.Errorf("workflow without schemas has %d, want none", len(other.Schemas))
+	}
+}
+
+func TestRenderResourcesIncludesScheduleOutputSchema(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"invoice": {"type": "object"},
+		"unused":  {"type": "object"},
+	}
+	cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+		Name:    "weekday-report",
+		Cron:    "0 9 * * 1-5",
+		Command: []string{"run"},
+		Out:     []config.Output{{Subject: "review.created", Schema: "invoice"}},
+	}}
+
+	rendered, err := RenderResources(cfg, testCluster())
+	if err != nil {
+		t.Fatalf("RenderResources() error = %v", err)
+	}
+
+	work := readWorkConfig(t, findWorkConfigMap(t, rendered, "weekday-report-work"))
+	if len(work.Schemas) != 1 {
+		t.Fatalf("work schemas = %d, want the invoice document", len(work.Schemas))
+	}
+	if _, ok := work.Schemas["invoice"]; !ok {
+		t.Error("work schemas are missing the schedule output schema")
+	}
+	if _, ok := work.Schemas["unused"]; ok {
+		t.Error("work schemas include an unused schema")
+	}
+}
+
 func testConfig() *apply.OctobaConfig {
 	return &apply.OctobaConfig{
 		TypeMeta: metav1.TypeMeta{

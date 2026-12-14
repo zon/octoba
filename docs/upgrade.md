@@ -62,6 +62,14 @@ Add `schedule` entries for cron workflows. See [Config Schedule](design/config.m
 
 A schedule needs the Argo `CronWorkflow` CRD. Install Argo Workflows with that CRD before you apply a schedule. The controller creates and owns the CronWorkflows.
 
+Add `schemas` to name JSON Schema documents. A trigger may set `input.schema` to validate its source body, and an output may set `schema` to validate its body. Each name must exist in `schemas`. See [Schema](design/schema.md), [Input](design/config.md#input), and [Output](design/config.md#output).
+
+## Command Changes
+
+`octoba validate <subject> [<file>]` now reads the work ConfigMap and requires `<subject>` to name one of the workflow outputs. It accepts an optional file and reads standard input when the file is absent or `-`. See [Validate](design/commands.md#octoba-validate-subject-file).
+
+`octoba publish <subject> [<file>]` runs the same checks, then writes the output file. See [Publish](design/commands.md#octoba-publish-subject-file).
+
 ## Flag Changes
 
 `octoba apply` no longer accepts `--image-repository`, `--image-tag`, or `--nats-url`. Set the workflow image in `.octoba/config.yaml` with the [Config Image](design/config.md#image) fields. `octoba apply` writes the `OctobaConfig` and waits for `Ready`. Octoba removes the `octoba webhooks` command. The controller adds the webhook subjects. `octoba bootstrap` no longer takes image flags or changes resources. It checks the NATS Secret and stream.
