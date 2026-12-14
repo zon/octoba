@@ -44,6 +44,7 @@ type Config struct {
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
 	Model           string               `yaml:"model"`
+	Schemas         map[string]*Schema   `yaml:"schemas"`
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
@@ -217,6 +218,9 @@ func loadFile(root string, load loadOptions) (*Config, error) {
 	}
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace
+	}
+	if err := config.resolveSchemas(root); err != nil {
+		return nil, err
 	}
 	if err := config.validateInputMappings(); err != nil {
 		return nil, err
