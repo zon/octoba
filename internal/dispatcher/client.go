@@ -48,6 +48,7 @@ func ConnectWhenReady(
 	settings Settings,
 	secret *corev1.Secret,
 	logf func(string, ...any),
+	extra ...nats.Option,
 ) (*Client, error) {
 	if secret == nil {
 		return nil, fmt.Errorf("NATS Secret is nil")
@@ -65,6 +66,7 @@ func ConnectWhenReady(
 		secret,
 		"octoba-dispatcher",
 		logf,
+		extra...,
 	)
 	if err != nil {
 		return nil, err

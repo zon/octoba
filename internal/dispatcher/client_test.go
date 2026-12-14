@@ -25,13 +25,13 @@ func TestGatewayLogsNATSDisconnectAndReconnect(t *testing.T) {
 		Settings{URL: server.ClientURL()},
 		&corev1.Secret{},
 		logger.Printf,
+		fastClientReconnectOptions()...,
 	)
 	if err != nil {
 		t.Fatalf("ConnectWhenReady() error = %v", err)
 	}
 	t.Cleanup(client.Close)
 
-	shortenClientReconnectDelay(client.conn)
 	server.Shutdown()
 	waitForClientConnection(t, client.conn, false)
 	waitForClientLog(t, logs, "NATS disconnected")
@@ -74,12 +74,12 @@ func TestGatewayClientReportsPermanentConnectionClose(t *testing.T) {
 		Settings{URL: server.ClientURL()},
 		&corev1.Secret{},
 		logger.Printf,
+		fastClientReconnectOptions()...,
 	)
 	if err != nil {
 		t.Fatalf("ConnectWhenReady() error = %v", err)
 	}
 	t.Cleanup(client.Close)
-	shortenClientReconnectDelay(client.conn)
 
 	server.Shutdown()
 	startClientAuthNATS(t, port)
@@ -107,12 +107,12 @@ func TestGatewayClientReportsConnectionState(t *testing.T) {
 		Settings{URL: server.ClientURL()},
 		&corev1.Secret{},
 		nil,
+		fastClientReconnectOptions()...,
 	)
 	if err != nil {
 		t.Fatalf("ConnectWhenReady() error = %v", err)
 	}
 	t.Cleanup(client.Close)
-	shortenClientReconnectDelay(client.conn)
 
 	if !client.Connected() {
 		t.Fatal("Connected() = false, want true with an open connection")
@@ -179,10 +179,11 @@ func startClientAuthNATS(t *testing.T, port int) *natsserver.Server {
 	return server
 }
 
-func shortenClientReconnectDelay(conn *nats.Conn) {
-	conn.Opts.ReconnectWait = time.Millisecond
-	conn.Opts.ReconnectJitter = time.Millisecond
-	conn.Opts.ReconnectJitterTLS = time.Millisecond
+func fastClientReconnectOptions() []nats.Option {
+	return []nats.Option{
+		nats.ReconnectWait(time.Millisecond),
+		nats.ReconnectJitter(time.Millisecond, time.Millisecond),
+	}
 }
 
 func waitForClientConnection(t *testing.T, conn *nats.Conn, connected bool) {

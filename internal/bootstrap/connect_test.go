@@ -130,13 +130,13 @@ func TestGatewayAndControllerReconnectWithoutLimit(t *testing.T) {
 				&corev1.Secret{},
 				testCase.clientName,
 				nil,
+				fastReconnectOptions()...,
 			)
 			if err != nil {
 				t.Fatalf("ConnectJetStreamWhenReady() error = %v", err)
 			}
 			t.Cleanup(conn.Close)
 
-			shortenReconnectDelay(conn)
 			server.Shutdown()
 			waitForDisconnect(t, conn)
 
@@ -176,10 +176,11 @@ func startReconnectNATSServer(t *testing.T, port int) *natsserver.Server {
 	return server
 }
 
-func shortenReconnectDelay(conn *nats.Conn) {
-	conn.Opts.ReconnectWait = time.Millisecond
-	conn.Opts.ReconnectJitter = time.Millisecond
-	conn.Opts.ReconnectJitterTLS = time.Millisecond
+func fastReconnectOptions() []nats.Option {
+	return []nats.Option{
+		nats.ReconnectWait(time.Millisecond),
+		nats.ReconnectJitter(time.Millisecond, time.Millisecond),
+	}
 }
 
 func waitForDisconnect(t *testing.T, conn *nats.Conn) {
@@ -268,12 +269,12 @@ func TestLogConnectionEventsLogsPermanentClose(t *testing.T) {
 		&corev1.Secret{},
 		"octoba-gateway",
 		nil,
+		fastReconnectOptions()...,
 	)
 	if err != nil {
 		t.Fatalf("ConnectJetStreamWhenReady() error = %v", err)
 	}
 	t.Cleanup(conn.Close)
-	shortenReconnectDelay(conn)
 
 	logs := &bootstrapLogBuffer{}
 	closed := make(chan error, 1)

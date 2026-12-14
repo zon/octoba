@@ -1819,6 +1819,8 @@ func TestControllerLogsNATSDisconnectAndReconnect(t *testing.T) {
 		&corev1.Secret{},
 		"octoba-controller",
 		nil,
+		nats.ReconnectWait(time.Millisecond),
+		nats.ReconnectJitter(time.Millisecond, time.Millisecond),
 	)
 	if err != nil {
 		t.Fatalf("connect to NATS: %v", err)
@@ -1830,9 +1832,6 @@ func TestControllerLogsNATSDisconnectAndReconnect(t *testing.T) {
 	connection := make(chan connectionEvent, 2)
 	controller.watchConnection(conn, connection, nil)
 
-	conn.Opts.ReconnectWait = time.Millisecond
-	conn.Opts.ReconnectJitter = time.Millisecond
-	conn.Opts.ReconnectJitterTLS = time.Millisecond
 	server.Shutdown()
 	waitForControllerConnection(t, conn, false)
 	waitForLogCount(t, logs, "controller: NATS disconnected", 1)
