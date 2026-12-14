@@ -112,6 +112,22 @@ func TestLoadCredentialsErrors(t *testing.T) {
 			want: "tls.key",
 		},
 		{
+			name: "multiple auth methods",
+			auth: bootstrap.AuthToken,
+			data: map[string]string{
+				"token":    "secret",
+				"username": "octoba",
+				"password": "secret",
+			},
+			want: "multiple auth methods",
+		},
+		{
+			name: "auth method does not match",
+			auth: bootstrap.AuthToken,
+			data: map[string]string{"username": "octoba", "password": "secret"},
+			want: "does not match",
+		},
+		{
 			name: "unknown auth",
 			auth: "unknown",
 			data: map[string]string{"token": "secret"},

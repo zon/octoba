@@ -78,6 +78,47 @@ func TestGatewayWaitsForNATSAtStartup(t *testing.T) {
 	}
 }
 
+func TestGatewayRejectsInvalidNATSSecretWithoutRetrying(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+
+	t.Setenv(bootstrap.EnvNATSURL, "nats://"+address)
+	t.Setenv(bootstrap.EnvNATSAuth, string(bootstrap.AuthToken))
+	t.Setenv(bootstrap.EnvNATSTLS, "false")
+	t.Setenv(bootstrap.EnvNATSStream, "orders")
+
+	dir := t.TempDir()
+	for name, value := range map[string]string{
+		"token":    "secret",
+		"username": "octoba",
+		"password": "secret",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	logs := &gatewayLogBuffer{}
+	command := GatewayCmd{
+		CredentialDir: dir,
+		Logger:        log.New(logs, "octoba gateway: ", 0),
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	err = command.run(ctx)
+	if err == nil || !strings.Contains(err.Error(), "multiple auth methods") {
+		t.Fatalf("run() error = %v, want the invalid Secret reason", err)
+	}
+	if strings.Contains(logs.String(), "waiting for NATS") {
+		t.Errorf("run() retried an invalid Secret:\n%s", logs.String())
+	}
+}
+
 func TestGatewayUsesCredentialDir(t *testing.T) {
 	t.Setenv(bootstrap.EnvNATSURL, "nats://127.0.0.1:4222")
 	t.Setenv(bootstrap.EnvNATSAuth, string(bootstrap.AuthToken))

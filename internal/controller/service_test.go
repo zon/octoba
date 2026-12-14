@@ -603,6 +603,60 @@ func TestControllerRunWaitsForNATSAtStartup(t *testing.T) {
 	}
 }
 
+func TestControllerRunRejectsInvalidNATSSecretWithoutRetrying(t *testing.T) {
+	tests := []struct {
+		name   string
+		secret *corev1.Secret
+		want   string
+	}{
+		{
+			name: "missing Secret",
+			want: "NATS Secret",
+		},
+		{
+			name: "multiple auth methods",
+			secret: &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"},
+				Data: map[string][]byte{
+					"token":    []byte("secret"),
+					"username": []byte("octoba"),
+					"password": []byte("secret"),
+				},
+			},
+			want: "multiple auth methods",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			objects := []runtime.Object{testClusterConfigMap(t)}
+			if tt.secret != nil {
+				objects = append(objects, tt.secret)
+			}
+			kubernetesClient := fake.NewSimpleClientset(objects...)
+			dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+
+			logs := &logRecorder{}
+			controller := &Controller{
+				Kubernetes: kubernetesClient,
+				Dynamic:    dynamicClient,
+				Namespace:  "octoba",
+				Logger:     log.New(logs, "", 0),
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			err := controller.Run(ctx)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("Run() error = %v, want the invalid Secret reason", err)
+			}
+			if logs.count("waiting for NATS") != 0 {
+				t.Errorf("Run() retried an invalid Secret")
+			}
+		})
+	}
+}
+
 func TestControllerRunKeepsLastGoodClusterConfigOnMalformedConfigMap(t *testing.T) {
 	cfg := testConfig()
 	outside := testConfig()

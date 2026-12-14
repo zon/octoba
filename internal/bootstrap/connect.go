@@ -223,7 +223,11 @@ func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]n
 	case AuthToken:
 		options = append(options, nats.Token(string(secret.Data["token"])))
 	case AuthCredential:
-		options = append(options, nats.UserCredentialBytes(secret.Data["creds"]))
+		option, err := credentialOption(secret.Data["creds"])
+		if err != nil {
+			return nil, err
+		}
+		options = append(options, option)
 	case AuthNKey:
 		option, err := nkeyOption(secret.Data["nkey"])
 		if err != nil {
@@ -240,6 +244,18 @@ func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]n
 		options = append(options, nats.Secure(config))
 	}
 	return options, nil
+}
+
+func credentialOption(data []byte) (nats.Option, error) {
+	if _, err := nkeys.ParseDecoratedJWT(data); err != nil {
+		return nil, fmt.Errorf("creds: %w", err)
+	}
+	keyPair, err := nkeys.ParseDecoratedNKey(data)
+	if err != nil {
+		return nil, fmt.Errorf("creds: %w", err)
+	}
+	keyPair.Wipe()
+	return nats.UserCredentialBytes(data), nil
 }
 
 func nkeyOption(seed []byte) (nats.Option, error) {

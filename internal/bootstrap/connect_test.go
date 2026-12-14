@@ -230,3 +230,29 @@ func TestConnectJetStreamWhenReadyRejectsInvalidSecretWithoutRetrying(t *testing
 		t.Errorf("ConnectJetStreamWhenReady() took %s, want an immediate error", elapsed)
 	}
 }
+
+func TestConnectJetStreamWhenReadyRejectsMalformedCredentialWithoutRetrying(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	connection := Connection{
+		URL:    "nats://127.0.0.1:4222",
+		Secret: "nats",
+		Auth:   AuthCredential,
+	}
+	secret := &corev1.Secret{Data: map[string][]byte{
+		"creds": []byte("not a credential"),
+	}}
+
+	started := time.Now()
+	_, _, err := ConnectJetStreamWhenReady(ctx, connection, secret, "octoba-gateway", nil)
+	if err == nil || !strings.Contains(err.Error(), "creds") {
+		t.Fatalf("ConnectJetStreamWhenReady() error = %v, want the invalid credential reason", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("ConnectJetStreamWhenReady() error = %v, want no retry", err)
+	}
+	if elapsed := time.Since(started); elapsed > 500*time.Millisecond {
+		t.Errorf("ConnectJetStreamWhenReady() took %s, want an immediate error", elapsed)
+	}
+}
