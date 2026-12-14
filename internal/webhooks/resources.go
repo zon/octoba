@@ -138,7 +138,10 @@ func RenderDeployment(namespace string, config *Config, nats NATSConfig, image s
 						Env: gatewayEnvironment(nats),
 						ReadinessProbe: &corev1.Probe{
 							ProbeHandler: corev1.ProbeHandler{
-								TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(ContainerPort)},
+								HTTPGet: &corev1.HTTPGetAction{
+									Path: ReadyPath,
+									Port: intstr.FromInt32(ReadyPort),
+								},
 							},
 						},
 						VolumeMounts: mounts,

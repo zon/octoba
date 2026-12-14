@@ -60,8 +60,9 @@ spec:
             - name: NATS_MAX_PAYLOAD
               value: {{ .Values.limits.natsPayload | toString | quote }}
           readinessProbe:
-            tcpSocket:
-              port: 8443
+            httpGet:
+              path: /readyz
+              port: 8081
           volumeMounts:
             - name: config
               mountPath: /etc/octoba
