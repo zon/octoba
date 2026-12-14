@@ -31,7 +31,7 @@ func TestHelpShowsCommandUsage(t *testing.T) {
 			if !strings.Contains(stdout.String(), "Usage: octoba") {
 				t.Errorf("help output does not print command usage:\n%s", stdout.String())
 			}
-			for _, command := range []string{"apply", "delete", "bootstrap", "validate", "output", "input", "controller", "work", "gateway"} {
+			for _, command := range []string{"apply", "delete", "bootstrap", "validate", "output", "input", "publish", "controller", "work", "gateway"} {
 				if !strings.Contains(stdout.String(), command) {
 					t.Errorf("help output does not list %q:\n%s", command, stdout.String())
 				}
@@ -49,7 +49,7 @@ func TestHelpShowsCommandUsage(t *testing.T) {
 }
 
 func TestRemovedCommandsAreRejected(t *testing.T) {
-	for _, command := range []string{"dispatcher", "webhooks", "publish"} {
+	for _, command := range []string{"dispatcher", "webhooks"} {
 		t.Run(command, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 

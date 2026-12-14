@@ -1,6 +1,6 @@
 package cli
 
-import "github.com/zon/octoba/internal/publish"
+import "github.com/zon/octoba/internal/output"
 
 // OutputCmd checks an output and writes its file before publishing it.
 type OutputCmd struct {
@@ -9,7 +9,7 @@ type OutputCmd struct {
 }
 
 func (c *OutputCmd) Run() error {
-	return runOutput(publish.Args{Subject: c.Subject, File: c.File}, publish.Runtime{})
+	return runOutput(output.Args{Subject: c.Subject, File: c.File}, output.Runtime{})
 }
 
-var runOutput = publish.Run
+var runOutput = output.Run

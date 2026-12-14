@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/zon/octoba/internal/publish"
+	"github.com/zon/octoba/internal/output"
 )
 
 func TestOutputCommandWritesOutputFile(t *testing.T) {
@@ -41,12 +41,12 @@ func TestOutputCommandReadsStandardInput(t *testing.T) {
 	original := runOutput
 	t.Cleanup(func() { runOutput = original })
 
-	var got publish.Args
-	runOutput = func(args publish.Args, runtime publish.Runtime) error {
+	var got output.Args
+	runOutput = func(args output.Args, runtime output.Runtime) error {
 		got = args
 		runtime.ConfigPath = configPath
 		runtime.Stdin = strings.NewReader(`{"order":123}`)
-		return publish.Run(args, runtime)
+		return output.Run(args, runtime)
 	}
 
 	var stdout, stderr bytes.Buffer
@@ -55,7 +55,7 @@ func TestOutputCommandReadsStandardInput(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("Run() = %d, want 0; stderr: %s", code, stderr.String())
 	}
-	want := publish.Args{Subject: "orders.created"}
+	want := output.Args{Subject: "orders.created"}
 	if got != want {
 		t.Errorf("Args = %+v, want %+v", got, want)
 	}
@@ -149,11 +149,11 @@ func stubOutputConfig(t *testing.T, configPath string, stdin io.Reader) {
 	original := runOutput
 	t.Cleanup(func() { runOutput = original })
 
-	runOutput = func(args publish.Args, runtime publish.Runtime) error {
+	runOutput = func(args output.Args, runtime output.Runtime) error {
 		runtime.ConfigPath = configPath
 		if stdin != nil {
 			runtime.Stdin = stdin
 		}
-		return publish.Run(args, runtime)
+		return output.Run(args, runtime)
 	}
 }

@@ -143,6 +143,18 @@ It exits 0 when it writes the file. It exits 1 when it cannot write the file or 
 
 The workflow command calls it directly, for example `octoba output orders.done result.json` or `jq -n '{id: 1}' | octoba output orders.done`.
 
+## `octoba publish <subject> [<file>]`
+
+Posts an Argo Workflow in the target namespace that publishes one message to `<subject>` through the workflow output path. It reads `<file>`, or standard input when `<file>` is absent or `-`. It does not connect to NATS.
+
+It reads the `OctobaConfig` resources in the target namespace, which comes from `--namespace`, or from `namespace` in [`.octoba/config.yaml`](config.md) when the flag is absent. It matches `<subject>` against trigger subject patterns. The subject must be a literal NATS subject.
+
+It fails before creating the Workflow when a matching trigger sets `input.schema`. It also fails when a matching trigger requires an input and the payload is empty. An empty payload is allowed when no matching trigger requires an input.
+
+It reads the `cluster` ConfigMap for the NATS connection, payload limit, and workflow TTL. The Workflow uses the matching trigger's image or the config image.
+
+It exits 0 when it creates the Workflow. It exits 1 when a check fails, no trigger matches, a file cannot be read, or the API rejects the Workflow.
+
 ## `octoba input`
 
 Prints the workflow input to standard output. It reads the message body from `/inputs/body.json`, which [`octoba work`](work.md#input) writes before the command runs.

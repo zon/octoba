@@ -97,6 +97,27 @@ func (s *OctobaConfigStore) Get(ctx context.Context, namespace, name string) (*O
 	return octobaConfigFromUnstructured(object)
 }
 
+// List returns every OctobaConfig in a namespace.
+func (s *OctobaConfigStore) List(ctx context.Context, namespace string) ([]*OctobaConfig, error) {
+	if s.Dynamic == nil {
+		return nil, fmt.Errorf("list OctobaConfigs in namespace %q: dynamic client is nil", namespace)
+	}
+	list, err := s.Dynamic.Resource(octobaConfigResource).Namespace(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list OctobaConfigs in namespace %q: %w", namespace, err)
+	}
+
+	configs := make([]*OctobaConfig, 0, len(list.Items))
+	for index := range list.Items {
+		cfg, err := octobaConfigFromUnstructured(&list.Items[index])
+		if err != nil {
+			return nil, err
+		}
+		configs = append(configs, cfg)
+	}
+	return configs, nil
+}
+
 // Apply server-side applies an OctobaConfig and returns the stored resource.
 func (s *OctobaConfigStore) Apply(ctx context.Context, cfg *OctobaConfig) (*OctobaConfig, error) {
 	if cfg == nil {
