@@ -4,11 +4,50 @@ image: ghcr.io/zon/go-dev:1.0.12
 
 model: deepseek/deepseek-flash#high
 
+schemas:
+  outdated-dependency:
+    type: object
+    required: [name, version, newest, type, direct, sources]
+    properties:
+      name: {type: string}
+      version: {type: string}
+      newest: {type: string}
+      type: {type: string}
+      direct: {const: true}
+      sources:
+        type: array
+        items: {type: string}
+  outdated-dependencies:
+    type: array
+    items:
+      type: object
+      required: [name, version, newest, type, direct, sources]
+      properties:
+        name: {type: string}
+        version: {type: string}
+        newest: {type: string}
+        type: {type: string}
+        direct: {const: true}
+        sources:
+          type: array
+          items: {type: string}
+
 repos:
   - uri: https://github.com/zon/octoba
     workingDir: true
 
 triggers:
   github.zon/octoba.push:
-    mutex: update
-    prompt: Use the update-dependency skill. Check out the dev branch and open the pull request against dev.
+    name: find-outdated-dependencies
+    mutex: git-push
+    out:
+      - subject: dependencies.outdated
+        schema: outdated-dependencies
+        fanout: true
+    prompt: Use the find-outdated-dependencies skill. Publish the direct outdated dependencies with `octoba publish dependencies.outdated`.
+
+  dependencies.outdated:
+    name: update-dependency
+    input:
+      schema: outdated-dependency
+    prompt: Use the update-dependency skill to update the input dependency. Check out the dev branch and open the pull request against dev.
