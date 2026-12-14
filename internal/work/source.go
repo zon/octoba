@@ -97,7 +97,7 @@ func FetchSource(ctx context.Context, jetstream JetStream, args Args) (Source, e
 
 	message, err := jetstream.GetMsg(args.Stream, args.Sequence, nats.Context(ctx))
 	if err != nil {
-		return source, inputFailure("fetch message %d from stream %q: %w", args.Sequence, args.Stream, err)
+		return source, sourceFailure(err, "fetch message %d from stream %q", args.Sequence, args.Stream)
 	}
 	if message == nil {
 		return source, inputFailure("fetch message %d from stream %q: message not found", args.Sequence, args.Stream)
@@ -108,7 +108,7 @@ func FetchSource(ctx context.Context, jetstream JetStream, args Args) (Source, e
 
 	info, err := jetstream.StreamInfo(args.Stream, nats.Context(ctx))
 	if err != nil {
-		return source, inputFailure("read stream %q: %w", args.Stream, err)
+		return source, sourceFailure(err, "read stream %q", args.Stream)
 	}
 	if info == nil {
 		return source, inputFailure("read stream %q: no stream info", args.Stream)
@@ -116,6 +116,48 @@ func FetchSource(ctx context.Context, jetstream JetStream, args Args) (Source, e
 
 	source.Created = info.Created
 	return source, nil
+}
+
+func sourceFailure(err error, format string, values ...any) error {
+	values = append(values, err)
+	if natsUnavailable(err) {
+		return fmt.Errorf(format+" over NATS: %w", values...)
+	}
+	return inputFailure(format+": %w", values...)
+}
+
+func natsUnavailable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	for _, target := range []error{
+		nats.ErrConnectionClosed,
+		nats.ErrConnectionDraining,
+		nats.ErrConnectionReconnecting,
+		nats.ErrDisconnected,
+		nats.ErrTimeout,
+		nats.ErrNoResponders,
+		nats.ErrNoServers,
+		nats.ErrReconnectBufExceeded,
+		nats.ErrStaleConnection,
+		nats.ErrAuthorization,
+		nats.ErrAuthExpired,
+		nats.ErrAuthRevoked,
+		nats.ErrPermissionViolation,
+		nats.ErrNoStreamResponse,
+		nats.ErrFetchDisconnected,
+		nats.ErrJetStreamNotEnabled,
+		nats.ErrJetStreamNotEnabledForAccount,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	var apiError *nats.APIError
+	return errors.As(err, &apiError) && apiError.Code >= 500
 }
 
 func sourceHeaders(headers nats.Header) nats.Header {

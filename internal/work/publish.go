@@ -13,7 +13,7 @@ import (
 
 func publishOutput(ctx context.Context, publisher MessagePublisher, plan *Plan, output Output) error {
 	if publisher == nil {
-		return fmt.Errorf("publish output %q: publisher is nil", output.Subject)
+		return fmt.Errorf("publish output %q over NATS: publisher is nil", output.Subject)
 	}
 
 	message := &nats.Msg{
@@ -24,7 +24,7 @@ func publishOutput(ctx context.Context, publisher MessagePublisher, plan *Plan, 
 		Data: output.Data,
 	}
 	if _, err := publisher.PublishMsg(message, nats.Context(ctx)); err != nil {
-		return fmt.Errorf("publish output %q: %w", output.Subject, err)
+		return fmt.Errorf("publish output %q over NATS: %w", output.Subject, err)
 	}
 	return nil
 }

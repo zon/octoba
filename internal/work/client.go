@@ -45,8 +45,8 @@ func ConnectWhenReady(ctx context.Context, settings Settings, secret *corev1.Sec
 
 	return &Client{
 		conn:      conn,
-		JetStream: natsJetStream{context: jetstream},
-		Publisher: natsJetStream{context: jetstream},
+		JetStream: natsJetStream{conn: conn, context: jetstream},
+		Publisher: natsJetStream{conn: conn, context: jetstream},
 	}, nil
 }
 
@@ -59,17 +59,41 @@ func (c *Client) Close() {
 }
 
 type natsJetStream struct {
+	conn    *nats.Conn
 	context nats.JetStreamContext
 }
 
+func (j natsJetStream) connectionError() error {
+	if j.conn == nil || j.conn.IsConnected() {
+		return nil
+	}
+	if j.conn.IsClosed() {
+		err := j.conn.LastError()
+		if err == nil {
+			err = nats.ErrConnectionClosed
+		}
+		return fmt.Errorf("NATS connection is closed: %w", err)
+	}
+	return fmt.Errorf("NATS connection is not ready: %w", nats.ErrDisconnected)
+}
+
 func (j natsJetStream) GetMsg(stream string, sequence uint64, options ...nats.JSOpt) (*nats.RawStreamMsg, error) {
+	if err := j.connectionError(); err != nil {
+		return nil, err
+	}
 	return j.context.GetMsg(stream, sequence, options...)
 }
 
 func (j natsJetStream) StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error) {
+	if err := j.connectionError(); err != nil {
+		return nil, err
+	}
 	return j.context.StreamInfo(name, options...)
 }
 
 func (j natsJetStream) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error) {
+	if err := j.connectionError(); err != nil {
+		return nil, err
+	}
 	return j.context.PublishMsg(message, options...)
 }

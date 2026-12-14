@@ -8,12 +8,35 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	corev1 "k8s.io/api/core/v1"
 )
 
 func TestRuntimeDefaultsConnectTimeoutToOneMinute(t *testing.T) {
 	if got := (Runtime{}).withDefaults().ConnectTimeout; got != time.Minute {
 		t.Errorf("default connect timeout = %s, want 1 minute", got)
+	}
+}
+
+func TestNATSJetStreamRejectsDisconnectedConnection(t *testing.T) {
+	stream := natsJetStream{conn: &nats.Conn{}}
+
+	_, err := stream.GetMsg("octoba", 42)
+	if !errors.Is(err, nats.ErrDisconnected) {
+		t.Errorf("GetMsg() error = %v, want a disconnected NATS failure", err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "NATS") {
+		t.Errorf("GetMsg() error = %v, want it to name NATS", err)
+	}
+
+	_, err = stream.StreamInfo("octoba")
+	if !errors.Is(err, nats.ErrDisconnected) {
+		t.Errorf("StreamInfo() error = %v, want a disconnected NATS failure", err)
+	}
+
+	_, err = stream.PublishMsg(&nats.Msg{Subject: "review.created"})
+	if !errors.Is(err, nats.ErrDisconnected) {
+		t.Errorf("PublishMsg() error = %v, want a disconnected NATS failure", err)
 	}
 }
 

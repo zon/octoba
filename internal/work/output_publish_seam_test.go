@@ -98,13 +98,13 @@ func TestExecuteRejectsOversizedOutput(t *testing.T) {
 	}
 }
 
-func TestExecutePublishFailureKeepsPublishedOutputs(t *testing.T) {
+func TestExecutePublishOutageKeepsPublishedOutputs(t *testing.T) {
 	first := config.Output{Subject: "review.created"}
 	second := config.Output{Subject: "review.updated"}
 	files := newFakeFilesystem()
 	files.files[first.FilePath()] = []byte(`{"review":"created"}`)
 	files.files[second.FilePath()] = []byte(`{"review":"updated"}`)
-	publisher := &fakePublisher{errAt: 2}
+	publisher := &fakePublisher{errAt: 2, errAtErr: nats.ErrConnectionClosed}
 	plan := &Plan{
 		Config: Config{
 			Command: []string{"run"},
@@ -123,6 +123,15 @@ func TestExecutePublishFailureKeepsPublishedOutputs(t *testing.T) {
 	if code := ExitCode(err); code != 1 {
 		t.Errorf("ExitCode() = %d, want 1", code)
 	}
+	if InputExitCode(err) {
+		t.Error("publish outage was reported as an input failure")
+	}
+	if !errors.Is(err, nats.ErrConnectionClosed) {
+		t.Errorf("error = %v, want the NATS failure", err)
+	}
+	if !strings.Contains(err.Error(), "NATS") {
+		t.Errorf("error = %q, want it to name NATS", err)
+	}
 	if len(publisher.messages) != 1 {
 		t.Fatalf("stored %d outputs, want the first published output to stay", len(publisher.messages))
 	}
@@ -131,6 +140,49 @@ func TestExecutePublishFailureKeepsPublishedOutputs(t *testing.T) {
 	}
 	if len(plan.Outputs) != 1 || plan.Outputs[0].Subject != first.Subject {
 		t.Errorf("outputs = %#v, want only the published output", plan.Outputs)
+	}
+}
+
+func TestExecuteRetryPublishesOnlyMissingOutputs(t *testing.T) {
+	first := config.Output{Subject: "review.created"}
+	second := config.Output{Subject: "review.updated"}
+	files := newFakeFilesystem()
+	files.files[first.FilePath()] = []byte(`{"review":"created"}`)
+	files.files[second.FilePath()] = []byte(`{"review":"updated"}`)
+	publisher := &fakePublisher{errAt: 2, errAtErr: nats.ErrConnectionClosed}
+	plan := &Plan{
+		Config: Config{
+			Command: []string{"run"},
+			Out:     []config.Output{first, second},
+		},
+	}
+	executor := &Executor{
+		Filesystem: files,
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}
+
+	if err := executor.Execute(context.Background(), plan); err == nil {
+		t.Fatal("Execute() first attempt error = nil, want a publish failure")
+	}
+	if len(publisher.messages) != 1 || publisher.messages[0].Subject != first.Subject {
+		t.Fatalf("stored after the outage = %#v, want only %q", publisher.messages, first.Subject)
+	}
+
+	publisher.errAt = 0
+	if err := executor.Execute(context.Background(), plan); err != nil {
+		t.Fatalf("Execute() retry error = %v", err)
+	}
+	if len(publisher.messages) != 2 {
+		t.Fatalf("stored after the retry = %d, want the first and the missing output", len(publisher.messages))
+	}
+	if publisher.messages[0].Subject != first.Subject || publisher.messages[1].Subject != second.Subject {
+		t.Errorf("stored subjects = %q, %q, want %q, %q",
+			publisher.messages[0].Subject,
+			publisher.messages[1].Subject,
+			first.Subject,
+			second.Subject,
+		)
 	}
 }
 
@@ -191,6 +243,7 @@ type fakePublisher struct {
 	mu         sync.Mutex
 	err        error
 	errAt      int
+	errAtErr   error
 	publishes  int
 	messages   []*nats.Msg
 	messageIDs map[string]struct{}
@@ -205,6 +258,9 @@ func (p *fakePublisher) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*
 		return nil, p.err
 	}
 	if p.errAt != 0 && p.publishes == p.errAt {
+		if p.errAtErr != nil {
+			return nil, p.errAtErr
+		}
 		return nil, errors.New("publish failed")
 	}
 	if p.messageIDs == nil {
