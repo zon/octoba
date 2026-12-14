@@ -231,7 +231,7 @@ model: string            # overrides the root model
 deadLetter: <subject | <dead-letter> | null> # overrides the default
 secrets: [<secret>]      # adds to or overrides the top-level mounts
 ttl: string              # overrides the cluster workflow TTL
-mutex: string            # serializes workflows that share this name
+mutex: string | boolean  # serializes workflows; true uses the workflow name
 prompt: string           # OpenCode message. Required when command is absent
 command: [string]        # workflow command. Required when prompt is absent
 args: [string]           # command args. Mutually exclusive with prompt
@@ -247,7 +247,7 @@ The default for a trigger is the normalized `<repository identifier>-<subject pa
 
 `ttl` sets how long Octoba keeps a finished Workflow. It uses a duration, for example `72h`. It defaults to `limits.workflowTTL` in the [cluster config](cluster-config.md#limits). See [Argo Workflows](argo.md#workflows).
 
-`mutex` serializes Workflows that use the same value in the same namespace. Argo runs one of them at a time and queues the rest in creation order. It must be a DNS label and cannot use input mapping. Without it, the Workflow has no mutex.
+`mutex` serializes Workflows that use the same value in the same namespace. Argo runs one of them at a time and queues the rest in creation order. Set it to a DNS label to share that name, or `true` to use the workflow's configured name. The configured name is the explicit workflow `name` when set, otherwise the default workflow name without the repository identifier prefix. Set it to `false` or omit it for no mutex. A string value must be a DNS label and cannot use input mapping.
 
 Octoba errors if two workflows produce the same name. That includes a trigger and a schedule, and two short defaults that collide. Set an explicit `name` on one workflow.
 

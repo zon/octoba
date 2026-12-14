@@ -14,7 +14,7 @@ import (
 // PublishCmd posts a Workflow that publishes a message to a trigger subject.
 type PublishCmd struct {
 	Subject   string `arg:"" help:"Literal NATS subject."`
-	File      string `arg:"" optional:"" help:"Message file, or standard input when absent or -."`
+	File      string `arg:"" optional:"" help:"Message file, or standard input when -. Defaults to an empty payload."`
 	Namespace string `short:"n" help:"Namespace holding the OctobaConfig. Defaults to the local config namespace."`
 }
 

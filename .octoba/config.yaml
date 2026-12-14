@@ -37,9 +37,8 @@ repos:
     workingDir: true
 
 triggers:
-  github.zon/octoba.push:
-    name: find-outdated-dependencies
-    mutex: git-push
+  dependencies.update:
+    mutex: true
     out:
       - subject: dependencies.outdated
         schema: outdated-dependencies
@@ -47,7 +46,6 @@ triggers:
     prompt: Use the find-outdated-dependencies skill. Publish the direct outdated dependencies with `octoba output dependencies.outdated`.
 
   dependencies.outdated:
-    name: update-dependency
     input:
       schema: outdated-dependency
     prompt: Use the update-dependency skill to update the input dependency. Check out the dev branch and open the pull request against dev.

@@ -145,7 +145,7 @@ The workflow command calls it directly, for example `octoba output orders.done r
 
 ## `octoba publish <subject> [<file>]`
 
-Posts an Argo Workflow in the target namespace that publishes one message to `<subject>` through the workflow output path. It reads `<file>`, or standard input when `<file>` is absent or `-`. It does not connect to NATS.
+Posts an Argo Workflow in the target namespace that publishes one message to `<subject>` through the workflow output path. It reads `<file>`, or standard input when `<file>` is `-`. It uses an empty payload when `<file>` is absent. It does not connect to NATS.
 
 It reads the `OctobaConfig` resources in the target namespace, which comes from `--namespace`, or from `namespace` in [`.octoba/config.yaml`](config.md) when the flag is absent. It matches `<subject>` against trigger subject patterns. The subject must be a literal NATS subject.
 

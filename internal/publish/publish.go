@@ -231,19 +231,22 @@ func checkPayloadLimit(subject string, source string, data []byte, cluster *appl
 }
 
 func readInput(args Args, runtime Runtime) ([]byte, string, error) {
-	if args.File == "" || args.File == "-" {
+	switch args.File {
+	case "":
+		return nil, "empty payload", nil
+	case "-":
 		data, err := io.ReadAll(runtime.Stdin)
 		if err != nil {
 			return nil, standardInput, fmt.Errorf("read %s: %w", standardInput, err)
 		}
 		return data, standardInput, nil
+	default:
+		data, err := runtime.Filesystem.ReadFile(args.File)
+		if err != nil {
+			return nil, args.File, fmt.Errorf("read file %q: %w", args.File, err)
+		}
+		return data, fmt.Sprintf("file %q", args.File), nil
 	}
-
-	data, err := runtime.Filesystem.ReadFile(args.File)
-	if err != nil {
-		return nil, args.File, fmt.Errorf("read file %q: %w", args.File, err)
-	}
-	return data, fmt.Sprintf("file %q", args.File), nil
 }
 
 func workflowImage(subject string, match matchedTrigger) (string, error) {

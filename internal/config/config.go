@@ -12,7 +12,6 @@ import (
 
 	"github.com/zon/octoba/internal/subjects"
 	"go.yaml.in/yaml/v4"
-	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // DefaultOctobaNamespace is used when a config file does not set octobaNamespace.
@@ -114,7 +113,9 @@ type Workflow struct {
 	promptSet     bool
 	subjectsSet   bool
 	inputSet      bool
+	mutexFromName bool
 	explicitName  string
+	configName    string
 	nameResolved  bool
 }
 
@@ -402,20 +403,6 @@ func workflowTTLValue(value string, clusterTTL time.Duration) (time.Duration, er
 	return ttl, nil
 }
 
-func validateWorkflowMutex(mutex *string, file, field string) error {
-	if mutex == nil {
-		return nil
-	}
-	if errs := validation.IsDNS1123Label(*mutex); len(errs) > 0 {
-		return &Error{
-			File:    file,
-			Field:   field,
-			Message: fmt.Sprintf("invalid mutex name %q: %s", *mutex, errs[0]),
-		}
-	}
-	return nil
-}
-
 // ResolveNames sets every trigger and schedule name from an explicit name or
 // the repository identifier, then checks that the names are unique.
 func (c *Config) ResolveNames(identifier string) error {
@@ -438,6 +425,7 @@ func (c *Config) resolveWorkflowNames(identifier string) error {
 			return err
 		}
 		workflow.Name = name
+		workflow.resolveMutex()
 	}
 	for _, expression := range scheduleExpressions(c.Schedule) {
 		workflow := c.Schedule[expression]
@@ -451,6 +439,7 @@ func (c *Config) resolveWorkflowNames(identifier string) error {
 			return err
 		}
 		workflow.Name = name
+		workflow.resolveMutex()
 	}
 	return nil
 }
@@ -458,7 +447,12 @@ func (c *Config) resolveWorkflowNames(identifier string) error {
 func (c *Config) workflowName(identifier, pattern string, workflow *Workflow) (string, error) {
 	explicit := workflow.takeExplicitName()
 	if explicit != "" {
-		return explicitWorkflowName(c.File, pattern, explicit)
+		name, err := explicitWorkflowName(c.File, pattern, explicit)
+		if err != nil {
+			return "", err
+		}
+		workflow.configName = name
+		return name, nil
 	}
 
 	raw := identifier + ":" + pattern
@@ -469,13 +463,19 @@ func (c *Config) workflowName(identifier, pattern string, workflow *Workflow) (s
 	if name == "" {
 		return "", workflowNameError(c.File, pattern, "workflow name is empty after normalization")
 	}
+	workflow.configName = configTriggerName(pattern)
 	return name, nil
 }
 
 func (c *Config) scheduleName(identifier, expression string, workflow *Workflow) (string, error) {
 	explicit := workflow.takeExplicitName()
 	if explicit != "" {
-		return explicitScheduleName(c.File, expression, explicit)
+		name, err := explicitScheduleName(c.File, expression, explicit)
+		if err != nil {
+			return "", err
+		}
+		workflow.configName = name
+		return name, nil
 	}
 
 	raw := identifier + ":schedule:" + expression
@@ -487,7 +487,24 @@ func (c *Config) scheduleName(identifier, expression string, workflow *Workflow)
 	if name == "" {
 		return "", scheduleNameError(c.File, expression, "workflow name is empty after normalization")
 	}
+	workflow.configName = configScheduleName(expression)
 	return name, nil
+}
+
+func configTriggerName(pattern string) string {
+	name := normalizeWorkflowName(pattern)
+	if len(name) > maxWorkflowNameLength {
+		name = truncateWorkflowName(name, pattern)
+	}
+	return name
+}
+
+func configScheduleName(expression string) string {
+	name := strings.Trim("schedule-"+normalizeWorkflowName(expression), "-")
+	if len(name) > maxScheduleNameLength {
+		name = truncateScheduleName(name, "schedule:"+expression)
+	}
+	return name
 }
 
 func (w *Workflow) takeExplicitName() string {

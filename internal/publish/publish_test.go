@@ -184,7 +184,7 @@ func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
 	cfg := testPublishConfig(publishTrigger("orders-created", "orders.*"))
 	client, dynamicClient := newPublishClients(t, cfg)
 
-	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+	err := Run(Args{Namespace: "orders", Subject: "orders.created", File: "-"}, Runtime{
 		Client:  client,
 		Dynamic: dynamicClient,
 		Stdin:   strings.NewReader(`{"order":123}`),
@@ -234,14 +234,14 @@ func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
 	}
 }
 
-func TestRunAllowsEmptyPayloadWithoutInput(t *testing.T) {
+func TestRunOmitsPayloadWhenFileIsAbsent(t *testing.T) {
 	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
 	client, dynamicClient := newPublishClients(t, cfg)
 
 	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
 		Client:  client,
 		Dynamic: dynamicClient,
-		Stdin:   strings.NewReader(""),
+		Stdin:   strings.NewReader(`{"order":123}`),
 	})
 	if err != nil {
 		t.Fatalf("Run() error = %v", err)
@@ -314,7 +314,6 @@ func TestRunRejectsEmptyPayloadWhenInputRequired(t *testing.T) {
 	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
 		Client:  client,
 		Dynamic: dynamicClient,
-		Stdin:   strings.NewReader(""),
 	})
 	if err == nil {
 		t.Fatal("Run() error = nil, want a required input failure")
@@ -363,7 +362,7 @@ func TestRunRejectsPayloadAboveLimit(t *testing.T) {
 	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
 	client, dynamicClient := newPublishClients(t, cfg)
 
-	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+	err := Run(Args{Namespace: "orders", Subject: "orders.created", File: "-"}, Runtime{
 		Client:  client,
 		Dynamic: dynamicClient,
 		Stdin:   strings.NewReader(strings.Repeat("x", 2*1024*1024)),

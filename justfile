@@ -38,6 +38,10 @@ test-all: test-integration test-e2e
 install:
     go install ./cmd/octoba
 
+# Trigger the dependency update workflow.
+update:
+    octoba publish dependencies.update
+
 # Promote the dev release to prod by fast-forwarding main to dev. The push to main publishes the prod release.
 release:
     #!/usr/bin/env bash

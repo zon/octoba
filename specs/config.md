@@ -530,7 +530,7 @@ A schema MAY be unused. See [Schema Documents](schema.md#requirement-schema-docu
 
 ### Requirement: Workflow Mutex
 
-A workflow MAY set `mutex` to a DNS label. It MUST NOT use input mapping. Without `mutex`, the workflow MUST have no mutex.
+A workflow MAY set `mutex` to a DNS label or a boolean. A string value MUST NOT use input mapping. When `mutex` is `true`, the workflow MUST use its configured workflow name as the mutex. The configured name is the explicit workflow `name` when set, otherwise the default workflow name without the repository identifier prefix. When `mutex` is `false` or absent, the workflow MUST have no mutex.
 
 Workflows that use the same mutex in one namespace MUST run one at a time. See [Argo Synchronization](https://argo-workflows.readthedocs.io/en/latest/synchronization/).
 
@@ -539,6 +539,24 @@ Workflows that use the same mutex in one namespace MUST run one at a time. See [
 - GIVEN a workflow with `mutex: orders-deploy`
 - WHEN the config is validated
 - THEN the workflow uses the mutex `orders-deploy`
+
+#### Scenario: Boolean mutex uses the configured workflow name
+
+- GIVEN a workflow with `name: find-outdated-dependencies` and `mutex: true`
+- WHEN the config is validated
+- THEN the workflow uses the mutex `find-outdated-dependencies`
+
+#### Scenario: Boolean mutex uses the default config name without the repository prefix
+
+- GIVEN a trigger for `orders.created` without an explicit name and with `mutex: true`
+- WHEN the config is validated
+- THEN the workflow uses the mutex `orders-created`
+
+#### Scenario: Boolean false has no mutex
+
+- GIVEN a workflow with `mutex: false`
+- WHEN the config is validated
+- THEN the workflow has no mutex
 
 #### Scenario: No mutex
 

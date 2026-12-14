@@ -8,7 +8,7 @@ Post a Workflow that publishes one message to a trigger subject. See [Commands D
 
 ### Requirement: Publish Command
 
-`octoba publish <subject> [<file>]` SHALL read `<file>`, or standard input when `<file>` is absent or `-`. It SHALL require `<subject>` to be a literal NATS subject with no wildcard and no empty token.
+`octoba publish <subject> [<file>]` SHALL read `<file>`, or standard input when `<file>` is `-`. It SHALL use an empty payload when `<file>` is absent. It SHALL require `<subject>` to be a literal NATS subject with no wildcard and no empty token.
 
 It SHALL read the `OctobaConfig` resources in the target namespace. The target namespace SHALL come from `--namespace`, or from the `namespace` in `.octoba/config.yaml` when `--namespace` is absent. It MUST match `<subject>` against the trigger subject patterns of those resources.
 
@@ -31,15 +31,16 @@ The command SHALL NOT connect to NATS. It SHALL exit 0 when it creates the Workf
 #### Scenario: Standard input supplies the message
 
 - GIVEN a trigger for `orders.created` and no input
-- WHEN the user runs `jq -n '{id: 1}' | octoba publish orders.created --namespace orders`
+- WHEN the user runs `jq -n '{id: 1}' | octoba publish orders.created - --namespace orders`
 - THEN the Workflow publishes the standard input to `orders.created`
 - AND the command exits with code 0
 
-#### Scenario: Empty payload without required input
+#### Scenario: Omitted file uses an empty payload
 
 - GIVEN a trigger for `orders.created` and no input
-- WHEN the user runs `octoba publish orders.created --namespace orders` with an empty payload
+- WHEN the user runs `octoba publish orders.created --namespace orders` without a file
 - THEN the Workflow publishes an empty message to `orders.created`
+- AND it does not read standard input
 - AND the command exits with code 0
 
 #### Scenario: Trigger input schema fails before the Workflow
