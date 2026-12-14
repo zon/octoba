@@ -197,6 +197,8 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 		Command:    command,
 		Args:       args,
 		Repos:      cfg.Spec.Repos,
+		Input:      workflow.Input,
+		Schemas:    workflowSchemas(cfg, workflow),
 		Out:        workflow.Out,
 		DeadLetter: workflow.DeadLetter,
 		Attempts:   attempts,
@@ -213,6 +215,29 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 		},
 		Data: map[string]string{apply.WorkConfigMapKey: string(data)},
 	}
+}
+
+func workflowSchemas(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) map[string]map[string]any {
+	names := make(map[string]struct{})
+	if workflow.Input != nil && workflow.Input.Schema != "" {
+		names[workflow.Input.Schema] = struct{}{}
+	}
+	for _, output := range workflow.Out {
+		if output.Schema != "" {
+			names[output.Schema] = struct{}{}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+
+	schemas := make(map[string]map[string]any, len(names))
+	for name := range names {
+		if document, ok := cfg.Spec.Schemas[name]; ok {
+			schemas[name] = document
+		}
+	}
+	return schemas
 }
 
 func renderCronWorkflow(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) *apply.CronWorkflow {

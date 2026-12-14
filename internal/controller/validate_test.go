@@ -561,6 +561,47 @@ func TestReconcileReportsInvalidRenderedResourceSize(t *testing.T) {
 	}
 }
 
+func TestReconcileReportsOversizedSchemas(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"unused": {"type": "object", "description": strings.Repeat("a", maxResourceBytes)},
+	}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want an oversized schema map")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "spec.schemas")
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
+func TestReconcileReportsOversizedWorkConfigMapFromSchema(t *testing.T) {
+	cfg := testConfig()
+	size := maxResourceBytes * 3 / 5
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"order": {"type": "object", "description": strings.Repeat("a", size)},
+	}
+	cfg.Spec.Triggers[1].Input = &config.Input{Schema: "order"}
+	cfg.Spec.Triggers[1].Args = []string{strings.Repeat("b", size)}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want an oversized work ConfigMap")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "orders-manual-work", "ConfigMap")
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
 func TestReconcileReportsNameConflictBeforeChanges(t *testing.T) {
 	cfg := testConfig()
 	existing := &apply.WorkflowTemplate{

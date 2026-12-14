@@ -517,7 +517,12 @@ func requiredSecret(
 	return nil, fmt.Errorf("get Secret %q in namespace %q: %w", name, namespace, err)
 }
 
-func validateResourceSizes(rendered *Resources) error {
+func validateResourceSizes(cfg *apply.OctobaConfig, rendered *Resources) error {
+	if cfg != nil {
+		if err := validateSchemaSize(cfg); err != nil {
+			return err
+		}
+	}
 	if rendered == nil {
 		return nil
 	}
@@ -532,6 +537,30 @@ func validateResourceSizes(rendered *Resources) error {
 		}
 	}
 	return nil
+}
+
+func validateSchemaSize(cfg *apply.OctobaConfig) error {
+	data, err := json.Marshal(cfg.Spec.Schemas)
+	if err != nil {
+		return conditionError(
+			ReasonInvalid,
+			"spec.schemas in OctobaConfig %q in namespace %q: encode: %v",
+			cfg.Name,
+			cfg.Namespace,
+			err,
+		)
+	}
+	if len(data) <= maxResourceBytes {
+		return nil
+	}
+	return conditionError(
+		ReasonInvalid,
+		"spec.schemas in OctobaConfig %q in namespace %q is %d bytes, above the %d byte limit",
+		cfg.Name,
+		cfg.Namespace,
+		len(data),
+		maxResourceBytes,
+	)
 }
 
 func validateResourceSize(namespace, kind, name string, object interface{}) error {
