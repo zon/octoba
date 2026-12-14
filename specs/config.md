@@ -716,7 +716,9 @@ Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`,
 
 ### Requirement: Outputs
 
-The workflow `out` list MUST hold strings or output objects. A string is the output subject. An output object MUST set `subject` and MAY set `env`, `file`, `default`, and `schema`. Each output publishes UTF-8 JSON to its subject. A `schema` MUST name a [schema](#requirement-schemas).
+The workflow `out` list MUST hold strings or output objects. A string is the output subject. An output object MUST set `subject` and MAY set `env`, `file`, `default`, `schema`, and `fanout`. Each output publishes UTF-8 JSON to its subject. A `schema` MUST name a [schema](#requirement-schemas).
+
+When `fanout` is true, the output body MUST be a JSON array. A named schema MUST allow arrays. A schema type that conflicts with an array MUST be an error.
 
 Without an override, each output derives two names from its subject:
 
@@ -749,6 +751,18 @@ The command MUST validate all workflow outputs together. If any output is invali
 - AND a schema named `review`
 - WHEN the config is validated
 - THEN the output accepts the schema
+
+#### Scenario: Fanout output schema
+
+- GIVEN a fanout output with a schema that allows arrays
+- WHEN the config is validated
+- THEN the output accepts the schema
+
+#### Scenario: Fanout output conflicting schema
+
+- GIVEN a fanout output with a schema whose type is `object`
+- WHEN the config is validated
+- THEN the command reports an error naming the output and schema
 
 #### Scenario: Missing output schema name
 

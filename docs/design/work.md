@@ -50,9 +50,11 @@ The step fails on a clone failure, a command failure, a missing or invalid outpu
 
 After the command succeeds, `octoba work` reads each output file. It uses the output default when the file is missing. It ignores an empty output. Without a default, a missing output fails the step. It validates each output as JSON, checks it fits `limits.natsPayload`, and checks it matches the output [schema](schema.md#output) when the output names one. It publishes each output to its subject and waits for the stream to store it.
 
+When an output sets `fanout`, its body must be a JSON array. `octoba work` checks the array against the output schema and checks each item fits `limits.natsPayload`. It publishes one message for every item to the output subject and waits for the stream to store each message.
+
 A workflow command may call [`octoba publish`](commands.md#octoba-publish-subject-file) to write an output file. `octoba work` publishes it after the command succeeds like any other output.
 
-`octoba work` sets `Nats-Msg-Id` from the source message, target namespace, workflow name, and output subject. A retry within the stream duplicate window does not publish a second message for the same output. The stream keeps the first message for each source message, target namespace, workflow, and output subject.
+`octoba work` sets `Nats-Msg-Id` from the source message, target namespace, workflow name, and output subject. A retry within the stream duplicate window does not publish a second message for the same output. The stream keeps the first message for each source message, target namespace, workflow, and output subject. A fanout output also includes the item index, so each item gets its own id.
 
 In a schedule step, `octoba work` sets `Nats-Msg-Id` from the run name, target namespace, workflow name, and output subject. A retry within one run does not publish a second output. A later run publishes again.
 

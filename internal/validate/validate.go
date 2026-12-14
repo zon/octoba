@@ -99,7 +99,11 @@ func Check(args Args, runtime Runtime) (Checked, error) {
 	if err != nil {
 		return Checked{}, err
 	}
-	if err := ValidatePayload(source, data, limit); err != nil {
+	if output.Fanout {
+		if err := validateFanoutPayload(output, source, data, limit); err != nil {
+			return Checked{}, err
+		}
+	} else if err := ValidatePayload(source, data, limit); err != nil {
 		return Checked{}, err
 	}
 
@@ -108,6 +112,23 @@ func Check(args Args, runtime Runtime) (Checked, error) {
 		return Checked{}, err
 	}
 	return Checked{Output: output, Data: data}, nil
+}
+
+func validateFanoutPayload(output config.Output, source string, data []byte, limit int64) error {
+	if err := ValidatePayload(source, data, 0); err != nil {
+		return err
+	}
+	items, err := work.SplitFanout(data)
+	if err != nil {
+		return fmt.Errorf("%s: output subject %q: %w", source, output.Subject, err)
+	}
+	for index, item := range items {
+		itemSource := fmt.Sprintf("%s item %d", source, index)
+		if err := ValidatePayload(itemSource, item, limit); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // ValidateSubject reports whether subject is a literal NATS subject.

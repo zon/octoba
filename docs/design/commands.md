@@ -127,7 +127,7 @@ Checks one [output](config.md#output) before a workflow writes it. It reads `<fi
 
 It reads the work ConfigMap at `/etc/octoba/work.yaml`. It requires `<subject>` to name one of the current workflow's outputs. Any other subject is an error.
 
-The subject must be a literal NATS subject. The content must be UTF-8 JSON and fit `limits.natsPayload`. When the output names a [schema](schema.md#output), the content must match it.
+The subject must be a literal NATS subject. The content must be UTF-8 JSON and fit `limits.natsPayload`. When the output sets `fanout`, the content must be a JSON array and each item must fit the limit. When the output names a [schema](schema.md#output), the content must match it.
 
 It exits 0 when every check passes. It exits 1 on a check failure, a missing file, or an unexpected subject.
 

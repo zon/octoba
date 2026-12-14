@@ -162,6 +162,8 @@ spec:
                               type: string
                             schema:
                               type: string
+                            fanout:
+                              type: boolean
                       secrets:
                         type: array
                         items:
@@ -245,6 +247,8 @@ spec:
                               type: string
                             schema:
                               type: string
+                            fanout:
+                              type: boolean
                       secrets:
                         type: array
                         items:

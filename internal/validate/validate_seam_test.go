@@ -258,6 +258,60 @@ func TestRunRejectsSchemaMismatch(t *testing.T) {
 	}
 }
 
+func TestRunAcceptsFanoutArray(t *testing.T) {
+	configPath := writeValidateConfig(t, fanoutWorkConfig)
+	files := fakeFilesystem{files: map[string][]byte{
+		"orders.json": []byte(`[{"id":"123"},{"id":"456"}]`),
+	}}
+
+	err := Run(Args{Subject: "orders.created", File: "orders.json"}, Runtime{
+		ConfigPath: configPath,
+		Getenv:     emptyEnv,
+		Filesystem: files,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+}
+
+func TestRunRejectsNonArrayFanoutOutput(t *testing.T) {
+	configPath := writeValidateConfig(t, fanoutWorkConfig)
+	files := fakeFilesystem{files: map[string][]byte{
+		"orders.json": []byte(`{"id":"123"}`),
+	}}
+
+	err := Run(Args{Subject: "orders.created", File: "orders.json"}, Runtime{
+		ConfigPath: configPath,
+		Getenv:     emptyEnv,
+		Filesystem: files,
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a fanout array failure")
+	}
+	if !strings.Contains(err.Error(), "array") {
+		t.Errorf("error = %q, want it to mention an array", err)
+	}
+}
+
+func TestRunRejectsOversizedFanoutItem(t *testing.T) {
+	configPath := writeValidateConfig(t, fanoutWorkConfig)
+	files := fakeFilesystem{files: map[string][]byte{
+		"orders.json": []byte(`[{"id":"123"},{"id":"45678901234567890"}]`),
+	}}
+
+	err := Run(Args{Subject: "orders.created", File: "orders.json"}, Runtime{
+		ConfigPath: configPath,
+		Getenv:     mapEnv(map[string]string{bootstrap.EnvNATSMaxPayload: "20"}),
+		Filesystem: files,
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a payload failure")
+	}
+	if !strings.Contains(err.Error(), bootstrap.EnvNATSMaxPayload) {
+		t.Errorf("error = %q, want it to name %q", err, bootstrap.EnvNATSMaxPayload)
+	}
+}
+
 func TestRunRejectsMissingSchemaDocument(t *testing.T) {
 	configPath := writeValidateConfig(t, `
 command: [run]
@@ -283,6 +337,22 @@ out:
 		}
 	}
 }
+
+const fanoutWorkConfig = `
+command: [run]
+schemas:
+  order:
+    type: array
+    items:
+      type: object
+      required: [id]
+      properties:
+        id: {type: string}
+out:
+  - subject: orders.created
+    schema: order
+    fanout: true
+`
 
 const schemaWorkConfig = `
 command: [run]

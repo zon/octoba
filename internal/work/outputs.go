@@ -39,12 +39,33 @@ func readOutput(filesystem Filesystem, output config.Output) ([]byte, bool, erro
 	return data, true, nil
 }
 
-func validateOutput(output Output, payloadLimit int64) error {
+// SplitFanout returns each item of a fanout output body. The body must hold a
+// JSON array.
+func SplitFanout(data []byte) ([]json.RawMessage, error) {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || trimmed[0] != '[' {
+		return nil, fmt.Errorf("fanout output is not a JSON array")
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(trimmed, &items); err != nil {
+		return nil, fmt.Errorf("fanout output is not a JSON array: %w", err)
+	}
+	return items, nil
+}
+
+func validateOutputJSON(output Output) error {
 	if !utf8.Valid(output.Data) {
 		return fmt.Errorf("validate output %q: not valid UTF-8", output.Subject)
 	}
 	if !json.Valid(output.Data) {
 		return fmt.Errorf("validate output %q: not valid JSON", output.Subject)
+	}
+	return nil
+}
+
+func validateOutput(output Output, payloadLimit int64) error {
+	if err := validateOutputJSON(output); err != nil {
+		return err
 	}
 	if payloadLimit > 0 && int64(len(output.Data)) > payloadLimit {
 		return fmt.Errorf(
