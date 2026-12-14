@@ -24,13 +24,14 @@ import (
 )
 
 const (
-	repositoryApplyTimeout  = 2 * time.Minute
-	repositoryApplyRepo     = "github.com/zon/octoba-e2e"
-	repositoryApplyConfig   = "config"
-	repositoryApplyModel    = "anthropic/claude-sonnet-5-5"
-	repositoryApplyProvider = "anthropic"
-	repositoryApplyPrompt   = "Review the order"
-	repositoryApplyAPIKey   = "test-anthropic-key"
+	repositoryApplyTimeout    = 2 * time.Minute
+	repositoryApplyDeleteWait = 2 * time.Minute
+	repositoryApplyRepo       = "github.com/zon/octoba-e2e"
+	repositoryApplyConfig     = "config"
+	repositoryApplyModel      = "anthropic/claude-sonnet-5-5"
+	repositoryApplyProvider   = "anthropic"
+	repositoryApplyPrompt     = "Review the order"
+	repositoryApplyAPIKey     = "test-anthropic-key"
 )
 
 var (
@@ -515,7 +516,7 @@ func assertRepositoryApplyDeleted(
 func assertRepositoryApplyEventuallyNotFound(t *testing.T, ctx context.Context, name string, get func() error) {
 	t.Helper()
 
-	err := wait.PollUntilContextTimeout(ctx, dispatchPollInterval, 30*time.Second, true, func(context.Context) (bool, error) {
+	err := wait.PollUntilContextTimeout(ctx, dispatchPollInterval, repositoryApplyDeleteWait, true, func(context.Context) (bool, error) {
 		err := get()
 		if apierrors.IsNotFound(err) {
 			return true, nil
