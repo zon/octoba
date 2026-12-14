@@ -75,6 +75,27 @@ func (c *Config) resolveSchemas(root string) error {
 	return nil
 }
 
+func (c *Config) validateInputSchema(prefix string, workflow *Workflow) error {
+	if workflow.Input == nil {
+		return nil
+	}
+	return c.validateSchemaReference(prefix+".input.schema", workflow.Input.Schema)
+}
+
+func (c *Config) validateSchemaReference(field, name string) error {
+	if name == "" {
+		return nil
+	}
+	if _, ok := c.Schemas[name]; ok {
+		return nil
+	}
+	return &Error{
+		File:    c.File,
+		Field:   field,
+		Message: fmt.Sprintf("schema %q is not defined in schemas", name),
+	}
+}
+
 func (s *Schema) loadDocument() error {
 	data, err := os.ReadFile(s.File)
 	if err != nil {

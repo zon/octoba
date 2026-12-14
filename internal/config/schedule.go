@@ -34,6 +34,13 @@ func (c *Config) validateSchedule(expression string, workflow *Workflow, workflo
 			Message: "must not be set on a schedule",
 		}
 	}
+	if workflow.inputSet || workflow.Input != nil {
+		return &Error{
+			File:    c.File,
+			Field:   field + ".input",
+			Message: "must not be set on a schedule",
+		}
+	}
 
 	workflow.Repos = c.Repos
 	if err := c.validateWorkflowFields(field, workflow, workflowTTL); err != nil {

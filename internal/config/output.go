@@ -15,6 +15,7 @@ type Output struct {
 	Env     string `yaml:"env" json:"env,omitempty"`
 	File    string `yaml:"file" json:"file,omitempty"`
 	Default string `yaml:"default" json:"default,omitempty"`
+	Schema  string `yaml:"schema" json:"schema,omitempty"`
 
 	stringForm bool
 }
@@ -85,6 +86,9 @@ func (c *Config) validateOutputs(prefix string, workflow *Workflow, triggers []s
 
 		if output.Subject == "" {
 			return &Error{File: c.File, Field: subjectField, Message: "required"}
+		}
+		if err := c.validateSchemaReference(field(index, "schema"), output.Schema); err != nil {
+			return err
 		}
 
 		if output.Env == "" {
