@@ -38,7 +38,7 @@ For each `OctobaConfig`:
 3. Read the stream. Reset activation sequences when the stream creation time differs from `status.epoch`.
 4. Add missing subjects: trigger patterns, trigger outputs, trigger dead letters, schedule outputs, schedule dead letters, and webhook subjects.
 5. Render the WorkflowTemplates, work ConfigMaps, and CronWorkflows for every trigger and schedule.
-6. Create, update, or delete generated resources to match the spec. Stop and set `Ready=False` with `NameConflict` when a generated name belongs to another config.
+6. Create, update, or delete generated resources to match the spec. Stop and set `Ready=False` with `NameConflict` when a generated name belongs to another config. Apply WorkflowTemplates before CronWorkflows so Argo can validate each CronWorkflow when it first sees it, and delete CronWorkflows first. Argo does not retry a CronWorkflow that references a missing WorkflowTemplate until its resync.
 7. Write `status` with the epoch, activation sequences, registered subjects, consumer name, `resume`, `observedGeneration`, and conditions.
 8. Create or replace the consumer. Start or stop dispatch.
 9. Release the lease.
