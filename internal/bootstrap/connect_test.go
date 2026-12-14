@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
+	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	corev1 "k8s.io/api/core/v1"
 )
@@ -105,6 +107,101 @@ func TestConnectWithRetryReturnsPermanentError(t *testing.T) {
 	}
 	if logs != 0 {
 		t.Errorf("wait logs = %d, want none for a permanent failure", logs)
+	}
+}
+
+func TestGatewayAndControllerReconnectWithoutLimit(t *testing.T) {
+	cases := []struct {
+		name       string
+		clientName string
+	}{
+		{name: "gateway", clientName: "octoba-dispatcher"},
+		{name: "controller", clientName: "octoba-controller"},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server := startReconnectNATSServer(t, -1)
+			port := server.Addr().(*net.TCPAddr).Port
+			conn, _, err := ConnectJetStreamWhenReady(
+				context.Background(),
+				Connection{URL: server.ClientURL(), Secret: "nats"},
+				&corev1.Secret{},
+				testCase.clientName,
+				nil,
+			)
+			if err != nil {
+				t.Fatalf("ConnectJetStreamWhenReady() error = %v", err)
+			}
+			t.Cleanup(conn.Close)
+
+			shortenReconnectDelay(conn)
+			server.Shutdown()
+			waitForDisconnect(t, conn)
+
+			// Give the client longer than the default limit of 60 attempts to
+			// reconnect while NATS stays down.
+			time.Sleep(time.Second)
+			if conn.IsClosed() {
+				t.Fatal("connection closed because NATS stayed down")
+			}
+
+			server = startReconnectNATSServer(t, port)
+			t.Cleanup(server.Shutdown)
+			waitForConnection(t, conn)
+		})
+	}
+}
+
+func startReconnectNATSServer(t *testing.T, port int) *natsserver.Server {
+	t.Helper()
+
+	server, err := natsserver.NewServer(&natsserver.Options{
+		Host:      "127.0.0.1",
+		Port:      port,
+		JetStream: true,
+		StoreDir:  t.TempDir(),
+		NoLog:     true,
+		NoSigs:    true,
+	})
+	if err != nil {
+		t.Fatalf("create NATS server: %v", err)
+	}
+	go server.Start()
+	if !server.ReadyForConnections(10 * time.Second) {
+		server.Shutdown()
+		t.Fatal("NATS server did not become ready")
+	}
+	return server
+}
+
+func shortenReconnectDelay(conn *nats.Conn) {
+	conn.Opts.ReconnectWait = time.Millisecond
+	conn.Opts.ReconnectJitter = time.Millisecond
+	conn.Opts.ReconnectJitterTLS = time.Millisecond
+}
+
+func waitForDisconnect(t *testing.T, conn *nats.Conn) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for conn.IsConnected() {
+		if time.Now().After(deadline) {
+			t.Fatal("connection did not disconnect after NATS shut down")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func waitForConnection(t *testing.T, conn *nats.Conn) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for !conn.IsConnected() {
+		if time.Now().After(deadline) {
+			t.Fatal("connection did not reconnect after NATS returned")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

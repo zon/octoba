@@ -177,7 +177,11 @@ func logWait(logf func(string, ...any), format string, values ...any) {
 }
 
 func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]nats.Option, error) {
-	options := []nats.Option{nats.Name(name)}
+	options := []nats.Option{
+		nats.Name(name),
+		// Never give up reconnecting because NATS stays down.
+		nats.MaxReconnects(-1),
+	}
 
 	switch connection.Auth {
 	case AuthBasic:
