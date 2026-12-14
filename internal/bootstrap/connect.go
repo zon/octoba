@@ -71,8 +71,8 @@ func Connect(connection Connection, secret *corev1.Secret) (NATSClient, error) {
 }
 
 // ConnectJetStream opens a NATS connection and returns its JetStream context.
-func ConnectJetStream(connection Connection, secret *corev1.Secret, name string) (*nats.Conn, nats.JetStreamContext, error) {
-	options, err := natsOptions(connection, secret, name)
+func ConnectJetStream(connection Connection, secret *corev1.Secret, name string, extra ...nats.Option) (*nats.Conn, nats.JetStreamContext, error) {
+	options, err := natsOptions(connection, secret, name, extra...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("NATS Secret %q: %w", connection.Secret, err)
 	}
@@ -93,8 +93,9 @@ func ConnectJetStreamWhenReady(
 	secret *corev1.Secret,
 	name string,
 	logf func(string, ...any),
+	extra ...nats.Option,
 ) (*nats.Conn, nats.JetStreamContext, error) {
-	options, err := natsOptions(connection, secret, name)
+	options, err := natsOptions(connection, secret, name, extra...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("NATS Secret %q: %w", connection.Secret, err)
 	}
@@ -220,7 +221,7 @@ func connectionError(conn *nats.Conn, err error) error {
 	return err
 }
 
-func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]nats.Option, error) {
+func natsOptions(connection Connection, secret *corev1.Secret, name string, extra ...nats.Option) ([]nats.Option, error) {
 	options := []nats.Option{
 		nats.Name(name),
 		// Never give up reconnecting because NATS stays down.
@@ -255,7 +256,7 @@ func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]n
 		}
 		options = append(options, nats.Secure(config))
 	}
-	return options, nil
+	return append(options, extra...), nil
 }
 
 func credentialOption(data []byte) (nats.Option, error) {

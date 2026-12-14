@@ -71,7 +71,7 @@ For every name in `repoNamespaces`, it creates:
 | RoleBinding | `workflow` | Binds the workflow ClusterRole to the `default` ServiceAccount in the repo namespace |
 | Secret | `octoba-nats` | Holds a copy of the source NATS Secret |
 
-The `controller-configs` ClusterRole lets the controller read `OctobaConfig` resources and update their status in every namespace. Its ClusterRoleBinding lets one watch cover every repo namespace. The `controller` ClusterRole keeps the namespace-scoped permissions for workloads, ConfigMaps, Secrets, and RoleBindings.
+The `controller-configs` ClusterRole lets the controller read `OctobaConfig` resources, update their finalizers, and update their status in every namespace. Its ClusterRoleBinding lets one watch cover every repo namespace. The `controller` ClusterRole keeps the namespace-scoped permissions for workloads, ConfigMaps, Secrets, and RoleBindings.
 
 Helm labels these resources with `app.kubernetes.io/managed-by: Helm`. [`octoba apply`](commands.md#octoba-apply) and the controller manage only resources with `app.kubernetes.io/managed-by: Octoba`.
 

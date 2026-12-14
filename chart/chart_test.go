@@ -171,7 +171,7 @@ func TestRenderControllerResources(t *testing.T) {
 		{
 			APIGroups: []string{"octoba.io"},
 			Resources: []string{"octobaconfigs"},
-			Verbs:     []string{"get", "list", "watch"},
+			Verbs:     []string{"get", "list", "watch", "update"},
 		},
 		{
 			APIGroups: []string{"octoba.io"},

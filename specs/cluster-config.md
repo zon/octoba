@@ -146,6 +146,7 @@ The chart SHALL create the controller ServiceAccount, the `controller` ClusterRo
 The controller SHALL be allowed to:
 
 * get, list, and watch `OctobaConfig` in every namespace
+* update `OctobaConfig` finalizers in every namespace
 * update `OctobaConfig/status` in every namespace
 * create, get, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repo namespaces
 * create and get Workflows in repo namespaces
