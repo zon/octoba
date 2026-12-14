@@ -5,11 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/robfig/cron/v3"
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/config"
+	jsonschema "github.com/zon/octoba/internal/schema"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -144,6 +146,9 @@ func validateSpec(cfg *apply.OctobaConfig) error {
 	if len(cfg.Spec.Triggers) == 0 && len(cfg.Spec.Schedule) == 0 {
 		return conditionError(ReasonInvalid, "spec: at least one trigger or schedule is required")
 	}
+	if err := validateSchemas(cfg); err != nil {
+		return err
+	}
 
 	names := make(map[string]string, len(cfg.Spec.Triggers)+len(cfg.Spec.Schedule))
 	for index := range cfg.Spec.Triggers {
@@ -170,6 +175,77 @@ func validateSpec(cfg *apply.OctobaConfig) error {
 		}
 	}
 	return nil
+}
+
+func validateSchemas(cfg *apply.OctobaConfig) error {
+	names := make([]string, 0, len(cfg.Spec.Schemas))
+	for name := range cfg.Spec.Schemas {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	for _, name := range names {
+		if _, err := jsonschema.Compile(name, cfg.Spec.Schemas[name]); err != nil {
+			return conditionError(ReasonInvalid, "spec.schemas[%q]: %v", name, err)
+		}
+	}
+
+	for index := range cfg.Spec.Triggers {
+		workflow := &cfg.Spec.Triggers[index]
+		if err := validateWorkflowSchemaReferences(
+			fmt.Sprintf("spec.triggers[%d]", index),
+			workflow,
+			cfg.Spec.Schemas,
+			true,
+		); err != nil {
+			return err
+		}
+	}
+	for index := range cfg.Spec.Schedule {
+		workflow := &cfg.Spec.Schedule[index]
+		if err := validateWorkflowSchemaReferences(
+			fmt.Sprintf("spec.schedule[%d]", index),
+			workflow,
+			cfg.Spec.Schemas,
+			false,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateWorkflowSchemaReferences(
+	field string,
+	workflow *apply.OctobaWorkflow,
+	schemas map[string]map[string]any,
+	input bool,
+) error {
+	if input && workflow.Input != nil {
+		if err := validateSchemaReference(schemas, field+".input.schema", workflow.Input.Schema); err != nil {
+			return err
+		}
+	}
+	for index, output := range workflow.Out {
+		if err := validateSchemaReference(
+			schemas,
+			fmt.Sprintf("%s.out[%d].schema", field, index),
+			output.Schema,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateSchemaReference(schemas map[string]map[string]any, field, name string) error {
+	if name == "" {
+		return nil
+	}
+	if _, ok := schemas[name]; ok {
+		return nil
+	}
+	return conditionError(ReasonInvalid, "%s: schema %q is not defined in spec.schemas", field, name)
 }
 
 func validateWorkflowName(field, name string, limit int) error {
@@ -218,6 +294,9 @@ func validateSchedule(field string, workflow *apply.OctobaWorkflow) error {
 	}
 	if len(workflow.Subjects) > 0 {
 		return conditionError(ReasonInvalid, "%s.subjects: must not be set on a schedule", field)
+	}
+	if workflow.Input != nil {
+		return conditionError(ReasonInvalid, "%s.input: must not be set on a schedule", field)
 	}
 	return validateScheduleInputs(field, workflow)
 }
