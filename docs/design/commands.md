@@ -14,7 +14,7 @@ Reads [`.octoba/config.yaml`](config.md). It validates the file and converts it 
 
 Steps:
 
-* Load the config file and the cluster config
+* Load the config file, its schema files, and the cluster config
 * Connect with the `context` from the config, unless `--context` is set
 * Resolve the [repository identity](#repository-identity) from `--repo` or the Git origin
 * Validate the config and [convert it](config.md#conversion) to the rigid CR form
@@ -121,8 +121,24 @@ Runs one work step. The [controller](controller.md) generates the WorkflowTempla
 
 Users do not normally run it by hand.
 
-## `octoba validate <subject> <file>`
+## `octoba validate <subject> [<file>]`
 
-Reads `<file>`, or standard input when `<file>` is `-`. It checks JSON syntax, subject syntax, and that the content fits `limits.natsPayload`. It reads the limit from the environment or the [cluster config](cluster-config.md). It does not connect to NATS.
+Checks one [output](config.md#output) before a workflow writes it. It reads `<file>`, or standard input when `<file>` is absent or `-`. It does not write the output file or connect to NATS.
 
-Workflows can validate an output file before publishing it. [`octoba work`](#octoba-work) makes the command available in the work step.
+It reads the work ConfigMap at `/etc/octoba/work.yaml`. It requires `<subject>` to name one of the current workflow's outputs. Any other subject is an error.
+
+The subject must be a literal NATS subject. The content must be UTF-8 JSON and fit `limits.natsPayload`. When the output names a [schema](schema.md#output), the content must match it.
+
+It exits 0 when every check passes. It exits 1 on a check failure, a missing file, or an unexpected subject.
+
+The work step provides the environment, including the payload limit from the cluster config.
+
+## `octoba publish <subject> [<file>]`
+
+Uses the same interface and checks as [`octoba validate`](#octoba-validate-subject-file), then writes one [output](config.md#output) file. Like `octoba validate`, it does not connect to NATS.
+
+It exits 0 when it writes the file. It exits 1 when it cannot write the file or a check fails.
+
+[`octoba work`](work.md#output) publishes the file when the command finishes, like any other output.
+
+The workflow command calls it directly, for example `octoba publish orders.done result.json` or `jq -n '{id: 1}' | octoba publish orders.done`.

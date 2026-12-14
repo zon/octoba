@@ -31,6 +31,11 @@ spec:
     repository: ghcr.io/zon/octoba
     tag: 1.2.3
   model: anthropic/claude-sonnet-5-5
+  schemas:
+    order:
+      type: object
+      properties:
+        id: {type: string}
   deadLetter:
     subject: orders.failed
     attempts: 2
@@ -45,9 +50,12 @@ spec:
   triggers:
   - name: zon-octoba-1a2b3c4d-orders-created
     subjects: [orders.created]
+    input:
+      schema: order
     command: [./run.sh]
     out:
     - subject: orders.done
+      schema: order
   schedule:
   - name: weekday-report
     cron: "0 9 * * 1-5"
@@ -67,6 +75,7 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 | `octobaNamespace` | yes | Namespace holding the cluster config and the stream lease |
 | `image` | no | Default workflow image |
 | `model` | no | Default OpenCode model |
+| `schemas` | no | Named JSON Schema documents |
 | `deadLetter` | no | Default dead-letter settings |
 | `openCodeSecret` | no | Existing OpenCode Secret to mount |
 | `secrets` | no | Default Secret mounts |
@@ -76,7 +85,7 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 
 A config holds at least one trigger or schedule. The CRD allows either list to be empty. The controller rejects a resource with neither.
 
-`image` holds `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `workingDir`, and `githubInstallationId`.
+`image` holds `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `schemas` maps a name to a JSON Schema document. [`octoba apply`](commands.md#octoba-apply) reads a schema file and stores the document, so `spec.schemas` never holds a path. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `workingDir`, and `githubInstallationId`.
 
 A trigger holds:
 
@@ -84,6 +93,7 @@ A trigger holds:
 |---|---|---|
 | `name` | yes | Workflow name and generated resource name, at most 63 characters |
 | `subjects` | yes | Subject patterns that trigger the workflow |
+| `input` | no | Names the schema that validates the source body |
 | `prompt` | one of | OpenCode prompt |
 | `command` | one of | Workflow command |
 | `args` | no | Command arguments |
@@ -106,9 +116,13 @@ A schedule holds the same fields, with `cron` instead of `subjects`:
 | `args` | no | Command arguments |
 | `image`, `model`, `deadLetter`, `ttl`, `mutex`, `out`, `secrets` | no | As for a trigger |
 
-A workflow sets exactly one of `prompt` and `command`. `prompt` and `args` are mutually exclusive. A schedule cannot use input mapping or set `subjects`.
+`out` entries hold `subject`, `env`, `file`, `default`, and `schema`. `schema` names a document in `spec.schemas`. See [Schema](schema.md#output).
+
+A workflow sets exactly one of `prompt` and `command`. `prompt` and `args` are mutually exclusive. A schedule cannot use input mapping. It must not set `subjects` or `input`.
 
 The CRD schema checks field types, required fields, and simple ranges. The controller checks cross-object rules. See [Validation](#validation).
+
+The CRD treats each `schemas` entry as an open object and preserves every JSON Schema keyword.
 
 ## Status
 
@@ -178,8 +192,10 @@ Apply checks:
 * Workflow name uniqueness across triggers and schedules
 * Trigger names at most 63 characters and schedule names at most 52 characters
 * Cron grammar for every schedule
-* That a schedule sets no `subjects` and uses no input mapping
+* That a schedule sets no `subjects` or `input` and uses no input mapping
 * Output and dead-letter rules
+* That every schema file stays in the repository and parses
+* That every schema document compiles and every input or output names an existing schema
 * Secret existence and keys, including the `octoba-nats` Secret
 * The `namespace` is in `repoNamespaces`
 * The CR fits the Kubernetes object size limit
@@ -190,7 +206,8 @@ The controller checks:
 * Workflow names are unique across triggers and schedules
 * Trigger names are at most 63 characters and schedule names at most 52
 * Cron grammar for every schedule
-* That a schedule sets no `subjects` and uses no input mapping
+* That a schedule sets no `subjects` or `input` and uses no input mapping
+* That every schema document compiles and every input or output names an existing schema
 * The `CronWorkflow` CRD exists when the spec has a schedule
 * A generated resource name is not owned by another config
 * The `octoba-nats` Secret exists in the workflow namespace
@@ -204,4 +221,4 @@ The controller sets `Ready=False` with a reason when a check fails. Apply prints
 
 ## Size
 
-The CR must fit the Kubernetes object size limit. Apply errors before it writes an oversized CR. The controller reports `Invalid` when rendered resources exceed their limits. The size check covers the resources for triggers and schedules.
+The CR must fit the Kubernetes object size limit. Apply errors before it writes an oversized CR. The controller reports `Invalid` when rendered resources exceed their limits. The size check covers `schemas` and the resources for triggers and schedules.

@@ -1,6 +1,7 @@
 # Design
 
 - [Config](config.md) — the `.octoba/config.yaml` repository config schema
+- [Schema](schema.md) — how Octoba validates workflow input and output with JSON Schema
 - [OctobaConfig](octoba-config.md) — the `OctobaConfig` custom resource and its status
 - [Controller](controller.md) — the combined controller and dispatch service
 - [Git Auth](git-auth.md) — how `octoba work` authenticates repository clones and `gh` commands

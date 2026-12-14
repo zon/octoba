@@ -18,7 +18,9 @@ A trigger's Workflow passes the stream name, stream epoch, message sequence, sou
 
 `octoba work` fetches the message with JetStream `GetMsg`. It writes the body to `/inputs/body.json` and the headers to `/inputs/headers.json`. It fails the step when the stream no longer holds the message or the stream creation time differs from the epoch.
 
-In a trigger step, `octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds its own directory to `PATH` for [`octoba validate`](commands.md#octoba-validate-subject-file).
+When the trigger sets `input.schema`, `octoba work` validates the source body against the named [schema](schema.md#input) before it writes `/inputs/body.json`. A bad body is an input failure. `octoba work` publishes a header-only work dead letter when the workflow has one. It exits with code 3, which Argo does not retry.
+
+In a trigger step, `octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds its own directory to `PATH` for [`octoba validate`](commands.md#octoba-validate-subject-file) and [`octoba publish`](commands.md#octoba-publish-subject-file).
 
 A schedule's Workflow passes the run name, target namespace, configured workflow name, and retry number as step arguments. The work ConfigMap holds the cron expression, which marks the step as a schedule.
 
@@ -42,11 +44,13 @@ The command runs in `/workspace` by default. When one repository sets `workingDi
 
 ## Failure
 
-The step fails on a clone failure, a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures and with 3 when it cannot fetch the source message or the epoch differs. A schedule step never exits with 3. See [Dead Letter](dead-letter.md#work) for retry and dead-letter behavior. See [NATS Connection](nats-connection.md#work-step) for a NATS outage.
+The step fails on a clone failure, a command failure, a missing or invalid output, or an output publish failure. `octoba work` exits with 1 for these failures and with 3 when it cannot fetch the source message, the epoch differs, or the body fails the input schema. A schedule step never exits with 3. See [Dead Letter](dead-letter.md#work) for retry and dead-letter behavior. See [NATS Connection](nats-connection.md#work-step) for a NATS outage.
 
 ## Output
 
-After the command succeeds, `octoba work` reads each output file. It uses the output default when the file is missing. It ignores an empty output. Without a default, a missing output fails the step. It validates each output as JSON and checks it fits `limits.natsPayload`. It publishes each output to its subject and waits for the stream to store it.
+After the command succeeds, `octoba work` reads each output file. It uses the output default when the file is missing. It ignores an empty output. Without a default, a missing output fails the step. It validates each output as JSON, checks it fits `limits.natsPayload`, and checks it matches the output [schema](schema.md#output) when the output names one. It publishes each output to its subject and waits for the stream to store it.
+
+A workflow command may call [`octoba publish`](commands.md#octoba-publish-subject-file) to write an output file. `octoba work` publishes it after the command succeeds like any other output.
 
 `octoba work` sets `Nats-Msg-Id` from the source message, target namespace, workflow name, and output subject. A retry within the stream duplicate window does not publish a second message for the same output. The stream keeps the first message for each source message, target namespace, workflow, and output subject.
 

@@ -7,9 +7,9 @@ How Octoba handles a workflow failure.
 A trigger message can fail in two places:
 
 * Dispatch — the controller cannot create the Workflow. Octoba has not acknowledged the message.
-* Work — the workflow command, input fetch, or output publish fails. Octoba has already acknowledged the message.
+* Work — the workflow command, input fetch, input validation, or output publish fails. Octoba has already acknowledged the message.
 
-Dispatch publishes a dead letter when the dispatch attempts run out or the dispatch deadline passes. Work publishes one when its work attempts run out, it cannot fetch the source message, or the stream epoch differs.
+Dispatch publishes a dead letter when the dispatch attempts run out or the dispatch deadline passes. Work publishes one when its work attempts run out. It also publishes one when it cannot fetch the source message, the stream epoch differs, or the source body fails the input schema.
 
 A [schedule](schedule.md) has no message and no dispatch. It has only the work phase.
 
@@ -70,7 +70,7 @@ A trigger dead letter carries a JSON envelope:
 
 `message` holds the source message. `message.epoch` holds the stream creation time. `message.headers` holds the source NATS headers with `Nats-*` headers removed. `message.body` holds the source JSON body.
 
-Octoba publishes a header-only failure when it cannot fetch the source message, the body is not JSON, or the envelope does not fit the NATS payload limit. The header-only failure has no body.
+Octoba publishes a header-only failure when it cannot fetch the source message, the body is not JSON, the body fails the input schema, or the envelope does not fit the NATS payload limit. The header-only failure has no body.
 
 The dead letter carries the same failure and source values in NATS headers with an `Octoba-` prefix:
 
@@ -145,7 +145,7 @@ The WorkflowTemplate sets its retry limit from `attempts`. The limit is one less
 
 On a failure after it fetches the message, `octoba work` publishes the dead letter only on the last attempt. It then exits with 1, so the Workflow shows the failure. Earlier attempts exit without publishing, and Argo retries the step.
 
-If `octoba work` cannot fetch the source message or the epoch differs, it publishes a header-only failure and exits with 3. The WorkflowTemplate does not retry exit code 3. A schedule step never fetches a source message and never exits with 3.
+If `octoba work` cannot fetch the source message, the epoch differs, or the source body fails the input schema, it publishes a header-only failure and exits with 3. The WorkflowTemplate does not retry exit code 3. A schedule step never fetches a source message and never exits with 3.
 
 The command may run more than once before the dead letter. A dead letter does not undo outputs that the workflow already published. See [Work](work.md).
 

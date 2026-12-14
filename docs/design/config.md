@@ -8,6 +8,7 @@ namespace: string       # required
 octobaNamespace: string # default: octoba
 image: <image>          # default image
 model: string           # default OpenCode model
+schemas: {<name>: <jsonschema | file>} # schemas that validate input and output
 deadLetter: <subject | <dead-letter>> # default for every trigger and schedule
 secrets: [<secret>]     # mounts on every trigger and schedule
 repos: [<repo>]
@@ -22,6 +23,7 @@ schedule:
 * `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The controller lives here. It is the chart release namespace. Defaults to `octoba`
 * `<image>` — Defines the default container [image](#image) for each workflow
 * `model` — Sets the default OpenCode model for every workflow. See [Model](#model)
+* `schemas` — Maps a name to a JSON Schema document. Workflow input and output may name one. See [Schema](#schemas)
 * `deadLetter` — Default settings for a workflow that fails. See [Dead Letter](#dead-letter)
 * `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
 * `<repo>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
@@ -40,6 +42,7 @@ The authoring schema accepts a string where an object is also valid.
 * `<subject>` — A dead-letter subject, or a [dead-letter](#dead-letter) object
 * `<secret>` — A Secret name, or a [secret](#secrets) object
 * `<repo>` — A repository URI, or a [repo](#repos) object
+* Schema — A file path, or a [schema](#schemas) document
 * Output — An output subject, or an [output](#output) object
 
 The `OctobaConfig` uses the object form. [`octoba apply`](commands.md#octoba-apply) expands the shorthands.
@@ -66,6 +69,27 @@ See [Work Image](release.md#work-image) for the image convention and build steps
 ## Model
 
 `model` sets the default OpenCode model. It uses `<provider>/<model>`, for example `anthropic/claude-sonnet-5-5`. A workflow `model` overrides it. See [Model](opencode.md#model).
+
+## Schemas
+
+`schemas` maps a name to a JSON Schema document. A trigger [input](#input) and an [output](#output) may name one. The name must exist in the map.
+
+```yaml
+schemas:
+  order:
+    type: object
+    required: [id]
+    properties:
+      id: {type: string}
+      total: {type: number}
+  invoice: schemas/invoice.json
+```
+
+A name must be non-empty and must not contain whitespace.
+
+An entry holds the document or a file path. The file holds the document in JSON or YAML. A relative path resolves from the repository root and must not escape it. Octoba rejects an absolute path.
+
+A schema may be unused. See [Schema](schema.md) for the document format and runtime behavior.
 
 ## Dead Letter
 
@@ -198,7 +222,7 @@ Set an explicit `name` on a schedule. The default name changes with the cron exp
 
 ## Workflow
 
-The value of a trigger or a schedule. It defines the container and its outputs.
+The value of a trigger or a schedule. It defines the container, its input, and its outputs.
 
 ```yaml
 name: string             # defaults from the trigger pattern or schedule
@@ -211,6 +235,7 @@ mutex: string            # serializes workflows that share this name
 prompt: string           # OpenCode message. Required when command is absent
 command: [string]        # workflow command. Required when prompt is absent
 args: [string]           # command args. Mutually exclusive with prompt
+input: <input>           # validates the source message, triggers only
 out: [<subject> | <output>] # output subjects or objects
 ```
 
@@ -230,13 +255,26 @@ Octoba errors if two workflows produce the same name. That includes a trigger an
 
 A workflow that sets `prompt` runs `opencode run` with the prompt as the message. A trigger prompt may use input mapping. A schedule prompt cannot. `prompt` and `args` are mutually exclusive. See [Prompt](opencode.md#prompt).
 
+### Input
+
+A trigger may set `input` to validate its source message:
+
+```yaml
+input:
+  schema: order # names a schema
+```
+
+`schema` names a [schema](#schemas). [`octoba work`](work.md#input) validates the source body before the command runs. A trigger without `input` skips the check.
+
+A schedule has no source message. It must not set `input`.
+
 ### Input Mapping
 
 A trigger workflow's `prompt`, `command`, `args`, and output `default` may contain input mapping, for example `{{subject}}`, `{{header.x}}`, or `{{body.order.total}}`. These values come from the NATS message. `{{body.*}}` reads the JSON body. `{{header.*}}` reads the NATS headers.
 
 A schedule workflow cannot use input mapping. It has no source message.
 
-`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `cron`, `image`, `model`, `deadLetter`, `secrets`, and `repos` fields cannot use input mapping.
+`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `cron`, `image`, `model`, `deadLetter`, `secrets`, `repos`, and `input` fields cannot use input mapping.
 
 ### Output
 
@@ -247,20 +285,23 @@ When workflows complete, they publish UTF-8 JSON messages to the NATS subjects m
 
 For example, `review.created` produces `OUTPUT_REVIEW_CREATED` and `/outputs/review-created.json`.
 
-The environment variable holds the file path. `octoba work` sets it for the workflow command. The command writes the output to that path.
+The environment variable holds the file path. `octoba work` sets it for the workflow command. The command writes the output to that path. It may also call [`octoba validate`](commands.md#octoba-validate-subject-file) to check the body or [`octoba publish`](commands.md#octoba-publish-subject-file) to check and write it.
 
-Output can be an object instead of a string. The object can override the environment variable or file path and provide a default value:
+Output can be an object instead of a string. The object can override the environment variable or file path, provide a default value, and name a schema:
 
 ```yaml
 subject: string # required
 env: string
 file: string
 default: string
+schema: string
 ```
+
+`schema` names a [schema](#schemas). Octoba checks the body against it before publishing, whether the body came from the output file or `octoba publish`. See [Schema](schema.md#output).
 
 Octoba errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the same workflow. A schedule has no trigger patterns, so that rule does not apply.
 
-`out` strings and the output object `subject`, `env`, and `file` cannot use a mapped input value. The output `default` may use input mapping in a trigger. A schedule cannot. See [Work](work.md#output) for default handling. Octoba validates all workflow output together. It errors if a single output is invalid.
+`out` strings and the output object `subject`, `env`, `file`, and `schema` cannot use a mapped input value. The output `default` may use input mapping in a trigger. A schedule cannot. See [Work](work.md#output) for default handling. Octoba validates all workflow output together. It errors if a single output is invalid.
 
 ## Conversion
 
@@ -269,6 +310,7 @@ Octoba errors if two outputs produce the same environment variable or file path.
 * Expands every shorthand to its object form
 * Gives every trigger and schedule an explicit `name`
 * Copies the mapped subject pattern into the trigger `subjects` and removes repeats
+* Loads each schema file, then copies `schemas`, each workflow `input`, and each output `schema` into the CR
 * Moves `namespace` to `metadata.namespace`
 * Fills `openCodeSecret` when any trigger or schedule has an effective model
 

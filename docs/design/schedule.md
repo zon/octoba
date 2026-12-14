@@ -20,6 +20,7 @@ The key is a standard cron expression or an `@` descriptor Argo accepts. Octoba 
 The value is a workflow. A schedule's workflow:
 
 * Must not set `subjects`
+* Must not set `input`
 * Must not use input mapping in `prompt`, `command`, `args`, or an output `default`
 * May set `deadLetter`, `out`, `ttl`, `mutex`, `secrets`, `image`, `model`, `prompt`, `command`, and `args`
 
