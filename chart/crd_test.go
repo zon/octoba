@@ -106,6 +106,9 @@ func TestChartOctobaConfigCRDListsTriggersAndSchedule(t *testing.T) {
 	if _, ok := specProperties["workflows"]; ok {
 		t.Error("spec still has a workflows property")
 	}
+	if _, ok := specProperties["publishImage"]; !ok {
+		t.Error("spec has no publishImage property")
+	}
 	for _, list := range []string{"triggers", "schedule"} {
 		entry, ok := specProperties[list].(map[string]any)
 		if !ok {
@@ -138,6 +141,7 @@ func TestChartOctobaConfigCRDUsesObjectForms(t *testing.T) {
 
 	for _, path := range [][]string{
 		{"image"},
+		{"publishImage"},
 		{"deadLetter"},
 		{"secrets", "items"},
 		{"repos", "items"},

@@ -102,6 +102,8 @@ An image MAY be a string or an object. A string MUST be `repository` or `reposit
 
 A workflow `image` MUST override the top-level `image`.
 
+The top-level `publishImage` MUST use the same forms. It SHALL set the image for Workflows that [`octoba publish`](publish.md) posts. It MUST NOT change a trigger or schedule workflow image. Without `publishImage`, the config MUST default to `ghcr.io/zon/octoba` tagged with the running CLI version without its leading `v`.
+
 #### Scenario: String image
 
 - GIVEN `image: ghcr.io/zon/octoba:1.2.3`
@@ -126,6 +128,25 @@ A workflow `image` MUST override the top-level `image`.
 - GIVEN a top-level image and a workflow image
 - WHEN the config is validated
 - THEN the workflow uses its own image
+
+#### Scenario: Publish image defaults to the plain Octoba image
+
+- GIVEN a config without `publishImage` and a running CLI version `v1.2.3-d42`
+- WHEN the config is validated
+- THEN `publishImage` is `ghcr.io/zon/octoba:1.2.3-d42`
+
+#### Scenario: Publish image is set
+
+- GIVEN `publishImage: ghcr.io/zon/octoba:9.9.9`
+- WHEN the config is validated
+- THEN `publishImage` is `ghcr.io/zon/octoba:9.9.9`
+- AND the workflow image is not changed
+
+#### Scenario: Invalid publish image
+
+- GIVEN a `publishImage` object without `repository`
+- WHEN the config is validated
+- THEN the command reports an error naming `publishImage.repository`
 
 ### Requirement: Repository List
 
@@ -712,7 +733,7 @@ A trigger workflow's `prompt`, `command`, `args`, and every output `default` MAY
 
 A schedule workflow MUST NOT contain input mapping. It has no source message.
 
-Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`, `model`, `deadLetter`, `secrets`, `repos`, `input`, an output string, or the output `subject`, `env`, `file`, or `schema`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
+Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, `deadLetter`, `secrets`, `repos`, `input`, an output string, or the output `subject`, `env`, `file`, or `schema`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
 
 #### Scenario: Mapping in allowed trigger fields
 
@@ -730,7 +751,7 @@ Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`,
 
 #### Scenario: Mapping in a disallowed field
 
-- GIVEN a `context`, workflow `name`, `subjects`, `cron`, `image`, `model`, or `deadLetter`, a `repos`, `secrets`, or `input` field, or an output `schema`, that contains an input mapping
+- GIVEN a `context`, workflow `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, or `deadLetter`, a `repos`, `secrets`, or `input` field, or an output `schema`, that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
 

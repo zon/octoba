@@ -151,7 +151,7 @@ It reads the `OctobaConfig` resources in the target namespace, which comes from 
 
 It fails before creating the Workflow when a matching trigger sets `input.schema`. It also fails when a matching trigger requires an input and the payload is empty. An empty payload is allowed when no matching trigger requires an input.
 
-It reads the `cluster` ConfigMap for the NATS connection, payload limit, and workflow TTL. The Workflow uses the matching trigger's image or the config image.
+It reads the `cluster` ConfigMap for the NATS connection, payload limit, and workflow TTL. The Workflow uses the matching config's [`publishImage`](config.md#publish-image), or the plain `ghcr.io/zon/octoba` image matching the CLI version when absent.
 
 It exits 0 when it creates the Workflow. It exits 1 when a check fails, no trigger matches, a file cannot be read, or the API rejects the Workflow.
 

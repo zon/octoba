@@ -216,8 +216,10 @@ func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
 	if len(args) != 1 || args[0] != "orders.created" {
 		t.Errorf("container args = %v", container["args"])
 	}
-	if image, _ := container["image"].(string); image != "ghcr.io/zon/work:1.0.0" {
-		t.Errorf("container image = %q", image)
+	wantImage := config.DefaultPublishImage()
+	wantReference := wantImage.Repository + ":" + wantImage.Tag
+	if image, _ := container["image"].(string); image != wantReference {
+		t.Errorf("container image = %q, want %q", image, wantReference)
 	}
 	volumes, ok := workflowTemplate(t, workflow)["volumes"].([]any)
 	if !ok || len(volumes) == 0 {
@@ -231,6 +233,28 @@ func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
 	ttl, found, err := unstructured.NestedInt64(workflow.Object, "spec", "ttlStrategy", "secondsAfterCompletion")
 	if err != nil || !found || ttl != 168*60*60 {
 		t.Errorf("ttl = %d, found %v, err %v", ttl, found, err)
+	}
+}
+
+func TestRunUsesConfiguredPublishImage(t *testing.T) {
+	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	cfg.Spec.PublishImage = &config.Image{Repository: "ghcr.io/zon/octoba", Tag: "9.9.9"}
+	cfg.Spec.Triggers[0].Image = &config.Image{Repository: "ghcr.io/zon/worker", Tag: "v2"}
+	client, dynamicClient := newPublishClients(t, cfg)
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	workflows := createdWorkflows(t, dynamicClient)
+	if len(workflows) != 1 {
+		t.Fatalf("created workflows = %d, want 1", len(workflows))
+	}
+	if image, _ := workflowContainer(t, workflows[0])["image"].(string); image != "ghcr.io/zon/octoba:9.9.9" {
+		t.Errorf("container image = %q, want ghcr.io/zon/octoba:9.9.9", image)
 	}
 }
 

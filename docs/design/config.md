@@ -7,6 +7,7 @@ context: string         # Kubernetes context for apply and delete
 namespace: string       # required
 octobaNamespace: string # default: octoba
 image: <image>          # default image
+publishImage: <image>   # publish Workflow image
 model: string           # default OpenCode model
 schemas: {<name>: <jsonschema | file>} # schemas that validate input and output
 deadLetter: <subject | <dead-letter>> # default for every trigger and schedule
@@ -22,6 +23,7 @@ schedule:
 * `namespace` — Sets the namespace the workflows run in. It must be in the [Helm chart](helm.md)'s `repoNamespaces`
 * `octobaNamespace` — Where to find the cluster-wide Octoba namespace. The controller lives here. It is the chart release namespace. Defaults to `octoba`
 * `<image>` — Defines the default container [image](#image) for each workflow
+* `publishImage` — Sets the container [image](#image) that [`octoba publish`](commands.md#octoba-publish-subject-file) Workflows use. It defaults to the plain `ghcr.io/zon/octoba` image matching the CLI version. See [Publish Image](#publish-image)
 * `model` — Sets the default OpenCode model for every workflow. See [Model](#model)
 * `schemas` — Maps a name to a JSON Schema document. Workflow input and output may name one. See [Schema](#schemas)
 * `deadLetter` — Default settings for a workflow that fails. See [Dead Letter](#dead-letter)
@@ -38,7 +40,7 @@ Each repository has one config file. The [repository identifier](commands.md#oct
 
 The authoring schema accepts a string where an object is also valid.
 
-* `<image>` — `repository:tag`, or an [image](#image) object
+* `<image>` — `repository:tag`, or an [image](#image) object. `publishImage` uses the same forms
 * `<subject>` — A dead-letter subject, or a [dead-letter](#dead-letter) object
 * `<secret>` — A Secret name, or a [secret](#secrets) object
 * `<repo>` — A repository URI, or a [repo](#repos) object
@@ -65,6 +67,12 @@ tag: string
 ```
 
 See [Work Image](release.md#work-image) for the image convention and build steps.
+
+## Publish Image
+
+`publishImage` sets the image for Workflows that [`octoba publish`](commands.md#octoba-publish-subject-file) posts. It uses the same string or object form as [`image`](#image). It does not affect trigger or schedule workflows.
+
+Without `publishImage`, Octoba uses `ghcr.io/zon/octoba:<version>`, where `<version>` is the running CLI version without its leading `v`. This is the plain Octoba image, not a work image.
 
 ## Model
 
@@ -276,7 +284,7 @@ A trigger workflow's `prompt`, `command`, `args`, and output `default` may conta
 
 A schedule workflow cannot use input mapping. It has no source message.
 
-`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `cron`, `image`, `model`, `deadLetter`, `secrets`, `repos`, and `input` fields cannot use input mapping.
+`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, `deadLetter`, `secrets`, `repos`, and `input` fields cannot use input mapping.
 
 ### Output
 

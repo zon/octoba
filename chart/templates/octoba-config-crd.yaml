@@ -42,6 +42,15 @@ spec:
                       type: string
                     tag:
                       type: string
+                publishImage:
+                  type: object
+                  required:
+                    - repository
+                  properties:
+                    repository:
+                      type: string
+                    tag:
+                      type: string
                 model:
                   type: string
                 schemas:
