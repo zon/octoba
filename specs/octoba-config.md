@@ -19,6 +19,7 @@ It SHALL carry `app.kubernetes.io/managed-by: Octoba`, `app.kubernetes.io/part-o
 * `octobaNamespace` — required
 * `image` — optional default image
 * `model` — optional default model
+* `schemas` — optional named JSON Schema documents
 * `deadLetter` — optional default dead letter
 * `openCodeSecret` — optional OpenCode Secret name
 * `secrets` — optional default Secret mounts
@@ -32,6 +33,7 @@ Each trigger SHALL hold:
 
 * `name` — required
 * `subjects` — required
+* `input` — optional schema reference
 * `prompt` or `command` — exactly one
 * `args` — optional
 * `image`, `model`, `deadLetter`, `ttl`, `mutex`, `out`, `secrets` — optional
@@ -44,11 +46,15 @@ Each schedule SHALL hold:
 * `args` — optional
 * `image`, `model`, `deadLetter`, `ttl`, `mutex`, `out`, `secrets` — optional
 
-A schedule MUST NOT hold `subjects` or use input mapping.
+A schedule MUST NOT hold `subjects` or `input`, and it MUST NOT use input mapping.
 
 The CRD SHALL use the object form for every value. It MUST NOT accept the authoring string shorthands.
 
 The CRD is alpha. Octoba SHALL NOT provide version conversion. A release MAY add, change, or remove fields.
+
+`schemas` SHALL map a name to a JSON Schema document. It MUST hold documents, never file paths. The CRD SHALL treat each entry as an open object and preserve every JSON Schema keyword. See [Schema Documents](schema.md#requirement-schema-documents).
+
+`out` entries SHALL hold `subject`, `env`, `file`, `default`, and `schema`. A `schema` SHALL name a document in `spec.schemas`. See [Output Validation](schema.md#requirement-output-validation).
 
 #### Scenario: Valid trigger resource is accepted
 
@@ -97,6 +103,7 @@ It SHALL:
 * Give every trigger and schedule an explicit `name`
 * Copy the mapped subject pattern into the trigger `subjects` and remove repeats
 * Copy each schedule cron key into `cron`
+* Load each schema file, then copy the documents, each trigger `input`, and each output `schema` into the CR
 * Move `namespace` to `metadata.namespace`
 * Set `openCodeSecret` when any trigger or schedule has an effective model
 
@@ -118,6 +125,21 @@ It SHALL:
 - WHEN apply converts the config
 - THEN the schedule `cron` holds `"0 9 * * 1-5"`
 
+#### Scenario: Schema file becomes a document
+
+- GIVEN a config with `schemas.invoice: schemas/invoice.json`
+- WHEN apply converts the config
+- THEN `spec.schemas.invoice` holds the file's document
+- AND it does not hold the file path
+
+#### Scenario: Workflow schema references are copied
+
+- GIVEN a trigger with `input.schema: order`
+- AND an output with `schema: invoice`
+- WHEN apply converts the config
+- THEN `spec.triggers[].input.schema` holds `order`
+- AND `spec.triggers[].out[].schema` holds `invoice`
+
 #### Scenario: Workflow name is explicit
 
 - GIVEN a trigger or schedule without `name`
@@ -133,8 +155,9 @@ The controller SHALL reject a resource when:
 * It holds neither a trigger nor a schedule
 * A trigger or schedule name is not unique across both lists
 * A trigger name exceeds 63 characters or a schedule name exceeds 52 characters after normalization
-* A schedule holds `subjects` or uses input mapping
+* A schedule holds `subjects` or `input`, or uses input mapping
 * A schedule cron expression is invalid
+* A schema document does not compile, or an input or output names a missing schema
 * The `CronWorkflow` CRD is missing when the spec holds a schedule
 * A required Secret or key is missing
 
@@ -153,6 +176,25 @@ A rejected resource SHALL set `Ready=False` with a reason and leave the last goo
 - WHEN the controller reconciles it
 - THEN it sets `Ready=False` with `reason: Invalid`
 
+#### Scenario: Invalid schema document
+
+- GIVEN an `OctobaConfig` whose `spec.schemas` holds a document that does not compile
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+- AND it creates no WorkflowTemplate, work ConfigMap, or CronWorkflow
+
+#### Scenario: Missing schema reference
+
+- GIVEN an `OctobaConfig` whose trigger input or output names a schema not in `spec.schemas`
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+
+#### Scenario: Schedule input is rejected
+
+- GIVEN an `OctobaConfig` whose schedule sets `input`
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+
 #### Scenario: CronWorkflow CRD is missing
 
 - GIVEN an `OctobaConfig` with a schedule
@@ -166,7 +208,7 @@ The controller SHALL watch `OctobaConfig` resources across every namespace and p
 
 For each resource, it SHALL:
 
-1. Validate the spec, the `octoba-nats` Secret, the `octoba-git` Secret, the mounted Secrets, the OpenCode Secret, and the `CronWorkflow` CRD when the spec holds a schedule
+1. Validate the spec, the schema documents, the `octoba-nats` Secret, the `octoba-git` Secret, the mounted Secrets, the OpenCode Secret, and the `CronWorkflow` CRD when the spec holds a schedule
 2. Acquire the [stream lease](cluster-config.md#requirement-nats-stream)
 3. Read the stream and reset activation sequences when the stream creation time differs from `status.epoch`
 4. Add missing trigger patterns, trigger output subjects, trigger dead-letter subjects, schedule output subjects, and schedule dead-letter subjects
@@ -298,7 +340,7 @@ The WorkflowTemplate SHALL run `octoba work` with the connection and limits from
 
 A trigger WorkflowTemplate SHALL accept the source stream, epoch, sequence, subject, namespace, and workflow name as parameters, and SHALL pass the retry number. A schedule WorkflowTemplate SHALL accept the namespace and workflow name as parameters, SHALL pass the retry number, and SHALL use `{{workflow.name}}` as its run name. See [Schedule](schedule.md#requirement-cronworkflow-resource).
 
-The work ConfigMap SHALL hold the command, args, repos, outputs, and dead-letter settings. For a schedule it SHALL also hold the cron expression. It MUST NOT hold Secret data.
+The work ConfigMap SHALL hold the command, args, repos, outputs, dead-letter settings, the input schema reference, and the schema documents named by the workflow input and outputs. For a schedule it SHALL also hold the cron expression. It MUST NOT hold Secret data. It MUST NOT hold a schema document the workflow does not name. See [Schema Distribution](schema.md#requirement-schema-distribution).
 
 The CronWorkflow SHALL reference the schedule's WorkflowTemplate and hold the schedule fields. See [Schedule](schedule.md#requirement-cronworkflow-resource).
 
@@ -328,6 +370,13 @@ The controller SHALL delete generated resources that the spec no longer produces
 - WHEN the controller reconciles
 - THEN the template does not mount an OpenCode Secret
 
+#### Scenario: Only named schemas are mounted
+
+- GIVEN a config with two schemas and a trigger that names one
+- WHEN the controller renders the trigger work ConfigMap
+- THEN the ConfigMap holds the named document
+- AND it does not hold the unused document
+
 #### Scenario: Generated resources are owned
 
 - GIVEN a reconciled config
@@ -346,7 +395,7 @@ The controller SHALL delete generated resources that the spec no longer produces
 
 #### Scenario: Resource size is checked
 
-- GIVEN a rendered work ConfigMap larger than the Kubernetes limit
+- GIVEN a rendered work ConfigMap, including its schema documents, larger than the Kubernetes limit
 - WHEN the controller reconciles
 - THEN it sets `Ready=False` with `reason: Invalid`
 

@@ -1,6 +1,7 @@
 # Specs
 
-- [Config](config.md) — parse and validate `.octoba/config.yaml`, resolve its defaults, and derive repository, trigger, schedule, workflow, prompt, OpenCode model, subject, input, and output settings.
+- [Config](config.md) — parse and validate `.octoba/config.yaml`, resolve its defaults, and derive repository, trigger, schedule, workflow, prompt, OpenCode model, subject, input, output, and schema settings.
+- [Schema](schema.md) — validate workflow input and output bodies against named JSON Schema documents.
 - [OctobaConfig](octoba-config.md) — define the custom resource, its status, and the controller behavior that renders WorkflowTemplates, work ConfigMaps, CronWorkflows, and the stream consumer.
 - [Schedule](schedule.md) — run a workflow on a cron schedule through a controller-owned CronWorkflow, including schedule work and dead letters.
 - [Repository Apply](repository-apply.md) — apply and delete a repository's `OctobaConfig`, including Git and OpenCode credentials.
@@ -8,7 +9,8 @@
 - [Webhooks Config](webhooks-config.md) — validate the webhook gateway config and derive its stream subjects.
 - [Webhooks](webhooks.md) — deploy the webhook gateway and publish signed GitHub events to the stream.
 - [Message Dispatch](message-dispatch.md) — consume the stream and create Argo Workflows from trigger messages.
-- [Work](work.md) — run a trigger or schedule workflow step, publish its outputs, and dead-letter failures.
+- [Work](work.md) — run a trigger or schedule workflow step, validate its bodies, publish its outputs, and dead-letter failures.
 - [NATS Connection](nats-connection.md) — start, lose, and recover the NATS connection, and gateway readiness.
 - [Validate](validate.md) — check an output subject and payload before publishing.
+- [Publish](publish.md) — check an output and write its output file before publishing.
 - [Release](release.md) — build, publish, install, and upgrade an Octoba release and chart.

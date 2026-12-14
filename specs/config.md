@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, trigger, schedule, workflow, subject, input, and output names Octoba uses. It also defines workflow prompts, OpenCode models, schedule cron expressions, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/config.md) and [Schedule Design](../docs/design/schedule.md).
+Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, trigger, schedule, workflow, prompt, OpenCode model, subject, input, output, and schema settings. It also defines schema files, workflow prompts, OpenCode models, schedule cron expressions, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/config.md), [Schema Design](../docs/design/schema.md#named-schemas), and [Schedule Design](../docs/design/schedule.md).
 
 ## Requirements
 
@@ -324,6 +324,8 @@ Each trigger and schedule workflow MUST set exactly one of `command` or `prompt`
 
 Each trigger MUST map to a subject pattern. A trigger MAY set `subjects` with more subject patterns. The mapped pattern SHALL be added to `subjects`, and repeats SHALL be removed. See [Subject Patterns](#requirement-subject-patterns).
 
+A trigger MAY set `input.schema` to validate its source body. `input` names a [schema](#requirement-schemas) and MUST NOT appear on a schedule. A trigger without `input` skips the check. See [Input Validation](schema.md#requirement-input-validation).
+
 Each schedule MUST map to a cron key. See [Schedule Definition](#requirement-schedule-definition).
 
 A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl` when set, otherwise `limits.workflowTTL` from the cluster config.
@@ -364,7 +366,7 @@ A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl
 
 The `schedule` map MUST map each cron key to one workflow. The key MUST be a standard cron expression or an `@` descriptor that Argo accepts. Octoba SHALL interpret the cron in UTC. The key MUST NOT be empty.
 
-A schedule workflow MUST NOT set `subjects`. It MUST NOT use input mapping in `prompt`, `command`, `args`, or an output `default`.
+A schedule workflow MUST NOT set `subjects`. It MUST NOT set `input`. It MUST NOT use input mapping in `prompt`, `command`, `args`, or an output `default`.
 
 A schedule workflow MAY set `deadLetter`, `out`, `ttl`, `mutex`, `secrets`, `image`, and `model`. It SHALL use the top-level `repos`.
 
@@ -384,6 +386,12 @@ Two cron keys MAY name the same time and start separate workflows.
 - GIVEN a schedule workflow that sets `subjects`
 - WHEN the config is validated
 - THEN the command reports an error naming the schedule and `subjects`
+
+#### Scenario: Schedule input is rejected
+
+- GIVEN a schedule workflow that sets `input`
+- WHEN the config is validated
+- THEN the command reports an error naming the schedule and `input`
 
 #### Scenario: Schedule input mapping is rejected
 
@@ -452,6 +460,73 @@ A workflow's effective model MUST be its own model when set, otherwise the root 
 - GIVEN a root or workflow `model` that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
+
+### Requirement: Schemas
+
+A config MAY set `schemas`, a map from a name to a JSON Schema document. A trigger input and an output MAY name a schema. See [Schema](schema.md#requirement-schema-references).
+
+A name MUST be non-empty and MUST NOT contain whitespace.
+
+An entry SHALL be a document object or a file path. A file SHALL hold the document in JSON or YAML. A relative path SHALL resolve from the repository root and MUST NOT escape it. An absolute path MUST be rejected.
+
+`octoba apply` SHALL read each schema file and compile every document. A missing or unreadable file, or an invalid document, SHALL be an error naming the schema.
+
+A schema MAY be unused. See [Schema Documents](schema.md#requirement-schema-documents).
+
+#### Scenario: Inline schema
+
+- GIVEN a `schemas` entry holding a JSON Schema object
+- WHEN the config is validated
+- THEN the config keeps the document
+
+#### Scenario: Schema file
+
+- GIVEN `invoice: schemas/invoice.json`
+- WHEN the config is validated
+- THEN Octoba reads `schemas/invoice.json` from the repository root
+- AND it compiles the document
+
+#### Scenario: YAML schema file
+
+- GIVEN a schema file holding the document in YAML
+- WHEN the config is validated
+- THEN Octoba reads and compiles the document
+
+#### Scenario: Absolute schema path
+
+- GIVEN a schema entry with an absolute file path
+- WHEN the config is validated
+- THEN the command reports an error naming the schema
+
+#### Scenario: Schema path escapes the repository
+
+- GIVEN a schema entry `../shared/invoice.json`
+- WHEN the config is validated
+- THEN the command reports an error naming the schema
+
+#### Scenario: Invalid schema name
+
+- GIVEN a schema name that is empty or contains whitespace
+- WHEN the config is validated
+- THEN the command reports an error naming the schema
+
+#### Scenario: Missing schema file
+
+- GIVEN a schema entry that names a file that does not exist
+- WHEN the config is validated
+- THEN the command reports an error naming the schema and file
+
+#### Scenario: Invalid schema document
+
+- GIVEN a schema document that is not a JSON object or does not compile
+- WHEN the config is validated
+- THEN the command reports an error naming the schema
+
+#### Scenario: Unused schema
+
+- GIVEN a schema that no trigger input or output names
+- WHEN the config is validated
+- THEN the config is accepted
 
 ### Requirement: Workflow Mutex
 
@@ -611,7 +686,7 @@ A trigger workflow's `prompt`, `command`, `args`, and every output `default` MAY
 
 A schedule workflow MUST NOT contain input mapping. It has no source message.
 
-Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`, `model`, `deadLetter`, `secrets`, `repos`, an output string, or the output `subject`, `env`, or `file`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
+Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`, `model`, `deadLetter`, `secrets`, `repos`, `input`, an output string, or the output `subject`, `env`, `file`, or `schema`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
 
 #### Scenario: Mapping in allowed trigger fields
 
@@ -629,7 +704,7 @@ Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`,
 
 #### Scenario: Mapping in a disallowed field
 
-- GIVEN a `context`, workflow `name`, `subjects`, `cron`, `image`, `model`, or `deadLetter`, or a `repos` or `secrets` field, that contains an input mapping
+- GIVEN a `context`, workflow `name`, `subjects`, `cron`, `image`, `model`, or `deadLetter`, a `repos`, `secrets`, or `input` field, or an output `schema`, that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
 
@@ -641,14 +716,14 @@ Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`,
 
 ### Requirement: Outputs
 
-The workflow `out` list MUST hold strings or output objects. A string is the output subject. An output object MUST set `subject` and MAY set `env`, `file`, and `default`. Each output publishes UTF-8 JSON to its subject.
+The workflow `out` list MUST hold strings or output objects. A string is the output subject. An output object MUST set `subject` and MAY set `env`, `file`, `default`, and `schema`. Each output publishes UTF-8 JSON to its subject. A `schema` MUST name a [schema](#requirement-schemas).
 
 Without an override, each output derives two names from its subject:
 
 * Environment variable: prefix `OUTPUT_`, replace every non-alphanumeric character with `_`, and uppercase the result
 * File path: replace every non-alphanumeric character with `-`, lowercase the result, then prefix `/outputs/` and append `.json`
 
-An output object MAY override `env` or `file`. The environment variable holds the output file path. A trigger's output `default` MAY contain input mapping. A schedule's output `default` MUST NOT.
+An output object MAY override `env` or `file`. The environment variable holds the output file path. A trigger's output `default` MAY contain input mapping. A schedule's output `default` MUST NOT. An output `schema` MUST exist in `schemas` and MUST NOT use input mapping. See [Output Validation](schema.md#requirement-output-validation).
 
 Two outputs MUST NOT produce the same environment variable or the same file path. A trigger's output subject MUST NOT match any subject pattern that triggers the same workflow. A schedule has no subject patterns, so that rule does not apply. Each violation MUST be an error.
 
@@ -667,6 +742,19 @@ The command MUST validate all workflow outputs together. If any output is invali
 - WHEN the config is validated
 - THEN the environment variable is `REVIEW_PATH`
 - AND the file path is `review.json`
+
+#### Scenario: Output schema
+
+- GIVEN an output object for `review.created` with `schema: review`
+- AND a schema named `review`
+- WHEN the config is validated
+- THEN the output accepts the schema
+
+#### Scenario: Missing output schema name
+
+- GIVEN an output object for `review.created` with `schema: absent`
+- WHEN the config is validated
+- THEN the command reports an error naming the output and schema
 
 #### Scenario: Duplicate output environment variable
 
@@ -762,6 +850,8 @@ A trigger's dead-letter subject MUST NOT match one of its own subject patterns. 
 ### Requirement: Validation Errors
 
 A config error MUST name `.octoba/config.yaml` and the invalid field. A command MUST NOT write an `OctobaConfig` that fails validation.
+
+The command MUST validate every schema name, schema file, and schema document with the rest of the config. It MUST reject a schema file outside the repository, an unreadable file, an uncompilable document, and an input or output that names a missing schema.
 
 #### Scenario: Error names the file and field
 

@@ -131,7 +131,7 @@ It SHALL pass the run name, target namespace, workflow name, and retry number. I
 
 The work ConfigMap SHALL hold the cron expression. The cron expression SHALL select schedule mode.
 
-In schedule mode, `octoba work` SHALL connect to NATS for outputs and dead letters. It MUST NOT fetch a source message, write `/inputs/body.json` or `/inputs/headers.json`, or resolve input mapping.
+In schedule mode, `octoba work` SHALL connect to NATS for outputs and dead letters. It MUST NOT fetch a source message, write `/inputs/body.json` or `/inputs/headers.json`, check an input schema, or resolve input mapping.
 
 The command SHALL run with the repository and runner behavior in [Work](work.md#requirement-repository-cloning) and [Work](work.md#requirement-command-execution).
 
@@ -160,9 +160,15 @@ The command SHALL run with the repository and runner behavior in [Work](work.md#
 - WHEN the command runs
 - THEN `octoba work` does not resolve subject, header, or body values
 
+#### Scenario: No input schema is checked
+
+- GIVEN a schedule workflow
+- WHEN the command runs
+- THEN `octoba work` does not check an input schema
+
 ### Requirement: Schedule Outputs
 
-After the command succeeds, `octoba work` SHALL read and publish each output with the rules in [Work Outputs](work.md#requirement-output-publishing).
+After the command succeeds, `octoba work` SHALL read and publish each output with the rules in [Work Outputs](work.md#requirement-output-publishing). It SHALL check each named output schema before publishing.
 
 `Nats-Msg-Id` SHALL be deterministic from the run name, target namespace, workflow name, and output subject. A retry within the duplicate window MUST NOT publish a second message for the same output in one run. A later run SHALL publish again.
 
@@ -171,6 +177,14 @@ After the command succeeds, `octoba work` SHALL read and publish each output wit
 - GIVEN a successful schedule command that writes an output file
 - WHEN `octoba work` publishes it
 - THEN the stream holds the output on its subject
+
+#### Scenario: Schedule output schema mismatch
+
+- GIVEN a schedule output with a schema
+- AND an output file that does not match it
+- WHEN `octoba work` publishes it
+- THEN the step fails with code 1
+- AND the output is not published
 
 #### Scenario: Retry does not publish twice
 

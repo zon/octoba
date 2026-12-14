@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Run one workflow step from a dispatched message or a scheduled run, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/work.md), [Dead Letter Design](../docs/design/dead-letter.md), [Config Specification](config.md#requirement-input-mapping), and [Schedule Specification](schedule.md).
+Run one workflow step from a dispatched message or a scheduled run, validate its input and output schemas, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/work.md), [Dead Letter Design](../docs/design/dead-letter.md), [Config Specification](config.md#requirement-input-mapping), [Schema Specification](schema.md), and [Schedule Specification](schedule.md).
 
 ## Requirements
 
@@ -10,9 +10,9 @@ Run one workflow step from a dispatched message or a scheduled run, publish its 
 
 `octoba work` SHALL read the work ConfigMap at `/etc/octoba/work.yaml`, the NATS connection settings and payload limit from its environment, and the NATS credentials from `/etc/octoba/nats`. It SHALL select schedule mode when the work ConfigMap holds a cron expression; otherwise it SHALL use trigger mode. The retry number SHALL start at 0 in both modes.
 
-In trigger mode, it SHALL accept the source stream, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number. It SHALL fetch the message with JetStream `GetMsg`. It SHALL write the message body to `/inputs/body.json` and the headers to `/inputs/headers.json`. The headers file SHALL be a JSON object of string arrays and SHALL omit `Nats-*` headers.
+In trigger mode, it SHALL accept the source stream, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number. It SHALL fetch the message with JetStream `GetMsg`. After any input schema check passes, it SHALL write the message body to `/inputs/body.json` and the headers to `/inputs/headers.json`. The headers file SHALL be a JSON object of string arrays and SHALL omit `Nats-*` headers.
 
-When the stream does not hold the message, the fetch fails, or the live stream creation time differs from the epoch, the command SHALL NOT run. It SHALL publish a header-only work dead letter when the workflow has one, as described in [Work Dead Letter](#requirement-work-dead-letter), and exit with code 3.
+When the stream does not hold the message, the fetch fails, the live stream creation time differs from the epoch, or the body fails the input schema, the command SHALL NOT run. It SHALL publish a header-only work dead letter when the workflow has one, as described in [Work Dead Letter](#requirement-work-dead-letter), and exit with code 3.
 
 In schedule mode, it SHALL accept the run name, target namespace, configured workflow name, and retry number. It SHALL connect to NATS for outputs and dead letters. It MUST NOT fetch a source message, write `/inputs/body.json` or `/inputs/headers.json`, or resolve input mapping. A schedule step MUST NOT exit with code 3.
 
@@ -51,6 +51,52 @@ In schedule mode, it SHALL accept the run name, target namespace, configured wor
 - THEN it runs in schedule mode
 - AND it does not fetch a source message
 - AND it writes no input files
+
+### Requirement: Input Schema Validation
+
+In trigger mode, when the work ConfigMap names an input schema, `octoba work` SHALL validate the fetched source body against the schema document in the work ConfigMap after it fetches the message and before it writes `/inputs/body.json` or runs the command. It SHALL validate the body only, not the headers or the subject.
+
+A body that does not match SHALL be an input failure. `octoba work` SHALL NOT write the input files or run the command. It SHALL publish a header-only work dead letter when the workflow has one and exit with code 3, so Argo does not retry the step.
+
+A trigger without an input schema SHALL skip the check. A schedule MUST NOT check an input schema. See [Input Validation](schema.md#requirement-input-validation).
+
+#### Scenario: Valid body
+
+- GIVEN a trigger input schema that requires `id`
+- AND a source body with `id`
+- WHEN `octoba work` fetches the message
+- THEN the schema check passes
+- AND it writes `/inputs/body.json`
+- AND it runs the command
+
+#### Scenario: Invalid body
+
+- GIVEN a trigger input schema that requires `id`
+- AND a source body without `id`
+- WHEN `octoba work` fetches the message
+- THEN it does not write `/inputs/body.json` or `/inputs/headers.json`
+- AND it does not run the command
+- AND it exits with code 3
+
+#### Scenario: Headers and subject are not checked
+
+- GIVEN a trigger input schema
+- AND source headers and a source subject that do not match the schema shape
+- WHEN `octoba work` validates the body
+- THEN it checks only the body
+
+#### Scenario: No input schema
+
+- GIVEN a trigger without an input schema
+- AND any JSON source body
+- WHEN `octoba work` fetches the message
+- THEN it skips the schema check
+
+#### Scenario: Schedule skips the schema check
+
+- GIVEN a schedule
+- WHEN `octoba work` runs
+- THEN it does not check an input schema
 
 ### Requirement: Input Mapping
 
@@ -231,7 +277,7 @@ When the work ConfigMap lists only SSH repos, it SHALL NOT set any of these vari
 
 ### Requirement: Command Execution
 
-`octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`.
+`octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`, so the command can run `octoba validate` and `octoba publish`.
 
 It SHALL run the resolved command with its resolved arguments as a child process. It SHALL forward signals, wait for the child to exit, and pass the child's standard output and error through.
 
@@ -244,6 +290,7 @@ A non-zero child exit SHALL make `octoba work` exit with code 1. It MUST NOT pub
 - WHEN the command runs
 - THEN `OUTPUT_REVIEW_CREATED` holds `/outputs/review-created.json`
 - AND `octoba` is on `PATH`
+- AND the command can run `octoba validate` and `octoba publish`
 
 #### Scenario: Child exit is a failure
 
@@ -263,7 +310,7 @@ A non-zero child exit SHALL make `octoba work` exit with code 1. It MUST NOT pub
 
 After the command succeeds, `octoba work` SHALL read each configured output. When a file is missing, it SHALL use the output default. When there is no default, the step SHALL fail. It SHALL ignore an output that is empty after trimming whitespace.
 
-It SHALL require each remaining output to be UTF-8 JSON and to fit `limits.natsPayload`. It SHALL publish the output to its subject and wait for the stream to store it.
+It SHALL require each remaining output to be UTF-8 JSON, to fit `limits.natsPayload`, and to match its output schema when one is named. It SHALL validate the output file or default body only, not the headers. It SHALL publish the output to its subject and wait for the stream to store it. See [Output Validation](schema.md#requirement-output-validation).
 
 In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and output subject.
 
@@ -312,6 +359,37 @@ An output read, validation, or publish failure SHALL make `octoba work` exit wit
 - THEN the step fails with code 1
 - AND the output is not published
 
+#### Scenario: Output schema matches
+
+- GIVEN an output with a schema
+- AND an output file that matches it
+- WHEN `octoba work` reads the output
+- THEN it publishes the output
+
+#### Scenario: Output schema mismatch
+
+- GIVEN an output with a schema
+- AND an output file that does not match it
+- WHEN `octoba work` reads the output
+- THEN the step fails with code 1
+- AND the error names the workflow, output subject, schema, and failing path
+- AND the output is not published
+
+#### Scenario: Default matches the output schema
+
+- GIVEN an output with a schema and a matching default
+- AND no output file
+- WHEN `octoba work` reads the output
+- THEN it publishes the default
+
+#### Scenario: Schedule output schema mismatch
+
+- GIVEN a schedule output with a schema
+- AND an output file that does not match it
+- WHEN `octoba work` reads the output
+- THEN the step fails with code 1
+- AND the output is not published
+
 #### Scenario: Retry does not publish twice
 
 - GIVEN an output already published for a source message
@@ -328,13 +406,13 @@ An output read, validation, or publish failure SHALL make `octoba work` exit wit
 
 The work ConfigMap SHALL hold the workflow's dead letter and attempt limit. A workflow without a dead letter SHALL run one attempt.
 
-In trigger mode, after a failure that follows a successful fetch, `octoba work` SHALL publish the work dead letter only on the last attempt. Every attempt SHALL exit with code 1 so Argo retries the earlier attempts. A dead-letter publish failure SHALL fail the step.
+In trigger mode, after a work failure that follows a successful fetch and input validation, `octoba work` SHALL publish the work dead letter only on the last attempt. Every attempt SHALL exit with code 1 so Argo retries the earlier attempts. A dead-letter publish failure SHALL fail the step.
 
 In trigger mode, the dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body.
 
 In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase. A retry within the duplicate window MUST NOT publish a second dead letter.
 
-In trigger mode, `octoba work` SHALL publish a header-only dead letter when it cannot fetch the source message, the epoch differs, the source body is not JSON, or the envelope does not fit the payload limit. The header-only failure SHALL set `Octoba-Body-Missing: true`.
+In trigger mode, `octoba work` SHALL publish a header-only dead letter when it cannot fetch the source message, the epoch differs, the source body is not JSON, the source body fails the input schema, or the envelope does not fit the payload limit. The header-only failure SHALL set `Octoba-Body-Missing: true`.
 
 In schedule mode, the dead letter SHALL omit the source message and carry the schedule and run values described in [Schedule Dead Letter](schedule.md#requirement-schedule-dead-letter).
 
@@ -370,6 +448,15 @@ In schedule mode, the dead letter SHALL omit the source message and carry the sc
 - THEN the dead letter has no body
 - AND it sets `Octoba-Body-Missing: true`
 
+#### Scenario: Input schema failure is header-only
+
+- GIVEN a trigger input schema
+- AND a source body that does not match it
+- WHEN `octoba work` publishes the dead letter
+- THEN the dead letter has no body
+- AND it sets `Octoba-Body-Missing: true`
+- AND it exits with code 3
+
 #### Scenario: Oversized envelope is header-only
 
 - GIVEN a dead-letter envelope larger than `limits.natsPayload`
@@ -386,7 +473,7 @@ In schedule mode, the dead letter SHALL omit the source message and carry the sc
 
 ### Requirement: Work Exit Codes
 
-`octoba work` SHALL exit 0 on success, 1 on a clone, command, output, config, or dead-letter failure, and 3 when it cannot fetch the source message or the epoch differs. It MUST NOT use code 3 for any other failure. A schedule step MUST NOT exit with code 3.
+`octoba work` SHALL exit 0 on success, 1 on a clone, command, output, config, or dead-letter failure, and 3 when it cannot fetch the source message, the epoch differs, or the body fails the input schema. It MUST NOT use code 3 for any other failure. A schedule step MUST NOT exit with code 3.
 
 #### Scenario: Success
 
@@ -405,6 +492,13 @@ In schedule mode, the dead letter SHALL omit the source message and carry the sc
 - GIVEN a source message the stream no longer holds
 - WHEN `octoba work` finishes
 - THEN it exits with code 3
+
+#### Scenario: Input schema failure
+
+- GIVEN a source body that does not match the input schema
+- WHEN `octoba work` finishes
+- THEN it exits with code 3
+- AND it does not run the command
 
 #### Scenario: Schedule failure
 

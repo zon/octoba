@@ -21,6 +21,8 @@ It SHALL wait for `status.conditions[Ready]` to become true for the applied gene
 It SHALL fail when:
 
 * The config is invalid
+* A schema file is missing, outside the repository, unreadable, or invalid
+* A trigger input or output names a missing schema
 * The cluster config is missing
 * The `namespace` is not in `repoNamespaces`
 * A required Secret or key is missing
@@ -257,7 +259,7 @@ It SHALL accept `--repo` and `--timeout`. `--repo` SHALL default to the Git orig
 
 ### Requirement: Validation and Ordering
 
-`octoba apply` SHALL validate every field, default, mutual exclusion, trigger and schedule name, schedule cron expression, schedule field restriction, output, dead-letter subject, Secret, and namespace before it writes the `OctobaConfig`.
+`octoba apply` SHALL validate every field, default, mutual exclusion, trigger and schedule name, schedule cron expression, schedule field restriction, output, dead-letter subject, Secret, namespace, schema name, schema file, and schema document before it writes the `OctobaConfig`.
 
 A validation failure MUST change no resource.
 
@@ -271,6 +273,13 @@ The controller SHALL revalidate the CR because it can change without apply.
 - WHEN the user runs `octoba apply`
 - THEN the command reports an error naming the workflow field
 - AND it writes nothing
+
+#### Scenario: Invalid schema writes nothing
+
+- GIVEN a config with a schema file that does not compile
+- WHEN the user runs `octoba apply`
+- THEN the command exits non-zero with an error naming the schema
+- AND it writes no `OctobaConfig`
 
 #### Scenario: Secrets are written first
 
