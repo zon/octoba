@@ -281,8 +281,8 @@ func BuildPlan(
 
 	deletes := pruneOperations(cfg, current, desiredKeys)
 
-	sortOperations(upserts)
-	sortOperations(deletes)
+	sortOperations(upserts, false)
+	sortOperations(deletes, true)
 	operations := make([]Operation, 0, len(upserts)+len(deletes))
 	operations = append(operations, upserts...)
 	operations = append(operations, deletes...)
@@ -449,16 +449,37 @@ func keyFor(resource apply.Resource) resourceKey {
 	}
 }
 
-func sortOperations(operations []Operation) {
+// sortOperations orders resources by dependency. CronWorkflows come after the
+// WorkflowTemplates they reference so Argo can validate them when they appear.
+// Deletes use the reverse order to remove CronWorkflows before their templates.
+func sortOperations(operations []Operation, reverse bool) {
 	sort.SliceStable(operations, func(left, right int) bool {
 		leftResource := operations[left].Resource
 		rightResource := operations[right].Resource
-		if leftResource.Kind != rightResource.Kind {
-			return leftResource.Kind < rightResource.Kind
+		leftPriority := resourcePriority(leftResource.Kind)
+		rightPriority := resourcePriority(rightResource.Kind)
+		if leftPriority != rightPriority {
+			if reverse {
+				return leftPriority > rightPriority
+			}
+			return leftPriority < rightPriority
 		}
 		if leftResource.Namespace != rightResource.Namespace {
 			return leftResource.Namespace < rightResource.Namespace
 		}
 		return leftResource.Name < rightResource.Name
 	})
+}
+
+func resourcePriority(kind string) int {
+	switch kind {
+	case apply.WorkflowTemplateKind:
+		return 0
+	case apply.ConfigMapKind:
+		return 1
+	case apply.CronWorkflowKind:
+		return 2
+	default:
+		return 3
+	}
 }

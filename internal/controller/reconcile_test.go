@@ -144,6 +144,55 @@ func TestReconcileCreatesCronWorkflow(t *testing.T) {
 	}
 }
 
+func TestReconcileOrdersCronWorkflowAfterItsReferences(t *testing.T) {
+	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
+	store := newLifecycleStore()
+	reconciler := testReconciler(store, testSecrets(cfg), &memoryStatus{})
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	assertOperationOrder(t, store.creates, []string{
+		apply.WorkflowTemplateKind + "/weekday-report",
+		apply.ConfigMapKind + "/weekday-report-work",
+		apply.CronWorkflowKind + "/weekday-report",
+	})
+
+	store.updates = nil
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
+	}
+	assertOperationOrder(t, store.updates, []string{
+		apply.WorkflowTemplateKind + "/weekday-report",
+		apply.ConfigMapKind + "/weekday-report-work",
+		apply.CronWorkflowKind + "/weekday-report",
+	})
+
+	cfg.Spec.Schedule = nil
+	cfg.Spec.Triggers = testConfig().Spec.Triggers
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("third Reconcile() error = %v", err)
+	}
+	assertOperationOrder(t, store.deletes, []string{
+		apply.CronWorkflowKind + "/weekday-report",
+		apply.ConfigMapKind + "/weekday-report-work",
+		apply.WorkflowTemplateKind + "/weekday-report",
+	})
+}
+
+func assertOperationOrder(t *testing.T, operations []apply.Resource, want []string) {
+	t.Helper()
+
+	got := make([]string, 0, len(operations))
+	for _, operation := range operations {
+		got = append(got, operation.Kind+"/"+operation.Name)
+	}
+	if !equalStrings(got, want) {
+		t.Errorf("operations = %v, want %v", got, want)
+	}
+}
+
 func TestReconcileUpdatesCronWorkflow(t *testing.T) {
 	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
 	store := newLifecycleStore()
