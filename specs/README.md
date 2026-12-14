@@ -13,4 +13,5 @@
 - [NATS Connection](nats-connection.md) — start, lose, and recover the NATS connection, and gateway readiness.
 - [Validate](validate.md) — check an output subject and payload before publishing.
 - [Output](output.md) — check an output and write its output file before publishing.
+- [Input](input.md) — print the workflow input to standard output.
 - [Release](release.md) — build, publish, install, and upgrade an Octoba release and chart.

@@ -16,11 +16,11 @@ Each configured Secret mounts read-only. `octoba work` does not read it. The wor
 
 A trigger's Workflow passes the stream name, stream epoch, message sequence, source subject, target namespace, configured workflow name, and retry number as step arguments. The work ConfigMap holds the attempt limit. The retry number starts at 0.
 
-`octoba work` fetches the message with JetStream `GetMsg`. It writes the body to `/inputs/body.json` and the headers to `/inputs/headers.json`. It fails the step when the stream no longer holds the message or the stream creation time differs from the epoch.
+`octoba work` fetches the message with JetStream `GetMsg`. It writes the body to `/inputs/body.json` and the headers to `/inputs/headers.json`. [`octoba input`](commands.md#octoba-input) prints the body to standard output. It fails the step when the stream no longer holds the message or the stream creation time differs from the epoch.
 
 When the trigger sets `input.schema`, `octoba work` validates the source body against the named [schema](schema.md#input) before it writes `/inputs/body.json`. A bad body is an input failure. `octoba work` publishes a header-only work dead letter when the workflow has one. It exits with code 3, which Argo does not retry.
 
-In a trigger step, `octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds its own directory to `PATH` for [`octoba validate`](commands.md#octoba-validate-subject-file) and [`octoba output`](commands.md#octoba-output-subject-file).
+In a trigger step, `octoba work` resolves `{{subject}}`, `{{header.*}}`, and `{{body.*}}` in the workflow command, args, and output defaults. It sets each `OUTPUT_*` environment variable to its output file path. It adds its own directory to `PATH` for [`octoba input`](commands.md#octoba-input), [`octoba validate`](commands.md#octoba-validate-subject-file), and [`octoba output`](commands.md#octoba-output-subject-file).
 
 A schedule's Workflow passes the run name, target namespace, configured workflow name, and retry number as step arguments. The work ConfigMap holds the cron expression, which marks the step as a schedule.
 

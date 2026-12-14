@@ -142,3 +142,11 @@ It exits 0 when it writes the file. It exits 1 when it cannot write the file or 
 [`octoba work`](work.md#output) publishes the file when the command finishes, like any other output.
 
 The workflow command calls it directly, for example `octoba output orders.done result.json` or `jq -n '{id: 1}' | octoba output orders.done`.
+
+## `octoba input`
+
+Prints the workflow input to standard output. It reads the message body from `/inputs/body.json`, which [`octoba work`](work.md#input) writes before the command runs.
+
+When the file is absent, such as in a [schedule](schedule.md) step, it prints nothing and exits 0. It exits 1 when it cannot read the input or write standard output. It does not read the work ConfigMap or connect to NATS.
+
+The workflow command calls it directly, for example `octoba input | jq .id`.

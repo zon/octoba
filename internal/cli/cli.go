@@ -19,6 +19,7 @@ type App struct {
 	Bootstrap  BootstrapCmd     `cmd:"" help:"Create the cluster-wide Octoba resources."`
 	Validate   ValidateCmd      `cmd:"" help:"Validate an output before publishing it."`
 	Output     OutputCmd        `cmd:"" help:"Validate an output and write its file before publishing it."`
+	Input      InputCmd         `cmd:"" help:"Print the workflow input to standard output."`
 	Controller ControllerCmd    `cmd:"" help:"Run the cluster-wide controller."`
 	Work       WorkCmd          `cmd:"" help:"Run one workflow step."`
 	Gateway    GatewayCmd       `cmd:"" help:"Run the webhook gateway."`
