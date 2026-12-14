@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,6 +81,7 @@ triggers:
   orders.created:
     command: [run]
 `)
+	writeFile(t, root, "schemas/invoice.json", `{"type": "object"}`)
 
 	set, err := Load(root)
 	if err != nil {
@@ -93,6 +95,181 @@ triggers:
 	want := filepath.Join(root, "schemas", "invoice.json")
 	if schema.File != want {
 		t.Errorf("schema file = %q, want %q", schema.File, want)
+	}
+}
+
+func TestLoadReadsSchemaFile(t *testing.T) {
+	tests := []struct {
+		name     string
+		file     string
+		contents string
+	}{
+		{
+			name:     "json",
+			file:     "schemas/order.json",
+			contents: `{"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}`,
+		},
+		{
+			name: "yaml",
+			file: "schemas/order.yaml",
+			contents: `type: object
+required: [id]
+properties:
+  id: {type: string}
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/config.yaml", "namespace: shop\nschemas:\n  order: "+tt.file+"\ntriggers:\n  orders.created:\n    command: [run]\n")
+			writeFile(t, root, tt.file, tt.contents)
+
+			set, err := Load(root)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+
+			schema := set.Configs[0].Schemas["order"]
+			if schema == nil {
+				t.Fatal("schema order = nil, want the loaded document")
+			}
+			if got := schema.Document["type"]; got != "object" {
+				t.Errorf("schema type = %v, want object", got)
+			}
+			properties, ok := schema.Document["properties"].(map[string]any)
+			if !ok {
+				t.Fatalf("schema properties = %T, want an object", schema.Document["properties"])
+			}
+			if _, ok := properties["id"]; !ok {
+				t.Errorf("schema properties = %v, want id", properties)
+			}
+		})
+	}
+}
+
+func TestLoadReadsChangedSchemaFileOnNextLoad(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+schemas:
+  order: schemas/order.json
+triggers:
+  orders.created:
+    command: [run]
+`)
+	writeFile(t, root, "schemas/order.json", `{"type": "object"}`)
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("first Load() error = %v", err)
+	}
+	if got := set.Configs[0].Schemas["order"].Document["type"]; got != "object" {
+		t.Errorf("first schema type = %v, want object", got)
+	}
+
+	writeFile(t, root, "schemas/order.json", `{"type": "string"}`)
+
+	set, err = Load(root)
+	if err != nil {
+		t.Fatalf("second Load() error = %v", err)
+	}
+	if got := set.Configs[0].Schemas["order"].Document["type"]; got != "string" {
+		t.Errorf("second schema type = %v, want string", got)
+	}
+}
+
+func TestLoadRejectsSchemaFileErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		contents  string
+		directory bool
+		write     bool
+		contains  []string
+	}{
+		{
+			name:     "missing",
+			contains: []string{"schemas/order.json", "read"},
+		},
+		{
+			name:      "unreadable",
+			directory: true,
+			contains:  []string{"schemas/order.json", "read"},
+		},
+		{
+			name:     "invalid yaml",
+			write:    true,
+			contents: "type: [object\n",
+			contains: []string{"schemas/order.json", "parse"},
+		},
+		{
+			name:     "not an object",
+			write:    true,
+			contents: "- type: object\n",
+			contains: []string{"schemas/order.json", "object"},
+		},
+		{
+			name:     "does not compile",
+			write:    true,
+			contents: "type: banana\n",
+			contains: []string{"schemas/order.json", "/type"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+schemas:
+  order: schemas/order.json
+triggers:
+  orders.created:
+    command: [run]
+`)
+			path := filepath.Join(root, "schemas", "order.json")
+			if tt.directory {
+				if err := os.MkdirAll(path, 0o755); err != nil {
+					t.Fatalf("MkdirAll(%q) error = %v", path, err)
+				}
+			}
+			if tt.write {
+				writeFile(t, root, "schemas/order.json", tt.contents)
+			}
+
+			_, err := Load(root)
+			configErr := requireConfigError(t, err)
+			if configErr.Field != "schemas.order" {
+				t.Errorf("error field = %q, want %q", configErr.Field, "schemas.order")
+			}
+			for _, part := range append([]string{"order"}, tt.contains...) {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
+			}
+		})
+	}
+}
+
+func TestLoadRejectsInvalidInlineSchema(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+schemas:
+  order:
+    type: banana
+triggers:
+  orders.created:
+    command: [run]
+`)
+
+	_, err := Load(root)
+	configErr := requireConfigError(t, err)
+	if configErr.Field != "schemas.order" {
+		t.Errorf("error field = %q, want %q", configErr.Field, "schemas.order")
+	}
+	for _, part := range []string{"order", "/type"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
 	}
 }
 

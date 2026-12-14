@@ -639,6 +639,55 @@ func TestApplyInvalidConfigChangesNothing(t *testing.T) {
 	}
 }
 
+func TestApplyRejectsInvalidSchemaFileBeforeWriting(t *testing.T) {
+	tests := []struct {
+		name     string
+		contents string
+		write    bool
+		contains []string
+	}{
+		{
+			name:     "missing file",
+			contains: []string{"schemas.order", "schemas/order.json"},
+		},
+		{
+			name:     "invalid document",
+			write:    true,
+			contents: "type: banana\n",
+			contains: []string{"schemas.order", "/type"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\nschemas:\n  order: schemas/order.json\ntriggers:\n  orders.created:\n    command: [run]\n")
+			if tt.write {
+				writeApplyFile(t, root, "schemas/order.json", tt.contents)
+			}
+
+			client := fake.NewSimpleClientset(
+				applyClusterConfigMap("octoba"),
+				applyNATSSecret("octoba"),
+				applyRepoNATSSecret("orders"),
+			)
+			dynamicClient := fakeApplyDynamicClient()
+
+			err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, applyOptions{Repo: "github.com/zon/orders"})
+			if err == nil {
+				t.Fatal("applyRepositoryAtWith() error = nil, want a schema file error")
+			}
+			for _, part := range tt.contains {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
+			}
+			assertNoApplyMutations(t, client)
+			assertNoApplyOctobaConfigs(t, dynamicClient, "orders")
+		})
+	}
+}
+
 func TestApplyRejectsFormerWorkflowsMap(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nworkflows:\n  orders.created:\n    command: [run]\n")

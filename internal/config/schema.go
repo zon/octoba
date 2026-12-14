@@ -2,11 +2,13 @@ package config
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
 
+	"github.com/zon/octoba/internal/schema"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -48,20 +50,46 @@ func (c *Config) resolveSchemas(root string) error {
 			return &Error{File: c.File, Field: field, Message: err.Error()}
 		}
 
-		schema := c.Schemas[name]
-		if schema == nil {
+		entry := c.Schemas[name]
+		if entry == nil {
 			return &Error{File: c.File, Field: field, Message: "schema must be an object or a file path"}
 		}
-		if !schema.fileForm {
-			continue
+		if entry.fileForm {
+			file, err := resolveSchemaFile(entry.File, root)
+			if err != nil {
+				return &Error{File: c.File, Field: field, Message: err.Error()}
+			}
+			entry.File = file
+			if err := entry.loadDocument(); err != nil {
+				return &Error{File: c.File, Field: field, Message: err.Error()}
+			}
 		}
-
-		file, err := resolveSchemaFile(schema.File, root)
-		if err != nil {
-			return &Error{File: c.File, Field: field, Message: err.Error()}
+		if _, err := schema.Compile(name, entry.Document); err != nil {
+			message := err.Error()
+			if entry.File != "" {
+				message = fmt.Sprintf("file %q: %s", entry.File, message)
+			}
+			return &Error{File: c.File, Field: field, Message: message}
 		}
-		schema.File = file
 	}
+	return nil
+}
+
+func (s *Schema) loadDocument() error {
+	data, err := os.ReadFile(s.File)
+	if err != nil {
+		return fmt.Errorf("read file %q: %v", s.File, err)
+	}
+
+	var document any
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return fmt.Errorf("parse file %q: %v", s.File, err)
+	}
+	object, ok := document.(map[string]any)
+	if !ok {
+		return fmt.Errorf("file %q must hold a JSON object", s.File)
+	}
+	s.Document = object
 	return nil
 }
 
