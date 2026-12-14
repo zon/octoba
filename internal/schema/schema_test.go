@@ -123,6 +123,43 @@ func TestCompileRejectsDocumentThatDoesNotCompile(t *testing.T) {
 	}
 }
 
+func TestValidateMatchingValue(t *testing.T) {
+	compiled, err := Compile("order", map[string]any{
+		"type":     "object",
+		"required": []any{"id"},
+		"properties": map[string]any{
+			"id": map[string]any{"type": "string"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+
+	if err := compiled.Validate(map[string]any{"id": "123"}); err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+}
+
+func TestValidateReportsFailingPath(t *testing.T) {
+	compiled, err := Compile("order", map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"id": map[string]any{"type": "string"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+
+	err = compiled.Validate(map[string]any{"id": 123})
+	if err == nil {
+		t.Fatal("Validate() error = nil, want a mismatch")
+	}
+	if !strings.Contains(err.Error(), "/id") {
+		t.Errorf("error = %q, want it to name the failing path", err)
+	}
+}
+
 func TestCompileDefaultsToDraft2020(t *testing.T) {
 	document := map[string]any{"prefixItems": "not an array"}
 

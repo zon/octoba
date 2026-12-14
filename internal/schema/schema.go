@@ -37,6 +37,14 @@ func Compile(name string, document any) (*Schema, error) {
 	return &Schema{compiled: compiled}, nil
 }
 
+// Validate reports whether value matches the compiled schema.
+func (s *Schema) Validate(value any) error {
+	if s == nil || s.compiled == nil {
+		return fmt.Errorf("schema is not compiled")
+	}
+	return s.compiled.Validate(value)
+}
+
 // Error reports the schema and the failing value or path.
 type Error struct {
 	Name    string

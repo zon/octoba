@@ -443,6 +443,68 @@ func TestRunDeadLetterHeaderOnlyWhenEpochDiffers(t *testing.T) {
 	}
 }
 
+func TestRunInputSchemaFailurePublishesHeaderOnlyDeadLetter(t *testing.T) {
+	publisher := &fakePublisher{}
+	files := newFakeFilesystem()
+	runner := &fakeRunner{}
+	args := deadLetterArgs()
+	args.Epoch = deadLetterNow.Format(time.RFC3339)
+
+	err := Run(context.Background(), args, Runtime{
+		ConfigPath: writeConfig(t, `
+command: [run]
+attempts: 2
+input:
+  schema: order
+schemas:
+  order:
+    type: object
+    required: [id]
+    properties:
+      id: {type: string}
+deadLetter:
+  subject: orders.failed
+  attempts: 2
+`),
+		InputDir:   "/inputs",
+		Getenv:     workEnvironment(),
+		Filesystem: files,
+		JetStream: &fakeJetStream{
+			message: &nats.RawStreamMsg{
+				Subject: "orders.created",
+				Data:    []byte(`{"id":123}`),
+				Header:  nats.Header{"Content-Type": {"application/json"}},
+			},
+			info: &nats.StreamInfo{Created: deadLetterNow},
+		},
+		Clock:     fakeClock{now: deadLetterNow},
+		Runner:    runner,
+		Publisher: publisher,
+		Secret:    &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want an input schema failure")
+	}
+	if !InputExitCode(err) {
+		t.Fatalf("Run() error = %T, want an input failure", err)
+	}
+	if code := ExitCode(err); code != 3 {
+		t.Errorf("ExitCode() = %d, want 3", code)
+	}
+	for _, text := range []string{"orders-created", "orders.created", "order", "/id"} {
+		if !strings.Contains(err.Error(), text) {
+			t.Errorf("error = %q, want it to contain %q", err, text)
+		}
+	}
+	if files.writes != 0 {
+		t.Errorf("wrote %d files, want no inputs", files.writes)
+	}
+	if runner.calls != 0 {
+		t.Errorf("runner calls = %d, want no command", runner.calls)
+	}
+	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
+}
+
 func TestExecuteDeadLetterDuplicateSuppression(t *testing.T) {
 	publisher := &fakePublisher{}
 	plan := newDeadLetterPlan(1, 0)
