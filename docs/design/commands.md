@@ -133,7 +133,7 @@ It exits 0 when every check passes. It exits 1 on a check failure, a missing fil
 
 The work step provides the environment, including the payload limit from the cluster config.
 
-## `octoba publish <subject> [<file>]`
+## `octoba output <subject> [<file>]`
 
 Uses the same interface and checks as [`octoba validate`](#octoba-validate-subject-file), then writes one [output](config.md#output) file. Like `octoba validate`, it does not connect to NATS.
 
@@ -141,4 +141,4 @@ It exits 0 when it writes the file. It exits 1 when it cannot write the file or 
 
 [`octoba work`](work.md#output) publishes the file when the command finishes, like any other output.
 
-The workflow command calls it directly, for example `octoba publish orders.done result.json` or `jq -n '{id: 1}' | octoba publish orders.done`.
+The workflow command calls it directly, for example `octoba output orders.done result.json` or `jq -n '{id: 1}' | octoba output orders.done`.

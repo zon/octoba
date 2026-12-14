@@ -44,7 +44,7 @@ triggers:
       - subject: dependencies.outdated
         schema: outdated-dependencies
         fanout: true
-    prompt: Use the find-outdated-dependencies skill. Publish the direct outdated dependencies with `octoba publish dependencies.outdated`.
+    prompt: Use the find-outdated-dependencies skill. Publish the direct outdated dependencies with `octoba output dependencies.outdated`.
 
   dependencies.outdated:
     name: update-dependency

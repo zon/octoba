@@ -68,7 +68,7 @@ Add `schemas` to name JSON Schema documents. A trigger may set `input.schema` to
 
 `octoba validate <subject> [<file>]` now reads the work ConfigMap and requires `<subject>` to name one of the workflow outputs. It accepts an optional file and reads standard input when the file is absent or `-`. See [Validate](design/commands.md#octoba-validate-subject-file).
 
-`octoba publish <subject> [<file>]` runs the same checks, then writes the output file. See [Publish](design/commands.md#octoba-publish-subject-file).
+`octoba output <subject> [<file>]` runs the same checks, then writes the output file. See [Output](design/commands.md#octoba-output-subject-file).
 
 ## Flag Changes
 

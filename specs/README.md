@@ -12,5 +12,5 @@
 - [Work](work.md) — run a trigger or schedule workflow step, validate its bodies, publish its outputs, and dead-letter failures.
 - [NATS Connection](nats-connection.md) — start, lose, and recover the NATS connection, and gateway readiness.
 - [Validate](validate.md) — check an output subject and payload before publishing.
-- [Publish](publish.md) — check an output and write its output file before publishing.
+- [Output](output.md) — check an output and write its output file before publishing.
 - [Release](release.md) — build, publish, install, and upgrade an Octoba release and chart.

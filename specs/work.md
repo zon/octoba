@@ -277,7 +277,7 @@ When the work ConfigMap lists only SSH repos, it SHALL NOT set any of these vari
 
 ### Requirement: Command Execution
 
-`octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`, so the command can run `octoba validate` and `octoba publish`.
+`octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`, so the command can run `octoba validate` and `octoba output`.
 
 It SHALL run the resolved command with its resolved arguments as a child process. It SHALL forward signals, wait for the child to exit, and pass the child's standard output and error through.
 
@@ -290,7 +290,7 @@ A non-zero child exit SHALL make `octoba work` exit with code 1. It MUST NOT pub
 - WHEN the command runs
 - THEN `OUTPUT_REVIEW_CREATED` holds `/outputs/review-created.json`
 - AND `octoba` is on `PATH`
-- AND the command can run `octoba validate` and `octoba publish`
+- AND the command can run `octoba validate` and `octoba output`
 
 #### Scenario: Child exit is a failure
 

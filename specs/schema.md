@@ -144,7 +144,7 @@ A body that does not match SHALL fail the step with code 1 and publish nothing f
 
 A fanout output body SHALL be a JSON array. Its schema SHALL validate the array and allow arrays. A schema type that conflicts with an array SHALL fail config validation.
 
-[`octoba validate`](validate.md#requirement-validate-command) and [`octoba publish`](publish.md#requirement-publish-command) SHALL run the same schema check before they succeed.
+[`octoba validate`](validate.md#requirement-validate-command) and [`octoba output`](output.md#requirement-output-command) SHALL run the same schema check before they succeed.
 
 #### Scenario: Output file matches
 
@@ -197,11 +197,11 @@ A fanout output body SHALL be a JSON array. Its schema SHALL validate the array 
 - THEN the step fails with code 1
 - AND the output is not published
 
-#### Scenario: Validate and publish use the same check
+#### Scenario: Validate and output use the same check
 
 - GIVEN an output with a schema
 - AND a body that does not match it
-- WHEN the user runs `octoba validate` or `octoba publish`
+- WHEN the user runs `octoba validate` or `octoba output`
 - THEN both commands fail with the same schema check
 
 ### Requirement: Schema Distribution
@@ -210,7 +210,7 @@ A fanout output body SHALL be a JSON array. Its schema SHALL validate the array 
 
 The controller SHALL write only the schema documents named by a workflow's input and outputs into that workflow's work ConfigMap. An unused schema SHALL stay out.
 
-`octoba work`, `octoba validate`, and `octoba publish` SHALL read the documents from the work ConfigMap. They MUST NOT read a schema file.
+`octoba work`, `octoba validate`, and `octoba output` SHALL read the documents from the work ConfigMap. They MUST NOT read a schema file.
 
 A schema file change SHALL take effect on the next `octoba apply`. The controller SHALL compile the stored documents again before it renders a workflow.
 

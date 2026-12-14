@@ -285,7 +285,7 @@ When workflows complete, they publish UTF-8 JSON messages to the NATS subjects m
 
 For example, `review.created` produces `OUTPUT_REVIEW_CREATED` and `/outputs/review-created.json`.
 
-The environment variable holds the file path. `octoba work` sets it for the workflow command. The command writes the output to that path. It may also call [`octoba validate`](commands.md#octoba-validate-subject-file) to check the body or [`octoba publish`](commands.md#octoba-publish-subject-file) to check and write it.
+The environment variable holds the file path. `octoba work` sets it for the workflow command. The command writes the output to that path. It may also call [`octoba validate`](commands.md#octoba-validate-subject-file) to check the body or [`octoba output`](commands.md#octoba-output-subject-file) to check and write it.
 
 Output can be an object instead of a string. The object can override the environment variable or file path, provide a default value, name a schema, and turn on fanout:
 
@@ -298,7 +298,7 @@ schema: string
 fanout: boolean
 ```
 
-`schema` names a [schema](#schemas). Octoba checks the body against it before publishing, whether the body came from the output file or `octoba publish`. See [Schema](schema.md#output).
+`schema` names a [schema](#schemas). Octoba checks the body against it before publishing, whether the body came from the output file or `octoba output`. See [Schema](schema.md#output).
 
 When `fanout` is true, the output body must be a JSON array. Octoba publishes one message for each item to the output subject. A schema on a fanout output must allow arrays. A conflicting schema fails validation.
 
