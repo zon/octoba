@@ -85,7 +85,7 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 
 A config holds at least one trigger or schedule. The CRD allows either list to be empty. The controller rejects a resource with neither.
 
-`image` holds `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `schemas` maps a name to a JSON Schema document. [`octoba apply`](commands.md#octoba-apply) reads a schema file and stores the document, so `spec.schemas` never holds a path. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `workingDir`, and `githubInstallationId`.
+`image` holds `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `schemas` maps a name to a JSON Schema document. [`octoba apply`](commands.md#octoba-apply) reads a schema file and stores the document, so `spec.schemas` never holds a path. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `branch`, `workingDir`, and `githubInstallationId`.
 
 A trigger holds:
 

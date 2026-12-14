@@ -135,6 +135,8 @@ Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git
 
 Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config MUST NOT use the same `dir`.
 
+An entry MAY set `branch`. When set, the work step checks out that branch. Without it, the work step uses the default branch.
+
 An entry MAY set `workingDir`. It MUST default to `false`. At most one entry MAY set it to `true`. A second entry that sets it to `true` MUST be an error.
 
 An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUST be set only on an HTTPS repo. Without it, the work step resolves the installation. See [Git Auth](../docs/design/git-auth.md#installation).
@@ -182,6 +184,12 @@ An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUS
 - GIVEN an SSH repo with `githubInstallationId: "7890"`
 - WHEN the config is validated
 - THEN the command reports an error naming the field
+
+#### Scenario: Repository branch
+
+- GIVEN a repo with `branch: dev`
+- WHEN the config is validated
+- THEN the repo keeps `dev` as its branch
 
 #### Scenario: Duplicate repository directory
 

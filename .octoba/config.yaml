@@ -34,6 +34,7 @@ schemas:
 
 repos:
   - uri: https://github.com/zon/octoba
+    branch: dev
     workingDir: true
 
 triggers:
@@ -48,4 +49,4 @@ triggers:
   dependencies.outdated:
     input:
       schema: outdated-dependency
-    prompt: Use the update-dependency skill to update the input dependency. Check out the dev branch and open the pull request against dev.
+    prompt: Use the update-dependency skill to update the input dependency. Open the pull request against dev.

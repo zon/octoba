@@ -127,6 +127,8 @@ The repository goes into the work directory under its base name. The base name i
 
 `dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`. Two repositories in one config file must not use the same directory.
 
+`branch` checks out that branch after the clone. Without it, the clone uses the default branch.
+
 `workingDir` makes the repository directory the working directory for the workflow command. It defaults to `false`. At most one repository in a config file may set it to `true`. A config file with more than one fails validation.
 
 Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. One Secret serves the whole namespace and holds credentials for every transport the config uses. See [Git Auth](git-auth.md#credentials) for the required keys and the Secret example.

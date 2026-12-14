@@ -14,6 +14,7 @@ repos:
   - uri: github.com/zon/octoba
   - uri: github.com/zon/service.git
     dir: service
+    branch: dev
     workingDir: true
   - uri: https://gitlab.com/group/project.git
   - uri: git@github.com:zon/other.git
@@ -30,7 +31,7 @@ triggers:
 	got := set.Configs[0].Repos
 	want := []Repo{
 		{URI: "github.com/zon/octoba", Dir: "octoba"},
-		{URI: "github.com/zon/service.git", Dir: "service", WorkingDir: true},
+		{URI: "github.com/zon/service.git", Dir: "service", Branch: "dev", WorkingDir: true},
 		{URI: "https://gitlab.com/group/project.git", Dir: "project"},
 		{URI: "git@github.com:zon/other.git", Dir: "other"},
 	}
@@ -40,6 +41,7 @@ triggers:
 	for index := range want {
 		if got[index].URI != want[index].URI ||
 			got[index].Dir != want[index].Dir ||
+			got[index].Branch != want[index].Branch ||
 			got[index].WorkingDir != want[index].WorkingDir {
 			t.Errorf("repos[%d] = %+v, want %+v", index, got[index], want[index])
 		}

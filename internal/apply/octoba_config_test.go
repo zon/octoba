@@ -23,6 +23,7 @@ repos:
   - github.com/zon/octoba
   - uri: https://github.com/zon/other
     dir: other
+    branch: dev
     workingDir: true
     githubInstallationId: "42"
 triggers:
@@ -96,6 +97,7 @@ triggers:
 	}
 	if spec.Repos[1].URI != "https://github.com/zon/other" ||
 		spec.Repos[1].Dir != "other" ||
+		spec.Repos[1].Branch != "dev" ||
 		!spec.Repos[1].WorkingDir ||
 		spec.Repos[1].GitHubInstallationID != "42" {
 		t.Errorf("second repo = %#v, want the expanded repository object", spec.Repos[1])

@@ -138,6 +138,8 @@ It MUST NOT prompt for credentials.
 
 A clone, installation lookup, or token exchange failure SHALL make `octoba work` exit with code 1. It MUST NOT run the command or publish output.
 
+When a repo sets `branch`, it SHALL clone and check out that branch. A branch that cannot be checked out SHALL be a clone failure.
+
 The command SHALL run in `/workspace` by default. When a repo sets `workingDir: true`, the command SHALL run in that repo's directory.
 
 #### Scenario: Repositories are cloned
@@ -146,6 +148,19 @@ The command SHALL run in `/workspace` by default. When a repo sets `workingDir: 
 - WHEN `octoba work` runs
 - THEN both repositories are cloned into their directories under `/workspace`
 - AND the command runs after both clones finish
+
+#### Scenario: Repository branch is checked out
+
+- GIVEN a repo with `branch: dev`
+- WHEN `octoba work` clones it
+- THEN the `dev` branch is checked out
+
+#### Scenario: Missing branch fails the clone
+
+- GIVEN a repo with a `branch` that does not exist
+- WHEN `octoba work` clones it
+- THEN it exits with code 1
+- AND it does not run the command
 
 #### Scenario: Directory override
 

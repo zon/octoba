@@ -28,7 +28,7 @@ In a schedule step, `octoba work` connects to NATS for outputs and dead letters.
 
 ## Repositories
 
-The work ConfigMap holds the `repos` list from the [repository config](config.md#repos). `octoba work` clones each repository into the `/workspace` work directory before it runs the command. The clone uses the configured `dir` or the repository base name. It chooses SSH or HTTPS from the `uri`. See [Git Auth](git-auth.md).
+The work ConfigMap holds the `repos` list from the [repository config](config.md#repos). `octoba work` clones each repository into the `/workspace` work directory before it runs the command. The clone uses the configured `dir` or the repository base name. When the repo sets `branch`, the clone checks out that branch. It chooses SSH or HTTPS from the `uri`. See [Git Auth](git-auth.md).
 
 It reads credentials from the `octoba-git` Secret at `/etc/octoba/git`. For SSH it uses the private key and optional known hosts. For HTTPS it uses the GitHub App key and the repo's optional `githubInstallationId` to mint an installation token. It resolves the installation when the field is absent. It uses `gh` as the Git credential helper. It does not print the token or write it to disk. It does not prompt.
 

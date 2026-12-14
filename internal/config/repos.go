@@ -27,6 +27,7 @@ const (
 type Repo struct {
 	URI                  string    `yaml:"uri" json:"uri"`
 	Dir                  string    `yaml:"dir" json:"dir"`
+	Branch               string    `yaml:"branch,omitempty" json:"branch,omitempty"`
 	WorkingDir           bool      `yaml:"workingDir" json:"workingDir,omitempty"`
 	GitHubInstallationID string    `yaml:"githubInstallationId,omitempty" json:"githubInstallationId,omitempty"`
 	Transport            Transport `yaml:"-" json:"-"`
@@ -83,6 +84,7 @@ func (c *Config) resolveRepos() error {
 		}
 
 		repo.URI = strings.TrimSpace(repo.URI)
+		repo.Branch = strings.TrimSpace(repo.Branch)
 		repo.Transport = transport
 		if !repo.dirSet && repo.Dir == "" {
 			repo.Dir = repoDirectory(path)

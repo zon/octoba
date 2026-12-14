@@ -85,6 +85,8 @@ spec:
                         type: string
                       dir:
                         type: string
+                      branch:
+                        type: string
                       workingDir:
                         type: boolean
                       githubInstallationId:

@@ -135,6 +135,50 @@ func TestCloneCommandWithoutKnownHostsUsesImageDefaults(t *testing.T) {
 	}
 }
 
+func TestCloneCommandChecksOutBranch(t *testing.T) {
+	workspace := t.TempDir()
+	privateKey := filepath.Join(t.TempDir(), GitPrivateKeyFile)
+	if err := os.WriteFile(privateKey, []byte("key"), 0o600); err != nil {
+		t.Fatalf("write private key: %v", err)
+	}
+
+	command, cleanup, err := cloneCommand(context.Background(), Clone{
+		URL:        "git@github.com:zon/octoba",
+		Directory:  filepath.Join(workspace, "octoba"),
+		Branch:     "dev",
+		PrivateKey: privateKey,
+	})
+	if err != nil {
+		t.Fatalf("cloneCommand() error = %v", err)
+	}
+	defer cleanup()
+
+	want := "clone --branch dev git@github.com:zon/octoba " + filepath.Join(workspace, "octoba")
+	if got := strings.Join(command.Args[1:], " "); got != want {
+		t.Errorf("arguments = %q, want %q", got, want)
+	}
+}
+
+func TestCloneCommandHTTPSChecksOutBranch(t *testing.T) {
+	workspace := t.TempDir()
+	command, cleanup, err := cloneCommand(context.Background(), Clone{
+		URL:       "https://github.com/zon/octoba",
+		Directory: filepath.Join(workspace, "octoba"),
+		Branch:    "feature/test",
+		Host:      "github.com",
+		Token:     "token",
+	})
+	if err != nil {
+		t.Fatalf("cloneCommand() error = %v", err)
+	}
+	defer cleanup()
+
+	want := "clone --branch feature/test https://github.com/zon/octoba " + filepath.Join(workspace, "octoba")
+	if got := strings.Join(command.Args[1:], " "); got != want {
+		t.Errorf("arguments = %q, want %q", got, want)
+	}
+}
+
 func TestCloneCommandErrors(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -350,6 +394,7 @@ func TestCloneSpecsPinnedInstallation(t *testing.T) {
 	clones, err := cloneSpecs(context.Background(), []config.Repo{{
 		URI:                  "https://github.com/zon/octoba",
 		Dir:                  "octoba",
+		Branch:               "dev",
 		GitHubInstallationID: "7890",
 	}}, "/workspace", t.TempDir(), app)
 	if err != nil {
@@ -368,6 +413,9 @@ func TestCloneSpecsPinnedInstallation(t *testing.T) {
 	}
 	if clone.Directory != "/workspace/octoba" {
 		t.Errorf("directory = %q, want /workspace/octoba", clone.Directory)
+	}
+	if clone.Branch != "dev" {
+		t.Errorf("branch = %q, want dev", clone.Branch)
 	}
 	if clone.Token != "pinned-token" {
 		t.Errorf("token = %q, want pinned-token", clone.Token)
