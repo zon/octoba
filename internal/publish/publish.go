@@ -12,6 +12,7 @@ import (
 
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
+	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/subjects"
 	"github.com/zon/octoba/internal/validate"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -250,15 +251,15 @@ func readInput(args Args, runtime Runtime) ([]byte, string, error) {
 }
 
 func workflowImage(subject string, match matchedTrigger) (string, error) {
-	image := match.trigger.Image
+	image := match.config.Spec.PublishImage
 	if image == nil {
-		image = match.config.Spec.Image
+		image = config.DefaultPublishImage()
 	}
 	if image == nil || strings.TrimSpace(image.Repository) == "" {
 		return "", fmt.Errorf(
-			"publish subject %q: trigger %q has no image",
+			"publish subject %q: OctobaConfig %q has no publishImage",
 			subject,
-			match.trigger.Name,
+			match.config.Name,
 		)
 	}
 	if image.Tag == "" {

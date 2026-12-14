@@ -11,11 +11,16 @@ import (
 	"time"
 
 	"github.com/zon/octoba/internal/subjects"
+	"github.com/zon/octoba/internal/version"
 	"go.yaml.in/yaml/v4"
 )
 
-// DefaultOctobaNamespace is used when a config file does not set octobaNamespace.
-const DefaultOctobaNamespace = "octoba"
+const (
+	// DefaultOctobaNamespace is used when a config file does not set octobaNamespace.
+	DefaultOctobaNamespace = "octoba"
+	// DefaultPublishImageRepository is the plain Octoba image publish workflows use.
+	DefaultPublishImageRepository = "ghcr.io/zon/octoba"
+)
 
 // DefaultWorkflowTTL is the cluster workflow TTL used when the cluster config does not set one.
 const DefaultWorkflowTTL = 168 * time.Hour
@@ -42,6 +47,7 @@ type Config struct {
 	Namespace       string               `yaml:"namespace"`
 	OctobaNamespace string               `yaml:"octobaNamespace"`
 	Image           *Image               `yaml:"image"`
+	PublishImage    *Image               `yaml:"publishImage"`
 	Model           string               `yaml:"model"`
 	Schemas         map[string]*Schema   `yaml:"schemas"`
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
@@ -55,6 +61,14 @@ type Config struct {
 type Image struct {
 	Repository string `yaml:"repository" json:"repository"`
 	Tag        string `yaml:"tag" json:"tag,omitempty"`
+}
+
+// DefaultPublishImage returns the plain Octoba image matching the running version.
+func DefaultPublishImage() *Image {
+	return &Image{
+		Repository: DefaultPublishImageRepository,
+		Tag:        strings.TrimPrefix(version.Get(), "v"),
+	}
 }
 
 // UnmarshalYAML accepts a repository or repository:tag string or an image object.
@@ -227,6 +241,9 @@ func loadFile(root string, load loadOptions) (*Config, error) {
 	if config.OctobaNamespace == "" {
 		config.OctobaNamespace = DefaultOctobaNamespace
 	}
+	if config.PublishImage == nil {
+		config.PublishImage = DefaultPublishImage()
+	}
 	if err := config.resolveSchemas(root); err != nil {
 		return nil, err
 	}
@@ -298,6 +315,9 @@ func (c *Config) validateWorkflowSources() error {
 
 func (c *Config) validateWorkflows(workflowTTL time.Duration) error {
 	if err := validateImage(c.Image, c.File, "image"); err != nil {
+		return err
+	}
+	if err := validateImage(c.PublishImage, c.File, "publishImage"); err != nil {
 		return err
 	}
 	if err := c.validateTopLevelDeadLetter(); err != nil {

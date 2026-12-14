@@ -15,6 +15,7 @@ func TestConvertConfigExpandsAuthoringValues(t *testing.T) {
 namespace: shop
 octobaNamespace: system
 image: ghcr.io/zon/octoba:1.2.3
+publishImage: ghcr.io/zon/octoba:9.9.9
 model: anthropic/claude-sonnet-5-5
 deadLetter: orders.failed
 secrets:
@@ -79,6 +80,9 @@ triggers:
 	}
 	if spec.Image == nil || spec.Image.Repository != "ghcr.io/zon/octoba" || spec.Image.Tag != "1.2.3" {
 		t.Errorf("image = %#v, want the expanded top-level image", spec.Image)
+	}
+	if spec.PublishImage == nil || spec.PublishImage.Repository != "ghcr.io/zon/octoba" || spec.PublishImage.Tag != "9.9.9" {
+		t.Errorf("publishImage = %#v, want the expanded publish image", spec.PublishImage)
 	}
 	if spec.Model != "anthropic/claude-sonnet-5-5" {
 		t.Errorf("model = %q, want the top-level model", spec.Model)
@@ -234,7 +238,7 @@ triggers:
 	if !ok {
 		t.Fatalf("spec = %#v, want an object", raw["spec"])
 	}
-	for field, want := range map[string]string{"image": "repository", "deadLetter": "subject"} {
+	for field, want := range map[string]string{"image": "repository", "publishImage": "repository", "deadLetter": "subject"} {
 		object, ok := spec[field].(map[string]any)
 		if !ok {
 			t.Fatalf("spec.%s = %#v, want an object", field, spec[field])

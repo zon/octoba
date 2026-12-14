@@ -12,6 +12,9 @@ func (c *Config) validateInputMappings() error {
 	if err := validateImageMappings(c.Image, c.File, "image"); err != nil {
 		return err
 	}
+	if err := validateImageMappings(c.PublishImage, c.File, "publishImage"); err != nil {
+		return err
+	}
 	if err := validateDisallowedInputMapping(c.File, "model", c.Model); err != nil {
 		return err
 	}

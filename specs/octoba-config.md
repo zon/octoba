@@ -18,6 +18,7 @@ It SHALL carry `app.kubernetes.io/managed-by: Octoba`, `app.kubernetes.io/part-o
 
 * `octobaNamespace` — required
 * `image` — optional default image
+* `publishImage` — optional image for `octoba publish` Workflows
 * `model` — optional default model
 * `schemas` — optional named JSON Schema documents
 * `deadLetter` — optional default dead letter
@@ -105,6 +106,7 @@ It SHALL:
 * Copy each schedule cron key into `cron`
 * Load each schema file, then copy the documents, each trigger `input`, and each output `schema` into the CR
 * Move `namespace` to `metadata.namespace`
+* Set `publishImage` to the plain Octoba image when the config omits it
 * Set `openCodeSecret` when any trigger or schedule has an effective model
 
 #### Scenario: Shorthands are expanded
@@ -112,6 +114,12 @@ It SHALL:
 - GIVEN `image: ghcr.io/zon/octoba:1.2.3`
 - WHEN apply converts the config
 - THEN `spec.image` holds `repository: ghcr.io/zon/octoba` and `tag: 1.2.3`
+
+#### Scenario: Publish image defaults during conversion
+
+- GIVEN a config without `publishImage` and a CLI version `v1.2.3-d42`
+- WHEN apply converts the config
+- THEN `spec.publishImage` holds `repository: ghcr.io/zon/octoba` and `tag: 1.2.3-d42`
 
 #### Scenario: Trigger map key becomes a subject
 

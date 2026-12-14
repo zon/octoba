@@ -50,6 +50,7 @@ type OctobaCondition struct {
 type OctobaConfigSpec struct {
 	OctobaNamespace string                    `json:"octobaNamespace" yaml:"octobaNamespace"`
 	Image           *OctobaImage              `json:"image,omitempty" yaml:"image,omitempty"`
+	PublishImage    *OctobaImage              `json:"publishImage,omitempty" yaml:"publishImage,omitempty"`
 	Model           string                    `json:"model,omitempty" yaml:"model,omitempty"`
 	Schemas         map[string]map[string]any `json:"schemas,omitempty" yaml:"schemas,omitempty"`
 	DeadLetter      *OctobaDeadLetter         `json:"deadLetter,omitempty" yaml:"deadLetter,omitempty"`
@@ -127,6 +128,11 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 		secret = RenderOpenCodeSecretName(identity.Identifier, cfg.Name)
 	}
 
+	publishImage := cfg.PublishImage
+	if publishImage == nil {
+		publishImage = config.DefaultPublishImage()
+	}
+
 	return &OctobaConfig{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: OctobaConfigAPIVersion,
@@ -141,6 +147,7 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 		Spec: OctobaConfigSpec{
 			OctobaNamespace: cfg.OctobaNamespace,
 			Image:           convertImage(cfg.Image),
+			PublishImage:    convertImage(publishImage),
 			Model:           cfg.Model,
 			Schemas:         convertSchemas(cfg.Schemas),
 			DeadLetter:      convertDeadLetter(cfg.DeadLetter),

@@ -30,6 +30,9 @@ spec:
   image:
     repository: ghcr.io/zon/octoba
     tag: 1.2.3
+  publishImage:
+    repository: ghcr.io/zon/octoba
+    tag: 1.2.3
   model: anthropic/claude-sonnet-5-5
   schemas:
     order:
@@ -74,6 +77,7 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 |---|---|---|
 | `octobaNamespace` | yes | Namespace holding the cluster config and the stream lease |
 | `image` | no | Default workflow image |
+| `publishImage` | no | Image for [`octoba publish`](commands.md#octoba-publish-subject-file) Workflows |
 | `model` | no | Default OpenCode model |
 | `schemas` | no | Named JSON Schema documents |
 | `deadLetter` | no | Default dead-letter settings |
@@ -85,7 +89,7 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 
 A config holds at least one trigger or schedule. The CRD allows either list to be empty. The controller rejects a resource with neither.
 
-`image` holds `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `schemas` maps a name to a JSON Schema document. [`octoba apply`](commands.md#octoba-apply) reads a schema file and stores the document, so `spec.schemas` never holds a path. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `branch`, `workingDir`, and `githubInstallationId`.
+`image` and `publishImage` hold `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `schemas` maps a name to a JSON Schema document. [`octoba apply`](commands.md#octoba-apply) reads a schema file and stores the document, so `spec.schemas` never holds a path. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `branch`, `workingDir`, and `githubInstallationId`.
 
 A trigger holds:
 

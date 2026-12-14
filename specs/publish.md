@@ -16,7 +16,7 @@ It SHALL fail before creating a Workflow when a matching trigger sets `input.sch
 
 It SHALL read the `cluster` ConfigMap named by the matching config's `spec.octobaNamespace` for the NATS connection, payload limit, and workflow TTL. It SHALL reject a payload larger than `limits.natsPayload`.
 
-It SHALL post one Argo Workflow in the target namespace. The Workflow SHALL publish the payload to `<subject>` as a NATS message through the workflow output path. It SHALL use the image from the matching trigger or its `OctobaConfig`. The Workflow SHALL carry the NATS connection environment and mount the `octoba-nats` Secret.
+It SHALL post one Argo Workflow in the target namespace. The Workflow SHALL publish the payload to `<subject>` as a NATS message through the workflow output path. It SHALL use the `publishImage` from the matching `OctobaConfig`. When `publishImage` is absent, it SHALL use `ghcr.io/zon/octoba` tagged with the CLI version without its leading `v`. It MUST NOT use a trigger image or the config `image`. The Workflow SHALL carry the NATS connection environment and mount the `octoba-nats` Secret.
 
 The command SHALL NOT connect to NATS. It SHALL exit 0 when it creates the Workflow. It SHALL exit 1 when a check fails, the config or payload cannot be read, no trigger matches, or the API rejects the Workflow.
 
@@ -27,6 +27,18 @@ The command SHALL NOT connect to NATS. It SHALL exit 0 when it creates the Workf
 - THEN one Workflow exists in `orders`
 - AND the Workflow publishes the file content to `orders.created`
 - AND the command exits with code 0
+
+#### Scenario: Publish image selects the Workflow image
+
+- GIVEN a matching config with `publishImage` `ghcr.io/zon/octoba:9.9.9`
+- WHEN the user runs `octoba publish orders.created`
+- THEN the posted Workflow uses `ghcr.io/zon/octoba:9.9.9`
+
+#### Scenario: Missing publish image uses the plain Octoba image
+
+- GIVEN a matching config without `publishImage` and a CLI version `v1.2.3-d42`
+- WHEN the user runs `octoba publish orders.created`
+- THEN the posted Workflow uses `ghcr.io/zon/octoba:1.2.3-d42`
 
 #### Scenario: Standard input supplies the message
 
