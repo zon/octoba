@@ -13,6 +13,125 @@ import (
 	"github.com/zon/octoba/internal/config"
 )
 
+func TestExecutePublishesOneMessagePerFanoutItem(t *testing.T) {
+	output := config.Output{Subject: "review.created", Fanout: true}
+	files := newFakeFilesystem()
+	files.files[output.FilePath()] = []byte(`[{"review":"one"},{"review":"two"}]`)
+	publisher := &fakePublisher{}
+	plan := &Plan{
+		Args: Args{
+			Namespace: "orders",
+			Name:      "orders-created",
+		},
+		Source: Source{
+			Stream:   "octoba",
+			Epoch:    "2026-12-02T12:00:00Z",
+			Sequence: 42,
+		},
+		Config: Config{
+			Command: []string{"run"},
+			Out:     []config.Output{output},
+		},
+	}
+
+	err := (&Executor{
+		Filesystem: files,
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}).Execute(context.Background(), plan)
+	if err != nil {
+		t.Fatalf("Execute() error = %v", err)
+	}
+	if len(publisher.messages) != 2 {
+		t.Fatalf("published %d messages, want 2", len(publisher.messages))
+	}
+	if got := string(publisher.messages[0].Data); got != `{"review":"one"}` {
+		t.Errorf("first message data = %q, want the first array item", got)
+	}
+	if got := string(publisher.messages[1].Data); got != `{"review":"two"}` {
+		t.Errorf("second message data = %q, want the second array item", got)
+	}
+	firstID := publisher.messages[0].Header.Get(nats.MsgIdHdr)
+	secondID := publisher.messages[1].Header.Get(nats.MsgIdHdr)
+	if firstID == "" || secondID == "" || firstID == secondID {
+		t.Errorf("message IDs = %q and %q, want distinct IDs", firstID, secondID)
+	}
+	if len(plan.Outputs) != 2 {
+		t.Errorf("outputs = %#v, want two published items", plan.Outputs)
+	}
+}
+
+func TestExecuteFanoutDuplicateSuppression(t *testing.T) {
+	output := config.Output{Subject: "review.created", Fanout: true}
+	files := newFakeFilesystem()
+	files.files[output.FilePath()] = []byte(`[{"review":"one"},{"review":"two"}]`)
+	publisher := &fakePublisher{}
+	plan := &Plan{
+		Args: Args{Namespace: "orders", Name: "orders-created"},
+		Source: Source{
+			Stream:   "octoba",
+			Epoch:    "2026-12-02T12:00:00Z",
+			Sequence: 42,
+		},
+		Config: Config{
+			Command: []string{"run"},
+			Out:     []config.Output{output},
+		},
+	}
+	executor := &Executor{
+		Filesystem: files,
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}
+
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := executor.Execute(context.Background(), plan); err != nil {
+			t.Fatalf("Execute() attempt %d error = %v", attempt, err)
+		}
+	}
+
+	if publisher.publishes != 4 {
+		t.Errorf("publish calls = %d, want four attempts", publisher.publishes)
+	}
+	if len(publisher.messages) != 2 {
+		t.Fatalf("stored %d messages, want one per item", len(publisher.messages))
+	}
+}
+
+func TestExecuteRejectsNonArrayFanoutOutput(t *testing.T) {
+	output := config.Output{Subject: "review.created", Fanout: true}
+	files := newFakeFilesystem()
+	files.files[output.FilePath()] = []byte(`{"review":"one"}`)
+	publisher := &fakePublisher{}
+	plan := &Plan{
+		Config: Config{
+			Command: []string{"run"},
+			Out:     []config.Output{output},
+		},
+	}
+
+	err := (&Executor{
+		Filesystem: files,
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}).Execute(context.Background(), plan)
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a fanout array failure")
+	}
+	if code := ExitCode(err); code != 1 {
+		t.Errorf("ExitCode() = %d, want 1", code)
+	}
+	if !strings.Contains(err.Error(), "array") {
+		t.Errorf("error = %q, want it to mention an array", err)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want none", publisher.publishes)
+	}
+	if len(plan.Outputs) != 0 {
+		t.Errorf("outputs = %#v, want none", plan.Outputs)
+	}
+}
+
 func TestExecuteRejectsInvalidOutput(t *testing.T) {
 	tests := []struct {
 		name string

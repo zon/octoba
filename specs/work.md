@@ -312,6 +312,8 @@ After the command succeeds, `octoba work` SHALL read each configured output. Whe
 
 It SHALL require each remaining output to be UTF-8 JSON, to fit `limits.natsPayload`, and to match its output schema when one is named. It SHALL validate the output file or default body only, not the headers. It SHALL publish the output to its subject and wait for the stream to store it. See [Output Validation](schema.md#requirement-output-validation).
 
+When an output sets `fanout`, its body SHALL be a JSON array. `octoba work` SHALL validate the array against the output schema when one is named, require each item to be UTF-8 JSON that fits `limits.natsPayload`, and publish one message for each item to the output subject. It SHALL wait for the stream to store each message. Each item SHALL have a distinct `Nats-Msg-Id` from the same inputs and its array index.
+
 In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and output subject.
 
 In schedule mode, `Nats-Msg-Id` SHALL be deterministic from the run name, target namespace, workflow name, and output subject.
@@ -344,6 +346,27 @@ An output read, validation, or publish failure SHALL make `octoba work` exit wit
 - GIVEN an output file that holds only whitespace
 - WHEN `octoba work` reads the output
 - THEN it publishes nothing for that output
+
+#### Scenario: Fanout publishes one message per item
+
+- GIVEN a fanout output file holding a JSON array with two items
+- WHEN `octoba work` publishes the output
+- THEN the stream holds two messages on the output subject
+- AND each message holds one array item
+- AND the messages have distinct `Nats-Msg-Id` values
+
+#### Scenario: Fanout rejects a non-array body
+
+- GIVEN a fanout output file holding a JSON object
+- WHEN `octoba work` reads the output
+- THEN the step fails with code 1
+- AND no message is published for that output
+
+#### Scenario: Fanout retry does not publish twice
+
+- GIVEN a fanout output already published for a source message
+- WHEN the step runs again within the stream duplicate window
+- THEN the stream holds one message for each array item
 
 #### Scenario: Invalid output JSON
 

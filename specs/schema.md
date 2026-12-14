@@ -142,6 +142,8 @@ When an output names a schema, `octoba work` SHALL validate the body against it 
 
 A body that does not match SHALL fail the step with code 1 and publish nothing for that output. The check SHALL apply to trigger and schedule outputs.
 
+A fanout output body SHALL be a JSON array. Its schema SHALL validate the array and allow arrays. A schema type that conflicts with an array SHALL fail config validation.
+
 [`octoba validate`](validate.md#requirement-validate-command) and [`octoba publish`](publish.md#requirement-publish-command) SHALL run the same schema check before they succeed.
 
 #### Scenario: Output file matches
@@ -165,6 +167,27 @@ A body that does not match SHALL fail the step with code 1 and publish nothing f
 - WHEN `octoba work` publishes the output
 - THEN the step fails with code 1
 - AND the output is not published
+
+#### Scenario: Fanout output schema matches an array
+
+- GIVEN a fanout output with an array schema
+- AND an output file holding a JSON array that matches it
+- WHEN `octoba work` publishes the output
+- THEN it publishes each array item
+
+#### Scenario: Fanout output schema mismatch
+
+- GIVEN a fanout output with an array schema
+- AND an output file holding a JSON array that does not match it
+- WHEN `octoba work` publishes the output
+- THEN the step fails with code 1
+- AND no item is published
+
+#### Scenario: Fanout output conflicting schema
+
+- GIVEN a fanout output with a schema whose type is `object`
+- WHEN `octoba apply` validates the config
+- THEN the config fails validation
 
 #### Scenario: Output schema applies to a schedule
 

@@ -528,6 +528,49 @@ func TestReconcileRejectsMissingSchemaReferences(t *testing.T) {
 	}
 }
 
+func TestReconcileRejectsFanoutOutputWithConflictingSchema(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"order": {"type": "object"},
+	}
+	cfg.Spec.Triggers[0].Out = []config.Output{{
+		Subject: "orders.item",
+		Schema:  "order",
+		Fanout:  true,
+	}}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want a fanout schema conflict")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "spec.triggers[0].out[0].schema", "order", "fanout")
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
+func TestReconcileAcceptsFanoutOutputWithArraySchema(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Schemas = map[string]map[string]any{
+		"order": {"type": "array"},
+	}
+	cfg.Spec.Triggers[0].Out = []config.Output{{
+		Subject: "orders.item",
+		Schema:  "order",
+		Fanout:  true,
+	}}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	if err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	assertReady(t, status.last, "True", ReasonReconciled)
+}
+
 func TestReconcileAcceptsScheduleWithoutTriggers(t *testing.T) {
 	cfg := testConfig()
 	schedule := cfg.Spec.Triggers[0]

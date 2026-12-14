@@ -30,6 +30,8 @@ A schedule has no source message. It must not set `input`.
 
 An output may set `schema`. Octoba validates a body against that schema before it publishes to the output subject. The check applies to the output file and the output default. [`octoba validate`](commands.md#octoba-validate-subject-file) and [`octoba publish`](commands.md#octoba-publish-subject-file) run the same check. A bad body fails the step or command. Octoba validates the body, not the headers.
 
+A [fanout](config.md#output) output holds a JSON array. Its schema validates the array and must allow arrays. `octoba apply` and the controller reject a schema whose declared type conflicts with an array.
+
 ## Errors
 
 A schema error names the workflow, the input or output subject, and the schema name. It includes the failing value or path.

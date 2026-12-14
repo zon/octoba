@@ -96,6 +96,46 @@ func (c *Config) validateSchemaReference(field, name string) error {
 	}
 }
 
+// ValidateFanoutSchema checks that a schema document can hold the array a
+// fanout output requires.
+func ValidateFanoutSchema(name string, document map[string]any) error {
+	value, ok := document["type"]
+	if !ok {
+		return nil
+	}
+	types := schemaTypeNames(value)
+	if len(types) == 0 {
+		return nil
+	}
+	for _, value := range types {
+		if value == "array" {
+			return nil
+		}
+	}
+	return fmt.Errorf("schema %q type %s conflicts with fanout: output must be an array", name, strings.Join(types, ", "))
+}
+
+func schemaTypeNames(value any) []string {
+	switch typed := value.(type) {
+	case string:
+		return []string{typed}
+	case []string:
+		return typed
+	case []any:
+		names := make([]string, 0, len(typed))
+		for _, item := range typed {
+			name, ok := item.(string)
+			if !ok {
+				return nil
+			}
+			names = append(names, name)
+		}
+		return names
+	default:
+		return nil
+	}
+}
+
 func (s *Schema) loadDocument() error {
 	data, err := os.ReadFile(s.File)
 	if err != nil {

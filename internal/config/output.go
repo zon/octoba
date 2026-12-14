@@ -16,6 +16,7 @@ type Output struct {
 	File    string `yaml:"file" json:"file,omitempty"`
 	Default string `yaml:"default" json:"default,omitempty"`
 	Schema  string `yaml:"schema" json:"schema,omitempty"`
+	Fanout  bool   `yaml:"fanout" json:"fanout,omitempty"`
 
 	stringForm bool
 }
@@ -89,6 +90,13 @@ func (c *Config) validateOutputs(prefix string, workflow *Workflow, triggers []s
 		}
 		if err := c.validateSchemaReference(field(index, "schema"), output.Schema); err != nil {
 			return err
+		}
+		if output.Fanout && output.Schema != "" {
+			if entry := c.Schemas[output.Schema]; entry != nil {
+				if err := ValidateFanoutSchema(output.Schema, entry.Document); err != nil {
+					return &Error{File: c.File, Field: field(index, "schema"), Message: err.Error()}
+				}
+			}
 		}
 
 		if output.Env == "" {

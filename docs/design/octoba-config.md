@@ -116,7 +116,7 @@ A schedule holds the same fields, with `cron` instead of `subjects`:
 | `args` | no | Command arguments |
 | `image`, `model`, `deadLetter`, `ttl`, `mutex`, `out`, `secrets` | no | As for a trigger |
 
-`out` entries hold `subject`, `env`, `file`, `default`, and `schema`. `schema` names a document in `spec.schemas`. See [Schema](schema.md#output).
+`out` entries hold `subject`, `env`, `file`, `default`, `schema`, and `fanout`. `schema` names a document in `spec.schemas`. `fanout` publishes one message for each item of an array output. A schema on a fanout output must allow arrays. See [Schema](schema.md#output).
 
 A workflow sets exactly one of `prompt` and `command`. `prompt` and `args` are mutually exclusive. A schedule cannot use input mapping. It must not set `subjects` or `input`.
 
@@ -196,6 +196,7 @@ Apply checks:
 * Output and dead-letter rules
 * That every schema file stays in the repository and parses
 * That every schema document compiles and every input or output names an existing schema
+* That a fanout output schema allows arrays
 * Secret existence and keys, including the `octoba-nats` Secret
 * The `namespace` is in `repoNamespaces`
 * The CR fits the Kubernetes object size limit
@@ -208,6 +209,7 @@ The controller checks:
 * Cron grammar for every schedule
 * That a schedule sets no `subjects` or `input` and uses no input mapping
 * That every schema document compiles and every input or output names an existing schema
+* That a fanout output schema allows arrays
 * The `CronWorkflow` CRD exists when the spec has a schedule
 * A generated resource name is not owned by another config
 * The `octoba-nats` Secret exists in the workflow namespace

@@ -54,7 +54,7 @@ The CRD is alpha. Octoba SHALL NOT provide version conversion. A release MAY add
 
 `schemas` SHALL map a name to a JSON Schema document. It MUST hold documents, never file paths. The CRD SHALL treat each entry as an open object and preserve every JSON Schema keyword. See [Schema Documents](schema.md#requirement-schema-documents).
 
-`out` entries SHALL hold `subject`, `env`, `file`, `default`, and `schema`. A `schema` SHALL name a document in `spec.schemas`. See [Output Validation](schema.md#requirement-output-validation).
+`out` entries SHALL hold `subject`, `env`, `file`, `default`, `schema`, and `fanout`. A `schema` SHALL name a document in `spec.schemas`. A fanout output schema SHALL allow arrays. See [Output Validation](schema.md#requirement-output-validation).
 
 #### Scenario: Valid trigger resource is accepted
 
@@ -158,6 +158,7 @@ The controller SHALL reject a resource when:
 * A schedule holds `subjects` or `input`, or uses input mapping
 * A schedule cron expression is invalid
 * A schema document does not compile, or an input or output names a missing schema
+* A fanout output schema conflicts with an array
 * The `CronWorkflow` CRD is missing when the spec holds a schedule
 * A required Secret or key is missing
 
@@ -186,6 +187,12 @@ A rejected resource SHALL set `Ready=False` with a reason and leave the last goo
 #### Scenario: Missing schema reference
 
 - GIVEN an `OctobaConfig` whose trigger input or output names a schema not in `spec.schemas`
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+
+#### Scenario: Fanout schema conflict
+
+- GIVEN an `OctobaConfig` with a fanout output whose schema type is `object`
 - WHEN the controller reconciles it
 - THEN it sets `Ready=False` with `reason: Invalid`
 

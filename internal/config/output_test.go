@@ -194,6 +194,71 @@ triggers:
 	}
 }
 
+func TestLoadAcceptsFanoutOutputWithArraySchema(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+schemas:
+  orders:
+    type: array
+    items: {type: object}
+triggers:
+  orders.created:
+    command: [run]
+    out:
+      - subject: orders.item
+        schema: orders
+        fanout: true
+`)
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	output := set.Configs[0].Triggers["orders.created"].Out[0]
+	if !output.Fanout {
+		t.Error("output fanout = false, want true")
+	}
+}
+
+func TestLoadRejectsFanoutOutputWithConflictingSchema(t *testing.T) {
+	tests := []struct {
+		name   string
+		schema string
+	}{
+		{name: "object", schema: "    type: object\n"},
+		{name: "type list without array", schema: "    type: [object, string]\n"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+schemas:
+  order:
+`+tt.schema+`triggers:
+  orders.created:
+    command: [run]
+    out:
+      - subject: orders.item
+        schema: order
+        fanout: true
+`)
+
+			_, err := Load(root)
+			configErr := requireConfigError(t, err)
+			if configErr.Field != "triggers.orders.created.out[0].schema" {
+				t.Errorf("error field = %q, want %q", configErr.Field, "triggers.orders.created.out[0].schema")
+			}
+			for _, part := range []string{"order", "fanout", "array"} {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
+			}
+		})
+	}
+}
+
 func TestLoadRejectsOutputMatchingWorkflowTrigger(t *testing.T) {
 	tests := []struct {
 		name      string

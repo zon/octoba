@@ -82,19 +82,66 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 			continue
 		}
 
-		output := Output{Subject: configured.Subject, Data: data}
-		if err := validateOutput(output, plan.Settings.PayloadLimit); err != nil {
+		outputs, err := e.outputsFor(plan, configured, data)
+		if err != nil {
 			return e.fail(ctx, plan, err)
 		}
-		if err := validateOutputSchema(plan.Config, plan.Args, configured, data); err != nil {
-			return e.fail(ctx, plan, err)
+		for index, output := range outputs {
+			if err := e.publishOutput(ctx, plan, configured, output, index); err != nil {
+				return e.fail(ctx, plan, err)
+			}
+			plan.Outputs = append(plan.Outputs, output)
 		}
-		if err := publishOutput(ctx, e.Publisher, plan, output); err != nil {
-			return e.fail(ctx, plan, err)
-		}
-		plan.Outputs = append(plan.Outputs, output)
 	}
 	return nil
+}
+
+func (e *Executor) outputsFor(plan *Plan, configured config.Output, data []byte) ([]Output, error) {
+	if !configured.Fanout {
+		output := Output{Subject: configured.Subject, Data: data}
+		if err := validateOutput(output, plan.Settings.PayloadLimit); err != nil {
+			return nil, err
+		}
+		if err := validateOutputSchema(plan.Config, plan.Args, configured, data); err != nil {
+			return nil, err
+		}
+		return []Output{output}, nil
+	}
+
+	body := Output{Subject: configured.Subject, Data: data}
+	if err := validateOutputJSON(body); err != nil {
+		return nil, err
+	}
+	items, err := SplitFanout(data)
+	if err != nil {
+		return nil, fmt.Errorf("validate output %q: %w", configured.Subject, err)
+	}
+	if err := validateOutputSchema(plan.Config, plan.Args, configured, data); err != nil {
+		return nil, err
+	}
+
+	outputs := make([]Output, 0, len(items))
+	for _, item := range items {
+		output := Output{Subject: configured.Subject, Data: item}
+		if err := validateOutput(output, plan.Settings.PayloadLimit); err != nil {
+			return nil, err
+		}
+		outputs = append(outputs, output)
+	}
+	return outputs, nil
+}
+
+func (e *Executor) publishOutput(
+	ctx context.Context,
+	plan *Plan,
+	configured config.Output,
+	output Output,
+	index int,
+) error {
+	if configured.Fanout {
+		return publishFanoutOutput(ctx, e.Publisher, plan, output, index)
+	}
+	return publishOutput(ctx, e.Publisher, plan, output)
 }
 
 func (e *Executor) clone(ctx context.Context, plan *Plan, tokens TokenSource) error {

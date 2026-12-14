@@ -227,12 +227,16 @@ func validateWorkflowSchemaReferences(
 		}
 	}
 	for index, output := range workflow.Out {
-		if err := validateSchemaReference(
-			schemas,
-			fmt.Sprintf("%s.out[%d].schema", field, index),
-			output.Schema,
-		); err != nil {
+		outputField := fmt.Sprintf("%s.out[%d].schema", field, index)
+		if err := validateSchemaReference(schemas, outputField, output.Schema); err != nil {
 			return err
+		}
+		if output.Fanout && output.Schema != "" {
+			if document, ok := schemas[output.Schema]; ok {
+				if err := config.ValidateFanoutSchema(output.Schema, document); err != nil {
+					return conditionError(ReasonInvalid, "%s: %v", outputField, err)
+				}
+			}
 		}
 	}
 	return nil
