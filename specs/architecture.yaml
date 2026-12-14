@@ -25,6 +25,9 @@
 - path: internal/subjects
   description: Validates and matches NATS subject patterns and tracks their activation sequences.
 
+- path: internal/schema
+  description: Compiles JSON Schema documents for workflow input and output validation.
+
 - path: internal/validate
   description: Checks an output subject and payload before publishing.
 
