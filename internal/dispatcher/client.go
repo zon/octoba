@@ -36,7 +36,41 @@ func Connect(settings Settings, secret *corev1.Secret) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	return newClient(conn, jetstream), nil
+}
 
+// ConnectWhenReady opens NATS and JetStream from the loaded settings and
+// credentials, retrying until NATS is reachable or the context ends.
+func ConnectWhenReady(
+	ctx context.Context,
+	settings Settings,
+	secret *corev1.Secret,
+	logf func(string, ...any),
+) (*Client, error) {
+	if secret == nil {
+		return nil, fmt.Errorf("NATS Secret is nil")
+	}
+
+	connection := bootstrap.Connection{
+		URL:    settings.URL,
+		Secret: secret.Name,
+		Auth:   settings.Auth,
+		TLS:    settings.TLS,
+	}
+	conn, jetstream, err := bootstrap.ConnectJetStreamWhenReady(
+		ctx,
+		connection,
+		secret,
+		"octoba-dispatcher",
+		logf,
+	)
+	if err != nil {
+		return nil, err
+	}
+	return newClient(conn, jetstream), nil
+}
+
+func newClient(conn *nats.Conn, jetstream nats.JetStreamContext) *Client {
 	reconnected := make(chan struct{}, 1)
 	conn.SetReconnectHandler(func(*nats.Conn) {
 		select {
@@ -50,7 +84,7 @@ func Connect(settings Settings, secret *corev1.Secret) (*Client, error) {
 		JetStream:   jetStream{context: jetstream},
 		Publisher:   jetStream{context: jetstream},
 		Reconnected: reconnected,
-	}, nil
+	}
 }
 
 // Close closes the NATS connection.

@@ -2,9 +2,15 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"log"
+	"net"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/zon/octoba/internal/bootstrap"
 )
@@ -23,6 +29,55 @@ func TestGatewayMissingSettingExitsNonZero(t *testing.T) {
 	}
 }
 
+func TestGatewayWaitsForNATSAtStartup(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+
+	t.Setenv(bootstrap.EnvNATSURL, "nats://"+address)
+	t.Setenv(bootstrap.EnvNATSAuth, string(bootstrap.AuthToken))
+	t.Setenv(bootstrap.EnvNATSTLS, "false")
+	t.Setenv(bootstrap.EnvNATSStream, "orders")
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "token"), []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write token: %v", err)
+	}
+
+	logs := &gatewayLogBuffer{}
+	command := GatewayCmd{
+		CredentialDir: dir,
+		Logger:        log.New(logs, "octoba gateway: ", 0),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- command.run(ctx)
+	}()
+
+	waitForGatewayLog(t, logs, "waiting for NATS")
+	select {
+	case err := <-done:
+		t.Fatalf("run() error = %v, want it to keep waiting while NATS is down", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run() error = %v, want a clean stop during the wait", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("run() did not stop after its context was cancelled")
+	}
+}
+
 func TestGatewayUsesCredentialDir(t *testing.T) {
 	t.Setenv(bootstrap.EnvNATSURL, "nats://127.0.0.1:4222")
 	t.Setenv(bootstrap.EnvNATSAuth, string(bootstrap.AuthToken))
@@ -37,5 +92,37 @@ func TestGatewayUsesCredentialDir(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), filepath.Join(dir, "token")) {
 		t.Errorf("error does not use the configured credential directory:\n%v", err)
+	}
+}
+
+type gatewayLogBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *gatewayLogBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(data)
+}
+
+func (b *gatewayLogBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
+
+func waitForGatewayLog(t *testing.T, logs *gatewayLogBuffer, text string) {
+	t.Helper()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if strings.Contains(logs.String(), text) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("log does not contain %q:\n%s", text, logs.String())
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

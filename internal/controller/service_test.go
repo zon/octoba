@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -538,6 +539,64 @@ func TestControllerRunReloadsLimits(t *testing.T) {
 	case err := <-done:
 		if err != nil {
 			t.Fatalf("Run() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func TestControllerRunWaitsForNATSAtStartup(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+
+	clusterConfig := testClusterConfigMap(t)
+	clusterConfig.Data[bootstrap.ConfigMapKey] = strings.Replace(
+		clusterConfig.Data[bootstrap.ConfigMapKey],
+		"nats://nats.octoba.svc:4222",
+		"nats://"+address,
+		1,
+	)
+	secret := &corev1.Secret{
+		ObjectMeta: metav1.ObjectMeta{Name: "nats", Namespace: "octoba"},
+		Data: map[string][]byte{
+			"username": []byte("octoba"),
+			"password": []byte("secret"),
+		},
+	}
+	kubernetesClient := fake.NewSimpleClientset(clusterConfig, secret)
+	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+
+	logs := &logRecorder{}
+	controller := &Controller{
+		Kubernetes: kubernetesClient,
+		Dynamic:    dynamicClient,
+		Namespace:  "octoba",
+		Logger:     log.New(logs, "", 0),
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- controller.Run(ctx)
+	}()
+
+	waitForLogCount(t, logs, "waiting for NATS", 1)
+	select {
+	case err := <-done:
+		t.Fatalf("Run() error = %v, want it to keep waiting while NATS is down", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v, want a clean stop during the wait", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Run() did not stop after its context was cancelled")

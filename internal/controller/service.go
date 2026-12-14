@@ -90,6 +90,9 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 	stream, consumers, messages, closeStream, err := c.openStream(ctx, cluster)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
 	defer closeStream()
@@ -360,7 +363,15 @@ func (c *Controller) openStream(
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}
-	conn, jetstream, err := bootstrap.ConnectJetStream(connection, secret, "octoba-controller")
+	conn, jetstream, err := bootstrap.ConnectJetStreamWhenReady(
+		ctx,
+		connection,
+		secret,
+		"octoba-controller",
+		func(format string, values ...any) {
+			c.logf("controller: "+format, values...)
+		},
+	)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("controller: %w", err)
 	}

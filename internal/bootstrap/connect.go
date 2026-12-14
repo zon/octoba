@@ -1,14 +1,20 @@
 package bootstrap
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"log"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nkeys"
 	corev1 "k8s.io/api/core/v1"
 )
+
+const defaultConnectRetryDelay = 2 * time.Second
 
 type natsConnection struct {
 	conn      *nats.Conn
@@ -75,13 +81,99 @@ func ConnectJetStream(connection Connection, secret *corev1.Secret, name string)
 	if err != nil {
 		return nil, nil, fmt.Errorf("connect to NATS %q: %w", connection.URL, err)
 	}
+	return jetStreamConnection(conn)
+}
 
+// ConnectJetStreamWhenReady opens a NATS connection and returns its JetStream
+// context. While NATS is unreachable it retries and logs that it is waiting,
+// until the connection opens or the context ends.
+func ConnectJetStreamWhenReady(
+	ctx context.Context,
+	connection Connection,
+	secret *corev1.Secret,
+	name string,
+	logf func(string, ...any),
+) (*nats.Conn, nats.JetStreamContext, error) {
+	options, err := natsOptions(connection, secret, name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("NATS Secret %q: %w", connection.Secret, err)
+	}
+
+	conn, err := connectWithRetry(
+		ctx,
+		connection.URL,
+		options,
+		defaultConnectRetryDelay,
+		logf,
+		nats.Connect,
+	)
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, nil, err
+		}
+		return nil, nil, fmt.Errorf("connect to NATS %q: %w", connection.URL, err)
+	}
+	return jetStreamConnection(conn)
+}
+
+func jetStreamConnection(conn *nats.Conn) (*nats.Conn, nats.JetStreamContext, error) {
 	jetstream, err := conn.JetStream()
 	if err != nil {
 		conn.Close()
 		return nil, nil, fmt.Errorf("create JetStream client: %w", err)
 	}
 	return conn, jetstream, nil
+}
+
+func connectWithRetry(
+	ctx context.Context,
+	url string,
+	options []nats.Option,
+	delay time.Duration,
+	logf func(string, ...any),
+	connect func(string, ...nats.Option) (*nats.Conn, error),
+) (*nats.Conn, error) {
+	if delay <= 0 {
+		delay = defaultConnectRetryDelay
+	}
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+
+		conn, err := connect(url, options...)
+		if err == nil {
+			return conn, nil
+		}
+		if permanentConnectError(err) {
+			return nil, err
+		}
+
+		logWait(logf, "waiting for NATS at %q: %v", url, err)
+
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func permanentConnectError(err error) bool {
+	return errors.Is(err, nats.ErrAuthorization) ||
+		errors.Is(err, nats.ErrAuthExpired) ||
+		errors.Is(err, nats.ErrAuthRevoked)
+}
+
+func logWait(logf func(string, ...any), format string, values ...any) {
+	if logf == nil {
+		log.Printf(format, values...)
+		return
+	}
+	logf(format, values...)
 }
 
 func natsOptions(connection Connection, secret *corev1.Secret, name string) ([]nats.Option, error) {
