@@ -17,7 +17,7 @@ Write one JSON list of every dependency in the repository.
 
 ## Output
 
-Write a JSON array to `dependencies.json` at the repository root. Use another path when the user names one.
+Write a JSON array to `docs/dependencies/current.json`. Use another path when the user names one. Create the parent directory when it does not exist.
 
 Each entry has these fields:
 
@@ -60,7 +60,7 @@ Example:
 
 5. **Sort the list.** Sort entries by `type`, then `name`, then `version`, with `null` before strings, so the file is stable across runs.
 
-6. **Write and validate.** Write the JSON array to the output path with two-space indentation and a trailing newline. Validate it with a JSON parser, such as `python3 -m json.tool dependencies.json > /dev/null` or `jq empty dependencies.json`. If the repository has no dependencies, write `[]`.
+6. **Write and validate.** Write the JSON array to the output path with two-space indentation and a trailing newline. Validate it with a JSON parser, such as `python3 -m json.tool docs/dependencies/current.json > /dev/null` or `jq empty docs/dependencies/current.json`. If the repository has no dependencies, write `[]`.
 
 7. **Report** the output path and the number of dependencies written. Name any file that could not be read or parsed.
 
