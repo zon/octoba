@@ -148,6 +148,7 @@ The controller SHALL be allowed to:
 * get, list, and watch `OctobaConfig` in every namespace
 * update `OctobaConfig` finalizers in every namespace
 * update `OctobaConfig/status` in every namespace
+* get the `cronworkflows.argoproj.io` CustomResourceDefinition
 * create, get, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repo namespaces
 * create and get Workflows in repo namespaces
 * get, create, update, and delete Leases in the Octoba namespace

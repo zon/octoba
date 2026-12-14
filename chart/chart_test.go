@@ -178,6 +178,12 @@ func TestRenderControllerResources(t *testing.T) {
 			Resources: []string{"octobaconfigs/status"},
 			Verbs:     []string{"get", "update", "patch"},
 		},
+		{
+			APIGroups:     []string{"apiextensions.k8s.io"},
+			Resources:     []string{"customresourcedefinitions"},
+			ResourceNames: []string{"cronworkflows.argoproj.io"},
+			Verbs:         []string{"get"},
+		},
 	}
 	if !reflect.DeepEqual(configsRole.Rules, wantConfigsRules) {
 		t.Errorf("controller-configs ClusterRole rules = %+v, want %+v", configsRole.Rules, wantConfigsRules)
