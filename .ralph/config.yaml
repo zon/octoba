@@ -7,6 +7,6 @@ workflow:
   namespace: ralph-octoba
   image:
     repository: ghcr.io/zon/go-dev
-    tag: "1.0.13"
+    tag: "1.0.14"
 
 # The push workflow is defined in .octoba/config.yaml.
