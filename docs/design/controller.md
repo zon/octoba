@@ -76,6 +76,7 @@ The controller writes the consumer state to `OctobaConfig.status`. See [OctobaCo
 The controller ServiceAccount can:
 
 * get, list, and watch `OctobaConfig` in every namespace
+* update `OctobaConfig` finalizers in every namespace
 * update `OctobaConfig/status` in every namespace
 * create, get, list, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repository namespaces
 * create and get Workflows in repository namespaces
