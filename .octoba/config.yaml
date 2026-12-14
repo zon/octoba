@@ -1,7 +1,7 @@
 context: lab
 namespace: ralph-octoba
 
-image: ghcr.io/zon/go-dev:1.0.12
+image: ghcr.io/zon/go-dev:1.0.13
 
 model: deepseek/deepseek-flash#high
 
