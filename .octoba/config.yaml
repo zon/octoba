@@ -40,7 +40,7 @@ repos:
 
 triggers:
   dependencies.update:
-    mutex: true
+    mutex: dependencies-update
     out:
       - subject: dependencies.outdated
         schema: outdated-dependencies
@@ -51,3 +51,13 @@ triggers:
     input:
       schema: outdated-dependency
     prompt: Use the update-dependency skill to update the input dependency. Open the pull request against dev.
+
+schedule:
+  "0 0 * * 1":
+    name: dependencies-update-weekly
+    mutex: dependencies-update
+    out:
+      - subject: dependencies.outdated
+        schema: outdated-dependencies
+        fanout: true
+    prompt: Use the find-outdated-dependencies skill. Publish the direct outdated dependencies with `octoba output dependencies.outdated`.
