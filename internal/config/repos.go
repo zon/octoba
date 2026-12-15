@@ -110,8 +110,8 @@ func (c *Config) resolveRepos() error {
 				Field: fmt.Sprintf("repos[%d].dir", index),
 				Message: fmt.Sprintf(
 					"repositories %q and %q both use dir %q",
-					c.Repos[previous].URI,
-					repo.URI,
+					redactRepoURI(c.Repos[previous].URI),
+					redactRepoURI(repo.URI),
 					repo.Dir,
 				),
 			}
@@ -125,8 +125,8 @@ func (c *Config) resolveRepos() error {
 					Field: fmt.Sprintf("repos[%d].workingDir", index),
 					Message: fmt.Sprintf(
 						"repositories %q and %q both set workingDir to true",
-						c.Repos[workingDirOwner].URI,
-						repo.URI,
+						redactRepoURI(c.Repos[workingDirOwner].URI),
+						redactRepoURI(repo.URI),
 					),
 				}
 			}
@@ -154,11 +154,11 @@ func validateGitHubInstallationID(repo *Repo) error {
 func validateRepoDir(repo *Repo) error {
 	switch {
 	case repo.Dir == "":
-		return fmt.Errorf("repository %q: dir is empty", repo.URI)
+		return fmt.Errorf("repository %q: dir is empty", redactRepoURI(repo.URI))
 	case repo.Dir == "." || repo.Dir == "..":
-		return fmt.Errorf("repository %q: dir %q is not a path segment", repo.URI, repo.Dir)
+		return fmt.Errorf("repository %q: dir %q is not a path segment", redactRepoURI(repo.URI), repo.Dir)
 	case strings.ContainsAny(repo.Dir, `/\`):
-		return fmt.Errorf("repository %q: dir %q contains a path separator", repo.URI, repo.Dir)
+		return fmt.Errorf("repository %q: dir %q contains a path separator", redactRepoURI(repo.URI), repo.Dir)
 	}
 	return nil
 }
@@ -172,7 +172,7 @@ func parseRepoURI(raw string) (string, string, Transport, error) {
 	if strings.Contains(uri, "://") {
 		parsed, err := url.Parse(uri)
 		if err != nil {
-			return "", "", "", fmt.Errorf("invalid uri %q", raw)
+			return "", "", "", fmt.Errorf("invalid uri %q", redactRepoURI(raw))
 		}
 
 		var transport Transport
@@ -182,7 +182,7 @@ func parseRepoURI(raw string) (string, string, Transport, error) {
 		case "https":
 			transport = HTTPSTransport
 		default:
-			return "", "", "", fmt.Errorf("invalid uri %q: unsupported scheme %q", raw, parsed.Scheme)
+			return "", "", "", fmt.Errorf("invalid uri %q: unsupported scheme %q", redactRepoURI(raw), parsed.Scheme)
 		}
 
 		host, path, err := cleanRepoHostPath(parsed.Host, parsed.Path, raw)
@@ -199,7 +199,7 @@ func parseRepoURI(raw string) (string, string, Transport, error) {
 
 	host, path, found := strings.Cut(uri, "/")
 	if !found {
-		return "", "", "", fmt.Errorf("invalid uri %q: missing path", raw)
+		return "", "", "", fmt.Errorf("invalid uri %q: missing path", redactRepoURI(raw))
 	}
 	host, path, err := cleanRepoHostPath(host, path, raw)
 	return host, path, SSHTransport, err
@@ -236,12 +236,38 @@ func cleanRepoHostPath(host, path, raw string) (string, string, error) {
 	host = strings.Trim(host, "/")
 	path = strings.Trim(path, "/")
 	if host == "" {
-		return "", "", fmt.Errorf("invalid uri %q: missing host", raw)
+		return "", "", fmt.Errorf("invalid uri %q: missing host", redactRepoURI(raw))
 	}
 	if path == "" {
-		return "", "", fmt.Errorf("invalid uri %q: missing path", raw)
+		return "", "", fmt.Errorf("invalid uri %q: missing path", redactRepoURI(raw))
 	}
 	return host, path, nil
+}
+
+func redactRepoURI(raw string) string {
+	uri := strings.TrimSpace(raw)
+	if strings.Contains(uri, "://") {
+		parsed, err := url.Parse(uri)
+		if err != nil {
+			return "***"
+		}
+		parsed.User = nil
+		parsed.RawQuery = ""
+		parsed.ForceQuery = false
+		parsed.Fragment = ""
+		parsed.RawFragment = ""
+		return parsed.String()
+	}
+
+	if index := strings.IndexAny(uri, "?#"); index >= 0 {
+		uri = uri[:index]
+	}
+	if at := strings.Index(uri, "@"); at >= 0 {
+		if slash := strings.Index(uri, "/"); slash < 0 || at < slash {
+			uri = uri[at+1:]
+		}
+	}
+	return uri
 }
 
 func repoDirectory(path string) string {
