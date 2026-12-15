@@ -117,6 +117,21 @@ func TestConnectionFromSecret(t *testing.T) {
 			data:    map[string]string{"username": "octoba", "password": "secret", "ca.crt": "ca", "tls.crt": "cert", "tls.key": ""},
 			wantErr: []string{"tls.crt", "tls.key", "missing", "tls.key"},
 		},
+		{
+			name:    "empty CA",
+			data:    map[string]string{"username": "octoba", "password": "secret", "ca.crt": ""},
+			wantErr: []string{"ca.crt", "empty"},
+		},
+		{
+			name:    "client pair without CA",
+			data:    map[string]string{"username": "octoba", "password": "secret", "tls.crt": "cert", "tls.key": "key"},
+			wantErr: []string{"tls.crt", "tls.key", "ca.crt"},
+		},
+		{
+			name:    "client pair with empty CA",
+			data:    map[string]string{"username": "octoba", "password": "secret", "ca.crt": "", "tls.crt": "cert", "tls.key": "key"},
+			wantErr: []string{"ca.crt", "empty"},
+		},
 	}
 
 	for _, tt := range tests {

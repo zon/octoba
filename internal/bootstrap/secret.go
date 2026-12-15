@@ -123,6 +123,10 @@ func requireKeys(data map[string][]byte, method AuthMethod) error {
 }
 
 func requireTLSPair(data map[string][]byte) error {
+	if _, hasCA := data["ca.crt"]; hasCA && !hasValue(data, "ca.crt") {
+		return fmt.Errorf("ca.crt must not be empty")
+	}
+
 	cert, hasCert := data["tls.crt"]
 	key, hasKey := data["tls.key"]
 	if hasCert != hasKey {
@@ -141,6 +145,9 @@ func requireTLSPair(data map[string][]byte) error {
 	}
 	if len(key) == 0 {
 		return fmt.Errorf("tls.crt and tls.key must be provided together: missing %q", "tls.key")
+	}
+	if !hasValue(data, "ca.crt") {
+		return fmt.Errorf("tls.crt and tls.key require a non-empty ca.crt")
 	}
 	return nil
 }
