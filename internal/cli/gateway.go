@@ -99,8 +99,6 @@ func (c *GatewayCmd) serveGateway(
 		return err
 	}
 	defer connected.Close()
-	client.Store(connected)
-	defer client.Store(nil)
 
 	payloadLimit := settings.PayloadLimit
 	if payloadLimit <= 0 {
@@ -124,6 +122,9 @@ func (c *GatewayCmd) serveGateway(
 		return fmt.Errorf("listen on %q: %w", c.Listen, err)
 	}
 	defer listener.Close()
+
+	client.Store(connected)
+	defer client.Store(nil)
 
 	return serveUntilConnectionCloses(ctx, connected.Closed, func(ctx context.Context) error {
 		return gateway.Serve(ctx, listener)
