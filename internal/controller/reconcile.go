@@ -117,16 +117,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	if err := validateSecrets(ctx, cfg, r.Secrets); err != nil {
 		return err
 	}
-	stream, err := r.reconcileStream(ctx, cfg)
-	if err != nil {
-		return err
-	}
-
 	rendered, err := RenderResources(cfg, r.Cluster)
 	if err != nil {
 		return conditionError(ReasonInvalid, "render OctobaConfig %q: %v", cfg.Name, err)
 	}
 	if err := validateResourceSizes(cfg, rendered); err != nil {
+		return err
+	}
+	stream, err := r.reconcileStream(ctx, cfg)
+	if err != nil {
 		return err
 	}
 	existing, err := r.Resources.ListExisting(ctx, []string{cfg.Namespace})
