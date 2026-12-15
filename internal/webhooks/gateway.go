@@ -113,6 +113,9 @@ func (g *Gateway) Serve(ctx context.Context, listener net.Listener) error {
 			shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 			err := server.Shutdown(shutdown)
 			cancel()
+			if err != nil {
+				_ = server.Close()
+			}
 			return err
 		case err := <-served:
 			if errors.Is(err, http.ErrServerClosed) {
