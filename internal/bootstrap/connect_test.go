@@ -317,6 +317,49 @@ func waitForConnection(t *testing.T, conn *nats.Conn) {
 	}
 }
 
+func TestConnectRejectsNilSecret(t *testing.T) {
+	connection := Connection{
+		URL:    "nats://127.0.0.1:4222",
+		Secret: "nats",
+		Auth:   AuthBasic,
+	}
+	cases := []struct {
+		name    string
+		connect func() error
+	}{
+		{
+			name: "Connect",
+			connect: func() error {
+				_, err := Connect(connection, nil)
+				return err
+			},
+		},
+		{
+			name: "ConnectJetStream",
+			connect: func() error {
+				_, _, err := ConnectJetStream(connection, nil, "octoba-bootstrap")
+				return err
+			},
+		},
+		{
+			name: "ConnectJetStreamWhenReady",
+			connect: func() error {
+				_, _, err := ConnectJetStreamWhenReady(context.Background(), connection, nil, "octoba-bootstrap", nil)
+				return err
+			},
+		},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := testCase.connect()
+			if err == nil || !strings.Contains(err.Error(), "NATS Secret is nil") {
+				t.Fatalf("%s() error = %v, want nil Secret error", testCase.name, err)
+			}
+		})
+	}
+}
+
 func TestConnectJetStreamWhenReadyRejectsInvalidSecretWithoutRetrying(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
