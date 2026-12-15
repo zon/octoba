@@ -28,8 +28,9 @@ import (
 )
 
 const (
-	releaseName      = "octoba"
-	releaseNamespace = "octoba"
+	releaseName               = "octoba"
+	releaseNamespace          = "octoba"
+	controllerClusterRoleName = releaseName + "-controller"
 )
 
 func TestRenderSharedResources(t *testing.T) {
@@ -107,8 +108,8 @@ func TestChartVersionIsPatchBump(t *testing.T) {
 	if err := yaml.Unmarshal(data, &metadata); err != nil {
 		t.Fatalf("decode Chart.yaml: %v", err)
 	}
-	if got := metadata.Version; got != "0.1.1" {
-		t.Errorf("chart version = %q, want 0.1.1", got)
+	if got := metadata.Version; got != "0.1.2" {
+		t.Errorf("chart version = %q, want 0.1.2", got)
 	}
 }
 
@@ -159,8 +160,8 @@ func TestRenderControllerResources(t *testing.T) {
 	}
 
 	binding := roleBinding(t, resources, releaseNamespace, "controller")
-	if binding.RoleRef.Name != "controller" || binding.RoleRef.Kind != "ClusterRole" {
-		t.Errorf("roleRef = %+v, want controller ClusterRole", binding.RoleRef)
+	if binding.RoleRef.Name != controllerClusterRoleName || binding.RoleRef.Kind != "ClusterRole" {
+		t.Errorf("roleRef = %+v, want %s ClusterRole", binding.RoleRef, controllerClusterRoleName)
 	}
 	if len(binding.Subjects) != 1 || binding.Subjects[0].Name != "controller" || binding.Subjects[0].Namespace != releaseNamespace {
 		t.Errorf("subjects = %+v, want controller in %s", binding.Subjects, releaseNamespace)
@@ -197,7 +198,7 @@ func TestRenderControllerResources(t *testing.T) {
 		t.Errorf("controller-configs subjects = %+v, want controller in %s", configsBinding.Subjects, releaseNamespace)
 	}
 
-	controllerRole := clusterRole(t, resources, "controller")
+	controllerRole := clusterRole(t, resources, controllerClusterRoleName)
 	for _, rule := range []struct {
 		apiGroup string
 		resource string
@@ -223,7 +224,7 @@ func TestRenderControllerResources(t *testing.T) {
 
 	for _, namespace := range []string{"shop", "billing"} {
 		binding := roleBinding(t, resources, namespace, "controller")
-		if binding.RoleRef.Name != "controller" || binding.RoleRef.Kind != "ClusterRole" || binding.RoleRef.APIGroup != rbacv1.GroupName {
+		if binding.RoleRef.Name != controllerClusterRoleName || binding.RoleRef.Kind != "ClusterRole" || binding.RoleRef.APIGroup != rbacv1.GroupName {
 			t.Errorf("%s controller roleRef = %+v", namespace, binding.RoleRef)
 		}
 		if len(binding.Subjects) != 1 || binding.Subjects[0].Kind != rbacv1.ServiceAccountKind || binding.Subjects[0].Name != "controller" || binding.Subjects[0].Namespace != releaseNamespace {
@@ -234,6 +235,20 @@ func TestRenderControllerResources(t *testing.T) {
 		t.Errorf("controller RoleBindings = %d, want 3 (release and two unique repo namespaces)", got)
 	}
 	assertNoDispatcherResources(t, resources)
+}
+
+func TestRenderControllerClusterRoleIsReleaseScoped(t *testing.T) {
+	resources := renderNamed(t, "other", baseValues("shop"))
+
+	clusterRole(t, resources, "other-controller")
+	binding := roleBinding(t, resources, releaseNamespace, "controller")
+	if binding.RoleRef.Name != "other-controller" {
+		t.Errorf("controller roleRef = %+v, want other-controller", binding.RoleRef)
+	}
+	repoBinding := roleBinding(t, resources, "shop", "controller")
+	if repoBinding.RoleRef.Name != "other-controller" {
+		t.Errorf("shop controller roleRef = %+v, want other-controller", repoBinding.RoleRef)
+	}
 }
 
 func TestRenderRepoResources(t *testing.T) {
@@ -950,11 +965,24 @@ func renderError(values map[string]any, apiVersions ...string) (map[string]*unst
 	return renderValues(values, apiVersions...)
 }
 
+func renderNamed(t *testing.T, name string, values map[string]any) map[string]*unstructured.Unstructured {
+	t.Helper()
+	resources, err := renderWithRelease(values, name, nil)
+	if err != nil {
+		t.Fatalf("render chart: %v", err)
+	}
+	return resources
+}
+
 func renderValues(values map[string]any, apiVersions ...string) (map[string]*unstructured.Unstructured, error) {
-	return renderWithProvider(values, nil, apiVersions...)
+	return renderWithRelease(values, releaseName, nil, apiVersions...)
 }
 
 func renderWithProvider(values map[string]any, provider engine.ClientProvider, apiVersions ...string) (map[string]*unstructured.Unstructured, error) {
+	return renderWithRelease(values, releaseName, provider, apiVersions...)
+}
+
+func renderWithRelease(values map[string]any, name string, provider engine.ClientProvider, apiVersions ...string) (map[string]*unstructured.Unstructured, error) {
 	chart, err := loader.Load(".")
 	if err != nil {
 		return nil, fmt.Errorf("load chart: %w", err)
@@ -964,7 +992,7 @@ func renderWithProvider(values map[string]any, provider engine.ClientProvider, a
 		capabilities.APIVersions = append(capabilities.APIVersions, apiVersion)
 	}
 	renderValues, err := chartutil.ToRenderValues(chart, values, common.ReleaseOptions{
-		Name:      releaseName,
+		Name:      name,
 		Namespace: releaseNamespace,
 		IsInstall: true,
 	}, capabilities)

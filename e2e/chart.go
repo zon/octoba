@@ -26,16 +26,17 @@ import (
 )
 
 const (
-	chartReleaseName        = "octoba"
-	chartWorkflowBinding    = "workflow"
-	chartControllerName     = "controller"
-	chartConfigsRoleName    = "controller-configs"
-	chartConfigCRDName      = "octobaconfigs.octoba.io"
-	chartInstallTimeout     = 5 * time.Minute
-	chartDefaultAttempts    = 5
-	chartDefaultTimeout     = "1h"
-	chartDefaultWorkflowTTL = "168h"
-	chartPathEnvironment    = "OCTOBA_E2E_CHART"
+	chartReleaseName               = "octoba"
+	chartWorkflowBinding           = "workflow"
+	chartControllerName            = "controller"
+	chartControllerClusterRoleName = chartReleaseName + "-controller"
+	chartConfigsRoleName           = "controller-configs"
+	chartConfigCRDName             = "octobaconfigs.octoba.io"
+	chartInstallTimeout            = 5 * time.Minute
+	chartDefaultAttempts           = 5
+	chartDefaultTimeout            = "1h"
+	chartDefaultWorkflowTTL        = "168h"
+	chartPathEnvironment           = "OCTOBA_E2E_CHART"
 )
 
 var configCRDResource = schema.GroupVersionResource{
@@ -343,8 +344,8 @@ func assertChartRepoResources(t *testing.T, ctx context.Context, options chartOp
 
 		controller := getRoleBinding(t, ctx, namespace, chartControllerName)
 		assertLabels(t, controller.Labels)
-		if controller.RoleRef.Kind != "ClusterRole" || controller.RoleRef.Name != chartControllerName {
-			t.Errorf("%s controller RoleRef = %+v, want ClusterRole %q", namespace, controller.RoleRef, chartControllerName)
+		if controller.RoleRef.Kind != "ClusterRole" || controller.RoleRef.Name != chartControllerClusterRoleName {
+			t.Errorf("%s controller RoleRef = %+v, want ClusterRole %q", namespace, controller.RoleRef, chartControllerClusterRoleName)
 		}
 		assertRoleBindingSubject(t, controller, chartControllerName, options.namespace)
 

@@ -188,7 +188,7 @@ func newTestNamespace(t *testing.T, ctx context.Context) string {
 		_ = e2eCluster.client.CoreV1().Namespaces().Delete(ctx, namespace, metav1.DeleteOptions{})
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, bootstrap.ClusterRoleName, metav1.DeleteOptions{})
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, bootstrap.WorkflowClusterRoleName, metav1.DeleteOptions{})
-		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, chartControllerName, metav1.DeleteOptions{})
+		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, chartControllerClusterRoleName, metav1.DeleteOptions{})
 		_ = e2eCluster.client.RbacV1().ClusterRoles().Delete(ctx, chartConfigsRoleName, metav1.DeleteOptions{})
 	})
 	return namespace
@@ -618,7 +618,7 @@ func assertControllerAccess(t *testing.T, ctx context.Context, expectation expec
 	if _, err := e2eCluster.client.CoreV1().ServiceAccounts(expectation.namespace).Get(ctx, chartControllerName, metav1.GetOptions{}); err != nil {
 		t.Fatalf("get controller ServiceAccount: %v", err)
 	}
-	clusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, chartControllerName, metav1.GetOptions{})
+	clusterRole, err := e2eCluster.client.RbacV1().ClusterRoles().Get(ctx, chartControllerClusterRoleName, metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("get controller ClusterRole: %v", err)
 	}

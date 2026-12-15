@@ -1,7 +1,7 @@
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: controller
+  name: {{ .Release.Name }}-controller
   labels:
     {{- include "octoba.commonLabels" . | nindent 4 }}
 rules:
