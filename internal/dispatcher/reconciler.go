@@ -46,6 +46,7 @@ type Reconciler struct {
 
 	dispatchMu      sync.Mutex
 	dispatchCancels map[string]context.CancelFunc
+	dispatchLoops   sync.WaitGroup
 }
 
 // Reconcile lists every dispatcher ConfigMap and reconciles it once.

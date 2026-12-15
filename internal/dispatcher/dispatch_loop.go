@@ -30,7 +30,11 @@ func (r *Reconciler) restartDispatch(ctx context.Context, configMaps []*corev1.C
 		}
 		loopCtx, cancel := context.WithCancel(ctx)
 		r.dispatchCancels[consumer] = cancel
-		go r.dispatchLoop(loopCtx, stream, consumer, config)
+		r.dispatchLoops.Add(1)
+		go func() {
+			defer r.dispatchLoops.Done()
+			r.dispatchLoop(loopCtx, stream, consumer, config)
+		}()
 	}
 }
 
@@ -41,6 +45,7 @@ func (r *Reconciler) stopDispatch() {
 		cancel()
 	}
 	r.dispatchCancels = nil
+	r.dispatchLoops.Wait()
 }
 
 func (r *Reconciler) dispatchLoop(
