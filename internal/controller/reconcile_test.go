@@ -36,7 +36,7 @@ func TestBuildPlanCreatesUpdatesAndPrunesGeneratedResources(t *testing.T) {
 		},
 	}
 
-	plan, err := BuildPlan(cfg, rendered, existing)
+	plan, err := BuildPlan(cfg, rendered, existing, nil)
 	if err != nil {
 		t.Fatalf("BuildPlan() error = %v", err)
 	}
@@ -86,14 +86,12 @@ func TestBuildPlanCreatesUpdatesAndPrunesCronWorkflows(t *testing.T) {
 		t.Fatalf("RenderResources() error = %v", err)
 	}
 
-	existing := apply.ExistingResources{
-		CronWorkflows: []*apply.CronWorkflow{
-			testOwnedCronWorkflow(cfg, "weekday-report", "0 8 * * *"),
-			testOwnedCronWorkflow(cfg, "orders-old-schedule", "0 7 * * *"),
-		},
+	cronWorkflows := []*apply.CronWorkflow{
+		testOwnedCronWorkflow(cfg, "weekday-report", "0 8 * * *"),
+		testOwnedCronWorkflow(cfg, "orders-old-schedule", "0 7 * * *"),
 	}
 
-	plan, err := BuildPlan(cfg, rendered, existing)
+	plan, err := BuildPlan(cfg, rendered, apply.ExistingResources{}, cronWorkflows)
 	if err != nil {
 		t.Fatalf("BuildPlan() error = %v", err)
 	}
@@ -427,7 +425,7 @@ func TestBuildPlanRejectsNameConflictBeforeChanges(t *testing.T) {
 		}},
 	}
 
-	plan, err := BuildPlan(cfg, rendered, existing)
+	plan, err := BuildPlan(cfg, rendered, existing, nil)
 	if err == nil {
 		t.Fatal("BuildPlan() error = nil, want a name conflict")
 	}
@@ -543,14 +541,19 @@ func testOwnedConfigMap(cfg *apply.OctobaConfig, name, component string) *corev1
 }
 
 type memoryStore struct {
-	existing apply.ExistingResources
-	creates  []apply.Resource
-	updates  []apply.Resource
-	deletes  []apply.Resource
+	existing      apply.ExistingResources
+	cronWorkflows []*apply.CronWorkflow
+	creates       []apply.Resource
+	updates       []apply.Resource
+	deletes       []apply.Resource
 }
 
 func (s *memoryStore) ListExisting(context.Context, []string) (apply.ExistingResources, error) {
 	return s.existing, nil
+}
+
+func (s *memoryStore) ListCronWorkflows(context.Context, []string) ([]*apply.CronWorkflow, error) {
+	return s.cronWorkflows, nil
 }
 
 func (s *memoryStore) Create(_ context.Context, resource apply.Resource) error {
