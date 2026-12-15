@@ -27,11 +27,11 @@ func Compile(name string, document any) (*Schema, error) {
 	compiler.UseLoader(insideDocumentLoader{})
 
 	if err := compiler.AddResource(documentURL, object); err != nil {
-		return nil, &Error{Name: name, Message: err.Error()}
+		return nil, &Error{Name: name, Message: err.Error(), Cause: err}
 	}
 	compiled, err := compiler.Compile(documentURL)
 	if err != nil {
-		return nil, &Error{Name: name, Message: err.Error()}
+		return nil, &Error{Name: name, Message: err.Error(), Cause: err}
 	}
 
 	return &Schema{compiled: compiled}, nil
@@ -49,10 +49,15 @@ func (s *Schema) Validate(value any) error {
 type Error struct {
 	Name    string
 	Message string
+	Cause   error
 }
 
 func (e *Error) Error() string {
 	return fmt.Sprintf("schema %q: %s", e.Name, e.Message)
+}
+
+func (e *Error) Unwrap() error {
+	return e.Cause
 }
 
 type insideDocumentLoader struct{}
