@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -84,30 +85,66 @@ func TestConnectWithRetryStopsWhenContextEnds(t *testing.T) {
 }
 
 func TestConnectWithRetryReturnsPermanentError(t *testing.T) {
-	attempts := 0
-	logs := 0
+	_, invalidURLErr := url.Parse("://invalid")
+	if invalidURLErr == nil {
+		t.Fatal("url.Parse() error = nil, want an invalid URL error")
+	}
 
-	_, err := connectWithRetry(
-		context.Background(),
-		"nats://127.0.0.1:4222",
-		nil,
-		time.Millisecond,
-		func(string, ...any) {
-			logs++
+	cases := []struct {
+		name      string
+		err       error
+		wantError error
+	}{
+		{
+			name:      "authentication",
+			err:       fmt.Errorf("connect: %w", nats.ErrAuthorization),
+			wantError: nats.ErrAuthorization,
 		},
-		func(string, ...nats.Option) (*nats.Conn, error) {
-			attempts++
-			return nil, fmt.Errorf("connect: %w", nats.ErrAuthorization)
+		{
+			name:      "TLS handshake",
+			err:       fmt.Errorf("connect: %w", fmt.Errorf("%w: %w", nats.ErrTLS, errors.New("certificate verify failed"))),
+			wantError: nats.ErrTLS,
 		},
-	)
-	if !errors.Is(err, nats.ErrAuthorization) {
-		t.Fatalf("connectWithRetry() error = %v, want nats.ErrAuthorization", err)
+		{
+			name:      "TLS unavailable",
+			err:       fmt.Errorf("connect: %w", nats.ErrSecureConnWanted),
+			wantError: nats.ErrSecureConnWanted,
+		},
+		{
+			name:      "invalid URL",
+			err:       fmt.Errorf("connect: %w", invalidURLErr),
+			wantError: invalidURLErr,
+		},
 	}
-	if attempts != 1 {
-		t.Errorf("connect attempts = %d, want no retry after an authentication failure", attempts)
-	}
-	if logs != 0 {
-		t.Errorf("wait logs = %d, want none for a permanent failure", logs)
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			attempts := 0
+			logs := 0
+
+			_, err := connectWithRetry(
+				context.Background(),
+				"nats://127.0.0.1:4222",
+				nil,
+				time.Millisecond,
+				func(string, ...any) {
+					logs++
+				},
+				func(string, ...nats.Option) (*nats.Conn, error) {
+					attempts++
+					return nil, testCase.err
+				},
+			)
+			if !errors.Is(err, testCase.wantError) {
+				t.Fatalf("connectWithRetry() error = %v, want %v", err, testCase.wantError)
+			}
+			if attempts != 1 {
+				t.Errorf("connect attempts = %d, want no retry after a permanent failure", attempts)
+			}
+			if logs != 0 {
+				t.Errorf("wait logs = %d, want none for a permanent failure", logs)
+			}
+		})
 	}
 }
 
