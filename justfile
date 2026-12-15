@@ -50,7 +50,7 @@ release:
             ;;
     esac
     if ! git tag --points-at origin/dev | grep -qE '^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-d[1-9][0-9]*$'; then
-        echo "error: dev tip has no dev release; wait for its push to finish" >&2
+        echo "error: dev tip has no dev release; wait for the dev build" >&2
         exit 1
     fi
     git switch main
