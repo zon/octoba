@@ -190,10 +190,11 @@ func parseRepoURI(raw string) (string, string, Transport, error) {
 	}
 
 	if at := strings.Index(uri, "@"); at >= 0 {
-		rest := uri[at+1:]
-		if colon := strings.Index(rest, ":"); colon >= 0 {
-			host, path, err := cleanRepoHostPath(rest[:colon], rest[colon+1:], raw)
-			return host, path, SSHTransport, err
+		if slash := strings.Index(uri, "/"); slash < 0 || slash > at {
+			if host, path, ok := cutSCPHostPath(uri[at+1:]); ok {
+				host, path, err := cleanRepoHostPath(host, path, raw)
+				return host, path, SSHTransport, err
+			}
 		}
 	}
 
@@ -230,6 +231,21 @@ func (r Repo) CloneURL() (string, Transport, error) {
 func (r Repo) HostPath() (string, string, error) {
 	host, path, _, err := parseRepoURI(r.URI)
 	return host, path, err
+}
+
+func cutSCPHostPath(rest string) (string, string, bool) {
+	if strings.HasPrefix(rest, "[") {
+		end := strings.Index(rest, "]")
+		if end < 0 || !strings.HasPrefix(rest[end+1:], ":") {
+			return "", "", false
+		}
+		return rest[:end+1], rest[end+2:], true
+	}
+	host, path, found := strings.Cut(rest, ":")
+	if !found || strings.Contains(host, "/") {
+		return "", "", false
+	}
+	return host, path, true
 }
 
 func cleanRepoHostPath(host, path, raw string) (string, string, error) {
