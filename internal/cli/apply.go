@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/zon/octoba/internal/apply"
@@ -25,6 +27,12 @@ type ApplyCmd struct {
 }
 
 func (c *ApplyCmd) Run(app *App) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return c.run(ctx, app)
+}
+
+func (c *ApplyCmd) run(ctx context.Context, app *App) error {
 	root := "."
 	set, err := config.Load(root)
 	if err != nil {
@@ -40,7 +48,7 @@ func (c *ApplyCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	return applyConfigSetWith(context.Background(), client, dynamicClient, root, set, options)
+	return applyConfigSetWith(ctx, client, dynamicClient, root, set, options)
 }
 
 type applyOptions struct {
