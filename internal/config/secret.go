@@ -231,11 +231,27 @@ func resolveSecretPath(value string) (string, error) {
 
 func (c *Config) validateSecretDestination(secret Secret, field string) error {
 	destination := secret.Destination()
+	if destination == "/" || destination == defaultSecretDir {
+		return &Error{
+			File:    c.File,
+			Field:   field,
+			Message: fmt.Sprintf("destination %q is reserved", destination),
+		}
+	}
 	if _, ok := builtinSecretDestinations[destination]; ok {
 		return &Error{
 			File:    c.File,
 			Field:   field,
 			Message: fmt.Sprintf("destination %q is reserved", destination),
+		}
+	}
+	for reserved := range builtinSecretDestinations {
+		if strings.HasPrefix(reserved, destination+"/") {
+			return &Error{
+				File:    c.File,
+				Field:   field,
+				Message: fmt.Sprintf("destination %q shadows reserved destination %q", destination, reserved),
+			}
 		}
 	}
 
