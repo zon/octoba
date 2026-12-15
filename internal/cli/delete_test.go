@@ -159,6 +159,23 @@ func TestDeleteRemovesOctobaConfigAndOpenCodeSecret(t *testing.T) {
 	}
 }
 
+func TestDeleteRejectsUnknownConfig(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\ntriggers:\n  orders.created:\n    command: [run]\n")
+
+	client := fake.NewSimpleClientset()
+	dynamicClient := fakeApplyDynamicClient()
+	options := deleteOptions{Repo: "github.com/zon/orders", Config: "typo", Timeout: time.Second}
+
+	err := deleteRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
+	if err == nil {
+		t.Fatal("deleteRepositoryAtWith() error = nil, want an unknown config error")
+	}
+	if !strings.Contains(err.Error(), `config "typo" not found`) {
+		t.Errorf("error = %q, want it to contain %q", err.Error(), `config "typo" not found`)
+	}
+}
+
 func TestDeleteTimesOutWaitingForFinalizer(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\ntriggers:\n  orders.created:\n    command: [run]\n")
