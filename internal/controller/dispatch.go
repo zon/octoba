@@ -28,15 +28,16 @@ type MessagePublisher interface {
 // DispatchService pulls messages from the consumer of each reconciled config
 // and turns them into Workflows.
 type DispatchService struct {
-	Messages    MessageStream
-	StreamName  string
-	Workflows   dispatcher.WorkflowCreator
-	DeadLetters dispatcher.DeadLetterPublisher
-	Metrics     dispatcher.DispatchMetrics
-	Clock       dispatcher.Clock
-	Attempts    int
-	Timeout     time.Duration
-	Logger      *log.Logger
+	Messages        MessageStream
+	StreamName      string
+	Workflows       dispatcher.WorkflowCreator
+	DeadLetters     dispatcher.DeadLetterPublisher
+	Metrics         dispatcher.DispatchMetrics
+	Clock           dispatcher.Clock
+	Attempts        int
+	Timeout         time.Duration
+	FetchRetryDelay time.Duration
+	Logger          *log.Logger
 
 	mu    sync.Mutex
 	loops map[string]*dispatchLoop

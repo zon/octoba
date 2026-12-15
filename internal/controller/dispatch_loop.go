@@ -3,9 +3,15 @@ package controller
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/dispatcher"
+)
+
+const (
+	defaultFetchRetryDelay = time.Second
+	maxFetchRetryDelay     = time.Minute
 )
 
 func (s *DispatchService) runLoop(ctx context.Context, consumer string, config dispatcher.Config) {
@@ -20,6 +26,7 @@ func (s *DispatchService) runLoop(ctx context.Context, consumer string, config d
 		}
 	}()
 
+	retryDelay := s.fetchRetryDelay()
 	for {
 		messages, err := subscription.Fetch(1, nats.Context(ctx))
 		if err != nil {
@@ -27,14 +34,57 @@ func (s *DispatchService) runLoop(ctx context.Context, consumer string, config d
 				return
 			}
 			if errors.Is(err, nats.ErrTimeout) || errors.Is(err, context.DeadlineExceeded) {
+				retryDelay = s.fetchRetryDelay()
 				continue
 			}
 			s.logf("controller: consumer %q: fetch: %v", consumer, err)
-			return
+			if permanentFetchError(err) {
+				return
+			}
+			if !waitForFetchRetry(ctx, retryDelay) {
+				return
+			}
+			retryDelay = nextFetchRetryDelay(retryDelay)
+			continue
 		}
+		retryDelay = s.fetchRetryDelay()
 		for _, message := range messages {
 			s.handleMessage(ctx, config, message)
 		}
+	}
+}
+
+func (s *DispatchService) fetchRetryDelay() time.Duration {
+	delay := s.FetchRetryDelay
+	if delay <= 0 {
+		delay = defaultFetchRetryDelay
+	}
+	if delay > maxFetchRetryDelay {
+		return maxFetchRetryDelay
+	}
+	return delay
+}
+
+func nextFetchRetryDelay(delay time.Duration) time.Duration {
+	return min(delay*2, maxFetchRetryDelay)
+}
+
+func permanentFetchError(err error) bool {
+	return errors.Is(err, nats.ErrConsumerNotFound) ||
+		errors.Is(err, nats.ErrConsumerDeleted) ||
+		errors.Is(err, nats.ErrBadSubscription) ||
+		errors.Is(err, nats.ErrSubscriptionClosed)
+}
+
+func waitForFetchRetry(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
 	}
 }
 
