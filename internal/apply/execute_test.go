@@ -1408,6 +1408,103 @@ func TestKubernetesResourceStoreCreatesUpdatesAndDeletes(t *testing.T) {
 	}
 }
 
+func TestKubernetesResourceStoreUpdatePreservesUnmanagedMetadata(t *testing.T) {
+	ctx := context.Background()
+	managedOwner := metav1.OwnerReference{
+		APIVersion: "octoba.io/v1alpha1",
+		Kind:       "OctobaConfig",
+		Name:       "orders",
+		UID:        "managed-uid",
+	}
+	externalOwner := metav1.OwnerReference{
+		APIVersion: "v1",
+		Kind:       "ConfigMap",
+		Name:       "external",
+		UID:        "external-uid",
+	}
+	existingMeta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       "orders",
+			Annotations:     map[string]string{RepositoryAnnotation: "repo/old", "external.example.com/note": "keep"},
+			Finalizers:      []string{"external.example.com/cleanup"},
+			OwnerReferences: []metav1.OwnerReference{managedOwner, externalOwner},
+		}
+	}
+	desiredMeta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       "orders",
+			Annotations:     map[string]string{RepositoryAnnotation: "repo/new"},
+			OwnerReferences: []metav1.OwnerReference{managedOwner},
+		}
+	}
+
+	cases := []struct {
+		name     string
+		existing runtime.Object
+		resource func() Resource
+		get      func(context.Context, *fake.Clientset) (metav1.Object, error)
+	}{
+		{
+			name:     "ConfigMap",
+			existing: &corev1.ConfigMap{ObjectMeta: existingMeta("orders-work")},
+			resource: func() Resource {
+				return configMapResource(&corev1.ConfigMap{ObjectMeta: desiredMeta("orders-work")})
+			},
+			get: func(ctx context.Context, client *fake.Clientset) (metav1.Object, error) {
+				return client.CoreV1().ConfigMaps("orders").Get(ctx, "orders-work", metav1.GetOptions{})
+			},
+		},
+		{
+			name:     "RoleBinding",
+			existing: &rbacv1.RoleBinding{ObjectMeta: existingMeta("orders-dispatcher")},
+			resource: func() Resource {
+				return roleBindingResource(&rbacv1.RoleBinding{ObjectMeta: desiredMeta("orders-dispatcher")})
+			},
+			get: func(ctx context.Context, client *fake.Clientset) (metav1.Object, error) {
+				return client.RbacV1().RoleBindings("orders").Get(ctx, "orders-dispatcher", metav1.GetOptions{})
+			},
+		},
+		{
+			name:     "Secret",
+			existing: &corev1.Secret{ObjectMeta: existingMeta("orders-nats")},
+			resource: func() Resource {
+				return secretResource(&corev1.Secret{ObjectMeta: desiredMeta("orders-nats")})
+			},
+			get: func(ctx context.Context, client *fake.Clientset) (metav1.Object, error) {
+				return client.CoreV1().Secrets("orders").Get(ctx, "orders-nats", metav1.GetOptions{})
+			},
+		},
+	}
+	wantAnnotations := map[string]string{RepositoryAnnotation: "repo/new", "external.example.com/note": "keep"}
+	wantFinalizers := []string{"external.example.com/cleanup"}
+	wantOwnerReferences := []metav1.OwnerReference{managedOwner, externalOwner}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(test.existing)
+			store := NewKubernetesResourceStore(client, nil)
+			if err := store.Update(ctx, test.resource()); err != nil {
+				t.Fatalf("Update() error = %v", err)
+			}
+			updated, err := test.get(ctx, client)
+			if err != nil {
+				t.Fatalf("get updated %s: %v", test.name, err)
+			}
+			if !reflect.DeepEqual(updated.GetAnnotations(), wantAnnotations) {
+				t.Errorf("annotations = %v, want %v", updated.GetAnnotations(), wantAnnotations)
+			}
+			if !reflect.DeepEqual(updated.GetFinalizers(), wantFinalizers) {
+				t.Errorf("finalizers = %v, want %v", updated.GetFinalizers(), wantFinalizers)
+			}
+			if !reflect.DeepEqual(updated.GetOwnerReferences(), wantOwnerReferences) {
+				t.Errorf("ownerReferences = %+v, want %+v", updated.GetOwnerReferences(), wantOwnerReferences)
+			}
+		})
+	}
+}
+
 func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(

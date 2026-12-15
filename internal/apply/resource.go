@@ -125,7 +125,7 @@ func (s *KubernetesResourceStore) Create(ctx context.Context, resource Resource)
 	}
 }
 
-// Update replaces one resource in the cluster.
+// Update updates one resource in the cluster.
 func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource) error {
 	switch object := resource.Object.(type) {
 	case *WorkflowTemplate:
@@ -138,6 +138,7 @@ func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource)
 			return wrapResourceError("get", resource, err)
 		}
 		desired := object.DeepCopy()
+		preserveUnmanagedMetadata(&current.ObjectMeta, &desired.ObjectMeta)
 		desired.ResourceVersion = current.ResourceVersion
 		_, err = s.Client.CoreV1().ConfigMaps(resource.Namespace).Update(ctx, desired, metav1.UpdateOptions{})
 		return wrapResourceError("update", resource, err)
@@ -147,6 +148,7 @@ func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource)
 			return wrapResourceError("get", resource, err)
 		}
 		desired := object.DeepCopy()
+		preserveUnmanagedMetadata(&current.ObjectMeta, &desired.ObjectMeta)
 		desired.ResourceVersion = current.ResourceVersion
 		_, err = s.Client.RbacV1().RoleBindings(resource.Namespace).Update(ctx, desired, metav1.UpdateOptions{})
 		return wrapResourceError("update", resource, err)
@@ -156,12 +158,82 @@ func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource)
 			return wrapResourceError("get", resource, err)
 		}
 		desired := object.DeepCopy()
+		preserveUnmanagedMetadata(&current.ObjectMeta, &desired.ObjectMeta)
 		desired.ResourceVersion = current.ResourceVersion
 		_, err = s.Client.CoreV1().Secrets(resource.Namespace).Update(ctx, desired, metav1.UpdateOptions{})
 		return wrapResourceError("update", resource, err)
 	default:
 		return fmt.Errorf("update %s %q: unsupported object %T", resource.Kind, resource.Name, resource.Object)
 	}
+}
+
+func preserveUnmanagedMetadata(current, desired *metav1.ObjectMeta) {
+	desired.Annotations = mergeStringMaps(current.Annotations, desired.Annotations)
+	desired.Finalizers = mergeFinalizers(desired.Finalizers, current.Finalizers)
+	desired.OwnerReferences = mergeOwnerReferences(desired.OwnerReferences, current.OwnerReferences)
+}
+
+func mergeStringMaps(existing, desired map[string]string) map[string]string {
+	if len(existing) == 0 {
+		return desired
+	}
+	merged := make(map[string]string, len(existing)+len(desired))
+	for key, value := range existing {
+		merged[key] = value
+	}
+	for key, value := range desired {
+		merged[key] = value
+	}
+	return merged
+}
+
+func mergeFinalizers(desired, existing []string) []string {
+	if len(existing) == 0 {
+		return desired
+	}
+	merged := append([]string(nil), desired...)
+	present := make(map[string]struct{}, len(merged))
+	for _, finalizer := range merged {
+		present[finalizer] = struct{}{}
+	}
+	for _, finalizer := range existing {
+		if _, ok := present[finalizer]; ok {
+			continue
+		}
+		present[finalizer] = struct{}{}
+		merged = append(merged, finalizer)
+	}
+	return merged
+}
+
+func mergeOwnerReferences(desired, existing []metav1.OwnerReference) []metav1.OwnerReference {
+	if len(existing) == 0 {
+		return desired
+	}
+	merged := append([]metav1.OwnerReference(nil), desired...)
+	for _, reference := range existing {
+		if containsOwnerReference(merged, reference) {
+			continue
+		}
+		merged = append(merged, reference)
+	}
+	return merged
+}
+
+func containsOwnerReference(references []metav1.OwnerReference, candidate metav1.OwnerReference) bool {
+	for _, reference := range references {
+		if sameOwnerReference(reference, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameOwnerReference(left, right metav1.OwnerReference) bool {
+	if left.UID != "" || right.UID != "" {
+		return left.UID == right.UID
+	}
+	return left.APIVersion == right.APIVersion && left.Kind == right.Kind && left.Name == right.Name
 }
 
 // Delete removes one resource from the cluster.
