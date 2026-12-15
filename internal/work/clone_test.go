@@ -374,7 +374,7 @@ func TestCloneSpecsPinnedInstallation(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/7890/access_tokens":
 			tokenCalls.Add(1)
-			_, _ = fmt.Fprint(w, `{"token":"pinned-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"pinned-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		case r.Method == http.MethodGet:
 			lookupCalls.Add(1)
 			w.WriteHeader(http.StatusNotFound)
@@ -444,7 +444,7 @@ func TestCloneSpecsResolvedInstallation(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"id":456}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/456/access_tokens":
 			tokenCalls.Add(1)
-			_, _ = fmt.Fprint(w, `{"token":"resolved-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"resolved-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -491,7 +491,7 @@ func TestCloneSpecsMixedTransports(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"token":"https-token"}`)
+		_, _ = fmt.Fprint(w, `{"token":"https-token","expires_at":"2026-12-02T13:00:00Z"}`)
 	}))
 	defer server.Close()
 
