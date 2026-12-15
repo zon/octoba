@@ -344,12 +344,6 @@ func newResourceIndex(existing ExistingResources) *resourceIndex {
 		}
 		index.add(configMapResource(configMap))
 	}
-	for _, roleBinding := range existing.RoleBindings {
-		if roleBinding == nil {
-			continue
-		}
-		index.add(roleBindingResource(roleBinding))
-	}
 	for _, secret := range existing.Secrets {
 		if secret == nil {
 			continue

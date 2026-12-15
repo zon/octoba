@@ -7,6 +7,7 @@ import (
 
 	"github.com/zon/octoba/internal/config"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -271,6 +272,42 @@ triggers:
 	}
 	if dispatcherIndex < 0 || deleteIndex < 0 || deleteIndex < dispatcherIndex {
 		t.Errorf("plan order = %+v, want the dispatcher before deletions", plan.Operations)
+	}
+}
+
+func TestBuildPlanDoesNotDeleteManagedRoleBindings(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+triggers:
+  orders.created:
+    name: orders-created
+    command: [run]
+`)
+	rendered := renderApplyConfigResources(t, cfg)
+	identity := renderTestIdentity()
+	existing := ExistingResources{RoleBindings: []*rbacv1.RoleBinding{
+		{ObjectMeta: metav1.ObjectMeta{
+			Name:        RenderRoleBindingName(identity.Identifier, cfg.Name),
+			Namespace:   cfg.Namespace,
+			Labels:      ResourceLabels(identity, cfg.Name),
+			Annotations: ResourceAnnotations(identity),
+		}},
+	}}
+
+	plan, err := BuildPlan(identity, []*ConfigResources{rendered}, existing)
+	if err != nil {
+		t.Fatalf("BuildPlan() error = %v", err)
+	}
+
+	for _, operation := range plan.Operations {
+		if operation.Resource.Kind == RoleBindingKind {
+			t.Errorf("plan contains RoleBinding %q with action %q, want RoleBindings ignored", operation.Resource.Name, operation.Action)
+		}
+		if operation.Action == ActionDelete {
+			t.Errorf("plan deletes %s %q, want no deletions", operation.Resource.Kind, operation.Resource.Name)
+		}
 	}
 }
 
