@@ -306,6 +306,33 @@ func TestExecuteDeadLetterEnvelopeAndHeaders(t *testing.T) {
 	}
 }
 
+func TestExecuteDeadLetterAfterInputWriteFailure(t *testing.T) {
+	publisher := &fakePublisher{}
+	files := newFakeFilesystem()
+	files.err = errors.New("disk full")
+	plan := newDeadLetterPlan(1, 0)
+	plan.Inputs = []Input{{Path: "/inputs/body.json", Data: []byte(`{"order":123}`)}}
+
+	err := (&Executor{
+		Filesystem: files,
+		Clock:      fakeClock{now: deadLetterNow},
+		Runner:     &fakeRunner{},
+		Publisher:  publisher,
+	}).Execute(context.Background(), plan)
+	if err == nil {
+		t.Fatal("Execute() error = nil, want an input write failure")
+	}
+	if code := ExitCode(err); code != 1 {
+		t.Errorf("ExitCode() = %d, want 1", code)
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("published %d dead letters, want 1", len(publisher.messages))
+	}
+	if !strings.Contains(publisher.messages[0].Header.Get(deadLetterHeaderPrefix+"Error"), "write input file") {
+		t.Errorf("Octoba-Error = %q, want the input write failure", publisher.messages[0].Header.Get(deadLetterHeaderPrefix+"Error"))
+	}
+}
+
 func TestExecuteDeadLetterAfterOutputFailure(t *testing.T) {
 	publisher := &fakePublisher{}
 	plan := newDeadLetterPlan(1, 0)
