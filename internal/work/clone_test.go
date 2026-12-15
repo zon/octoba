@@ -549,6 +549,48 @@ func TestCloneSpecsMissingSSHPrivateKey(t *testing.T) {
 	}
 }
 
+func TestCloneSpecsKnownHostsStatError(t *testing.T) {
+	gitDir := t.TempDir()
+	privateKey := filepath.Join(gitDir, GitPrivateKeyFile)
+	if err := os.WriteFile(privateKey, []byte("key"), 0o600); err != nil {
+		t.Fatalf("write private key: %v", err)
+	}
+	knownHosts := filepath.Join(gitDir, GitKnownHostsFile)
+	if err := os.Symlink(knownHosts, knownHosts); err != nil {
+		t.Fatalf("create known hosts symlink loop: %v", err)
+	}
+
+	_, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI: "github.com/zon/octoba",
+		Dir: "octoba",
+	}}, "/workspace", gitDir, nil)
+	if err == nil || !strings.Contains(err.Error(), "read SSH known hosts") {
+		t.Fatalf("cloneSpecs() error = %v, want an SSH known hosts error", err)
+	}
+}
+
+func TestCloneSpecsMissingKnownHostsIsOptional(t *testing.T) {
+	gitDir := t.TempDir()
+	privateKey := filepath.Join(gitDir, GitPrivateKeyFile)
+	if err := os.WriteFile(privateKey, []byte("key"), 0o600); err != nil {
+		t.Fatalf("write private key: %v", err)
+	}
+
+	clones, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI: "github.com/zon/octoba",
+		Dir: "octoba",
+	}}, "/workspace", gitDir, nil)
+	if err != nil {
+		t.Fatalf("cloneSpecs() error = %v", err)
+	}
+	if len(clones) != 1 {
+		t.Fatalf("clones = %+v, want one repository", clones)
+	}
+	if clones[0].KnownHosts != "" {
+		t.Errorf("known hosts = %q, want empty", clones[0].KnownHosts)
+	}
+}
+
 func TestCloneSpecsHTTPSWithoutCredentials(t *testing.T) {
 	_, err := cloneSpecs(context.Background(), []config.Repo{{
 		URI: "https://github.com/zon/octoba",
