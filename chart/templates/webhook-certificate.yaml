@@ -19,7 +19,7 @@ spec:
   dnsNames: []
 {{- end }}
   issuerRef:
-    name: {{ $issuer.name | default "" | quote }}
+    name: {{ required "certManager.issuerRef.name is required when the webhook Certificate is enabled" $issuer.name | quote }}
     kind: {{ $issuer.kind | default "ClusterIssuer" | quote }}
     group: {{ $issuer.group | default "cert-manager.io" | quote }}
 {{- end }}
