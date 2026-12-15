@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 
@@ -105,12 +106,7 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	}
 
 	event := strings.ToLower(request.Header.Get("X-GitHub-Event"))
-	if event == "" || validateEvent(event) != nil || !matchesEvent(repo.Events, event) {
-		response.WriteHeader(http.StatusAccepted)
-		return
-	}
-
-	if !matchesFilters(repo.Filters, body) {
+	if event == "" || validateEvent(event) != nil {
 		response.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -125,18 +121,6 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 	response.WriteHeader(http.StatusAccepted)
-}
-
-func matchesEvent(events []string, event string) bool {
-	if len(events) == 0 {
-		return true
-	}
-	for _, configured := range events {
-		if strings.EqualFold(configured, event) {
-			return true
-		}
-	}
-	return false
 }
 
 func (h *Handler) readBody(response http.ResponseWriter, request *http.Request) ([]byte, bool) {
@@ -246,6 +230,12 @@ func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader h
 		return errors.New("publish webhook: no acknowledgement")
 	}
 	return nil
+}
+
+func repoSubjectPath(uri string) string {
+	_, path, _ := strings.Cut(uri, "/")
+	path = strings.ReplaceAll(url.PathEscape(path), "%2F", "/")
+	return strings.ReplaceAll(path, ".", "%2E")
 }
 
 var forwardedHeaders = []string{

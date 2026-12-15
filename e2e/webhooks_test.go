@@ -83,7 +83,6 @@ func webhooksConfigData() string {
 repos:
   - uri: %s
     secret: %s
-    events: [push]
 `, webhooksE2ETLSSecret, webhooksE2ERepo, webhooksE2ERepoSecret)
 }
 
@@ -187,9 +186,6 @@ func assertWebhooksResources(
 	repo := config.Repos[0]
 	if repo.URI != webhooksE2ERepo || repo.Secret != webhooksE2ERepoSecret {
 		t.Errorf("webhooks repo = %+v, want %s with Secret %s", repo, webhooksE2ERepo, webhooksE2ERepoSecret)
-	}
-	if len(repo.Events) != 1 || repo.Events[0] != "push" {
-		t.Errorf("webhooks repo events = %v, want [push]", repo.Events)
 	}
 
 	deployment, err := e2eCluster.client.AppsV1().Deployments(namespace).Get(ctx, webhooks.DeploymentName, metav1.GetOptions{})

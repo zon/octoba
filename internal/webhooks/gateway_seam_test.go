@@ -28,7 +28,6 @@ const gatewayTestConfig = `tls:
 repos:
   - uri: github.com/zon/octoba
     secret: octoba-webhooks
-    events: [push]
 `
 
 func TestGatewayServesSignedRequest(t *testing.T) {
@@ -97,8 +96,8 @@ func TestGatewayReturnsServiceUnavailableWhenNotReady(t *testing.T) {
 		t.Errorf("publish calls = %d, want none", publisher.publishes)
 	}
 
-	if status := postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "issues"); status != http.StatusAccepted {
-		t.Errorf("filtered request status = %d, want %d", status, http.StatusAccepted)
+	if status := postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "issues.opened"); status != http.StatusAccepted {
+		t.Errorf("ignored request status = %d, want %d", status, http.StatusAccepted)
 	}
 
 	ready = true

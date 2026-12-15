@@ -91,8 +91,8 @@ func TestGatewayStartsWhileNATSIsDownAndRecovers(t *testing.T) {
 	if status := postGatewayResilienceWebhook(t, gatewayURL, body, "push"); status != http.StatusServiceUnavailable {
 		t.Errorf("signed push during the outage status = %d, want %d", status, http.StatusServiceUnavailable)
 	}
-	if status := postGatewayResilienceWebhook(t, gatewayURL, body, "issues"); status != http.StatusAccepted {
-		t.Errorf("filtered request during the outage status = %d, want %d", status, http.StatusAccepted)
+	if status := postGatewayResilienceWebhook(t, gatewayURL, body, ""); status != http.StatusAccepted {
+		t.Errorf("ignored request during the outage status = %d, want %d", status, http.StatusAccepted)
 	}
 
 	server = startGatewayResilienceNATS(t, natsAddress, storeDir, "token", "secret")
@@ -184,7 +184,6 @@ func writeGatewayResilienceFiles(t *testing.T, configDir, credentialDir, tlsDir,
 repos:
   - uri: github.com/zon/octoba
     secret: octoba-webhooks
-    events: [push]
 `
 	if err := os.WriteFile(filepath.Join(configDir, webhooks.ConfigFilename), []byte(config), 0o600); err != nil {
 		t.Fatalf("write webhooks config: %v", err)

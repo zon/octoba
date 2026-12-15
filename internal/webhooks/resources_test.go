@@ -17,13 +17,10 @@ tls:
 repos:
   - uri: https://github.com/zon/octoba.git
     secret: octoba-webhooks
-    events: [Push]
   - uri: https://gitlab.com/zon/other
     secret: octoba-webhooks
-    events: [issues]
   - uri: https://gitlab.com/zon/third
     secret: third-hook
-    events: [push]
 `
 	config, err := Load(writeConfig(t, original))
 	if err != nil {
@@ -165,11 +162,19 @@ repos:
 	} else {
 		assertSecretDefaultMode(t, tlsVolume.Secret)
 	}
+	routesVolume, ok := volumes["routes"]
+	if !ok || routesVolume.ConfigMap == nil || routesVolume.ConfigMap.Name != RoutesConfigMapName {
+		t.Errorf("routes volume = %+v, want ConfigMap %q", routesVolume, RoutesConfigMapName)
+	}
 
 	mounts := mountsByPath(container.VolumeMounts)
 	assertMount(t, mounts, "/etc/octoba", "config")
 	assertMount(t, mounts, "/etc/octoba/nats", "nats")
 	assertMount(t, mounts, "/etc/octoba/tls", "tls")
+	assertMount(t, mounts, RoutesMountPath, "routes")
+	if got := mounts[RoutesMountPath].SubPath; got != RoutesConfigMapKey {
+		t.Errorf("routes mount subPath = %q, want %q", got, RoutesConfigMapKey)
+	}
 	assertRepoMount(t, mounts, volumes, "/etc/octoba/repos/octoba-webhooks", "octoba-webhooks")
 	assertRepoMount(t, mounts, volumes, "/etc/octoba/repos/third-hook", "third-hook")
 
