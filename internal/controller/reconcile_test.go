@@ -497,7 +497,11 @@ func TestReconcileExecutesPlan(t *testing.T) {
 			testOwnedWorkConfigMap(cfg, "orders-old-work"),
 		},
 	}}
-	reconciler := &Reconciler{Resources: store, Cluster: testCluster()}
+	reconciler := &Reconciler{
+		Resources: store,
+		Cluster:   testCluster(),
+		Secrets:   &memorySecretReader{secrets: testSecrets(cfg)},
+	}
 
 	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
@@ -527,7 +531,11 @@ func TestReconcileAllContinuesAfterOneConfigFails(t *testing.T) {
 	bad.Spec.Triggers[0].TTL = "not-a-duration"
 
 	store := &memoryStore{}
-	reconciler := &Reconciler{Resources: store, Cluster: testCluster()}
+	reconciler := &Reconciler{
+		Resources: store,
+		Cluster:   testCluster(),
+		Secrets:   &memorySecretReader{secrets: testSecrets(good)},
+	}
 
 	err := reconciler.ReconcileAll(context.Background(), []*apply.OctobaConfig{bad, good})
 	if err == nil {

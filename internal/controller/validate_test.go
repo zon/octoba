@@ -93,6 +93,24 @@ func TestReconcileReportsMissingSecrets(t *testing.T) {
 	}
 }
 
+func TestReconcileReportsNilSecretReader(t *testing.T) {
+	cfg := testConfig()
+	store := &memoryStore{}
+	status := &memoryStatus{}
+	reconciler := testReconciler(store, testSecrets(cfg), status)
+	reconciler.Secrets = nil
+
+	err := reconciler.Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want a nil Secret reader error")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "Secret reader is nil")
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
 func TestReconcileReportsInvalidWorkflowNames(t *testing.T) {
 	cfg := testConfig()
 	cfg.Spec.Triggers[1].Name = cfg.Spec.Triggers[0].Name

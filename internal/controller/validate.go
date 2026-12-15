@@ -390,7 +390,7 @@ func validateCronWorkflowCRD(ctx context.Context, cfg *apply.OctobaConfig, check
 
 func validateSecrets(ctx context.Context, cfg *apply.OctobaConfig, reader SecretReader) error {
 	if reader == nil {
-		return nil
+		return fmt.Errorf("validate Secrets: Secret reader is nil")
 	}
 	if _, err := requiredSecret(ctx, reader, cfg.Namespace, apply.NATSSecretName, "NATS"); err != nil {
 		return err

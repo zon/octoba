@@ -17,6 +17,7 @@ func TestReconcileAddsFinalizer(t *testing.T) {
 	reconciler := &Reconciler{
 		Resources:  store,
 		Cluster:    testCluster(),
+		Secrets:    &memorySecretReader{secrets: testSecrets(cfg)},
 		Finalizers: finalizers,
 	}
 
