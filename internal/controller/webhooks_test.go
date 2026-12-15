@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sync"
 	"testing"
@@ -179,6 +180,41 @@ func TestControllerRunWatchesWebhooksConfigMap(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("Run() did not stop after its context was cancelled")
+	}
+}
+
+func TestWatchConfigMapsReturnsContextErrorWhenSyncFails(t *testing.T) {
+	client := fake.NewSimpleClientset()
+	controller := &Controller{
+		Kubernetes:   client,
+		Namespace:    "octoba",
+		ResyncPeriod: time.Hour,
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := controller.watchConfigMaps(ctx, make(chan *corev1.ConfigMap, 1))
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("watchConfigMaps() error = %v, want context.Canceled", err)
+	}
+}
+
+func TestEnqueueConfigMapStopsWhenContextIsDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	events := make(chan *corev1.ConfigMap)
+	done := make(chan struct{})
+	go func() {
+		enqueueConfigMap(ctx, events, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: webhooks.ConfigMapName},
+		})
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("enqueueConfigMap() did not stop after its context was cancelled")
 	}
 }
 
