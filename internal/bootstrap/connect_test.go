@@ -126,8 +126,8 @@ func TestGatewayAndControllerReconnectWithoutLimit(t *testing.T) {
 			port := server.Addr().(*net.TCPAddr).Port
 			conn, _, err := ConnectJetStreamWhenReady(
 				context.Background(),
-				Connection{URL: server.ClientURL(), Secret: "nats"},
-				&corev1.Secret{},
+				Connection{URL: server.ClientURL(), Secret: "nats", Auth: AuthBasic},
+				basicAuthSecret(),
 				testCase.clientName,
 				nil,
 				fastReconnectOptions()...,
@@ -259,14 +259,25 @@ func TestConnectJetStreamWhenReadyRejectsMalformedCredentialWithoutRetrying(t *t
 	}
 }
 
+func TestNATSOptionsRejectsUnsupportedAuth(t *testing.T) {
+	_, err := natsOptions(
+		Connection{Auth: AuthMethod("unknown")},
+		&corev1.Secret{},
+		"octoba-controller",
+	)
+	if err == nil || !strings.Contains(err.Error(), `unsupported`) || !strings.Contains(err.Error(), `"unknown"`) {
+		t.Fatalf("natsOptions() error = %v, want unsupported auth method", err)
+	}
+}
+
 func TestLogConnectionEventsLogsPermanentClose(t *testing.T) {
 	server := startReconnectNATSServer(t, -1)
 	port := server.Addr().(*net.TCPAddr).Port
 
 	conn, _, err := ConnectJetStreamWhenReady(
 		context.Background(),
-		Connection{URL: server.ClientURL(), Secret: "nats"},
-		&corev1.Secret{},
+		Connection{URL: server.ClientURL(), Secret: "nats", Auth: AuthBasic},
+		basicAuthSecret(),
 		"octoba-gateway",
 		nil,
 		fastReconnectOptions()...,
@@ -302,6 +313,13 @@ func TestLogConnectionEventsLogsPermanentClose(t *testing.T) {
 	}
 }
 
+func basicAuthSecret() *corev1.Secret {
+	return &corev1.Secret{Data: map[string][]byte{
+		"username": []byte("octoba"),
+		"password": []byte("secret"),
+	}}
+}
+
 func startAuthNATSServer(t *testing.T, port int) *natsserver.Server {
 	t.Helper()
 
@@ -312,8 +330,8 @@ func startAuthNATSServer(t *testing.T, port int) *natsserver.Server {
 		StoreDir:  t.TempDir(),
 		NoLog:     true,
 		NoSigs:    true,
-		Username:  "octoba",
-		Password:  "secret",
+		Username:  "other",
+		Password:  "other",
 	})
 	if err != nil {
 		t.Fatalf("create NATS server: %v", err)

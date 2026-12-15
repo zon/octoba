@@ -247,6 +247,8 @@ func natsOptions(connection Connection, secret *corev1.Secret, name string, extr
 			return nil, err
 		}
 		options = append(options, option)
+	default:
+		return nil, fmt.Errorf("NATS auth method %q: unsupported", connection.Auth)
 	}
 
 	if connection.TLS {
