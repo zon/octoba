@@ -195,6 +195,9 @@ func RenderWorkflowTemplate(
 	if workflow == nil {
 		return nil, fmt.Errorf("workflow is nil")
 	}
+	if cluster == nil {
+		return nil, fmt.Errorf("cluster config is nil")
+	}
 
 	ttl, err := workflowTTL(workflow, cluster)
 	if err != nil {
