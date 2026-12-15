@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -341,11 +342,17 @@ workflows:
 		},
 		Metrics: metrics,
 	})
-	if err != nil {
-		t.Fatalf("Dispatch() error = %v", err)
+	if err == nil || !strings.Contains(err.Error(), "publish failed") {
+		t.Fatalf("Dispatch() error = %v, want the publish failure", err)
 	}
 	if !result.Acknowledged {
 		t.Error("timed-out message was not acknowledged after the publish failed")
+	}
+	if len(result.Resolved) != 0 {
+		t.Errorf("resolved = %v, want no resolved workflows", result.Resolved)
+	}
+	if !slices.Equal(result.DeadLetterFailed, []string{"orders-created"}) {
+		t.Errorf("dead-letter failed = %v, want [orders-created]", result.DeadLetterFailed)
 	}
 	if len(metrics.deadLetterFailed) != 1 || metrics.deadLetterFailed[0] != "orders-created" {
 		t.Errorf("dead-letter failed metrics = %v, want [orders-created]", metrics.deadLetterFailed)
@@ -355,6 +362,66 @@ workflows:
 	}
 	if len(publisher.messages) != 0 {
 		t.Errorf("stored %d dead letters, want none", len(publisher.messages))
+	}
+}
+
+func TestDispatchDeadLetterTimeoutReportsFailureWithoutMetrics(t *testing.T) {
+	tests := []struct {
+		name        string
+		deadLetters DeadLetterPublisher
+		wantError   string
+	}{
+		{
+			name:        "publish failed",
+			deadLetters: &fakeDeadLetterPublisher{err: errors.New("publish failed")},
+			wantError:   "publish failed",
+		},
+		{
+			name:        "nil publisher",
+			deadLetters: nil,
+			wantError:   "publisher is nil",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := dispatchConfig(t, `
+epoch: "2026-12-02T12:00:00Z"
+workflows:
+  orders-created:
+    namespace: orders
+    deadLetter: orders.failed
+    patterns:
+      orders.created: 1
+`)
+			workflows := newFakeWorkflowCreator()
+			workflows.failures["orders-created"] = errors.New("create failed")
+			now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+
+			result, err := Dispatch(context.Background(), workflows, "octoba", config, Message{
+				Subject:   "orders.created",
+				Sequence:  42,
+				Timestamp: now.Add(-2 * time.Hour),
+				Delivery:  1,
+			}, DispatchOptions{
+				Attempts:    5,
+				Timeout:     time.Hour,
+				Now:         now,
+				DeadLetters: tt.deadLetters,
+			})
+			if err == nil || !strings.Contains(err.Error(), tt.wantError) {
+				t.Fatalf("Dispatch() error = %v, want %q", err, tt.wantError)
+			}
+			if !result.Acknowledged {
+				t.Error("timed-out message was not acknowledged after the dead letter failed")
+			}
+			if len(result.Resolved) != 0 {
+				t.Errorf("resolved = %v, want no resolved workflows", result.Resolved)
+			}
+			if !slices.Equal(result.DeadLetterFailed, []string{"orders-created"}) {
+				t.Errorf("dead-letter failed = %v, want [orders-created]", result.DeadLetterFailed)
+			}
+		})
 	}
 }
 
