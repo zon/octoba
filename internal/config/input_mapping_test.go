@@ -56,6 +56,23 @@ triggers:
 	}
 }
 
+func TestLoadAcceptsInputMappingWithWhitespace(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+triggers:
+  orders.created:
+    command: [run, "{{ subject }}"]
+    args: ["{{ body.order.id }}"]
+    out:
+      - subject: review.created
+        default: "{{ header.tenant }}"
+`)
+
+	if _, err := Load(root); err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+}
+
 func TestLoadRejectsInputMappingOutsideAllowedFields(t *testing.T) {
 	tests := []struct {
 		name      string

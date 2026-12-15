@@ -244,7 +244,7 @@ func inputMappings(value string) []string {
 		if end < 0 {
 			return mappings
 		}
-		mappings = append(mappings, value[:end])
+		mappings = append(mappings, strings.TrimSpace(value[:end]))
 		value = value[end+2:]
 	}
 }
