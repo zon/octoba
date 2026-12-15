@@ -248,6 +248,49 @@ func TestReconcileReturnsInitialConnectionFailure(t *testing.T) {
 	}
 }
 
+func TestRunRetriesAfterInitialReconcileFailure(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders:
+    patterns:
+      orders.created: 1
+`)
+	configMap.Labels[partOfLabel] = "repository"
+	configMap.Labels[instanceLabel] = "orders"
+
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.listErr = errors.New("connection refused")
+	kubernetes.watchErr = errors.New("watch unavailable")
+	stream := newFakeJetStream("octoba")
+	reconciler := &Reconciler{
+		Kubernetes:     kubernetes,
+		Stream:         stream,
+		Namespace:      "octoba",
+		StreamName:     "octoba",
+		ResyncPeriod:   time.Hour,
+		ReconnectDelay: time.Millisecond,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- reconciler.Run(ctx) }()
+
+	waitFor(t, func() bool { return kubernetes.listCount() >= 1 })
+	kubernetes.setListErr(nil)
+	waitFor(t, func() bool { return stream.has(ConsumerNameMust(t, configMap)) })
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run() did not stop after cancellation")
+	}
+}
+
 func TestRunReconcilesOnStartupAndPeriodicInterval(t *testing.T) {
 	first := testConfigMap("octoba", "first-dispatcher", `
 workflows:
@@ -620,6 +663,12 @@ func (f *fakeKubernetes) setConfigMaps(configMaps []*corev1.ConfigMap) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.configMaps = configMaps
+}
+
+func (f *fakeKubernetes) setListErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listErr = err
 }
 
 func (f *fakeKubernetes) listCount() int {
