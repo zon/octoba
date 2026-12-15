@@ -100,6 +100,16 @@ func TestGitHubAppResolvesInstallation(t *testing.T) {
 	if token != "resolved-token" {
 		t.Errorf("token = %q, want resolved-token", token)
 	}
+	cached, err := app.Token(context.Background(), config.Repo{
+		URI:       "https://github.com/zon/octoba",
+		Transport: config.HTTPSTransport,
+	})
+	if err != nil {
+		t.Fatalf("Token() with cached installation error = %v", err)
+	}
+	if cached != token {
+		t.Errorf("cached token = %q, want %q", cached, token)
+	}
 	if got := lookupCalls.Load(); got != 1 {
 		t.Errorf("lookup calls = %d, want one", got)
 	}

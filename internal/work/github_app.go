@@ -73,6 +73,11 @@ type githubTokenKey struct {
 	installationID int64
 }
 
+type githubInstallationKey struct {
+	baseURL string
+	path    string
+}
+
 // GitHubApp mints installation tokens for a GitHub App.
 type GitHubApp struct {
 	Credentials GitHubAppCredentials
@@ -80,8 +85,9 @@ type GitHubApp struct {
 	BaseURL     string
 	Clock       Clock
 
-	mu     sync.Mutex
-	tokens map[githubTokenKey]string
+	mu            sync.Mutex
+	tokens        map[githubTokenKey]string
+	installations map[githubInstallationKey]int64
 }
 
 // NewGitHubApp returns a GitHub App client that caches installation tokens.
@@ -142,6 +148,15 @@ func (a *GitHubApp) installationID(ctx context.Context, repo config.Repo, baseUR
 	if err != nil {
 		return 0, err
 	}
+
+	key := githubInstallationKey{baseURL: baseURL, path: path}
+	a.mu.Lock()
+	cached, ok := a.installations[key]
+	a.mu.Unlock()
+	if ok {
+		return cached, nil
+	}
+
 	token, err := a.jwt()
 	if err != nil {
 		return 0, err
@@ -156,6 +171,13 @@ func (a *GitHubApp) installationID(ctx context.Context, repo config.Repo, baseUR
 	if response.ID <= 0 {
 		return 0, fmt.Errorf("resolve installation for %s: response has no installation id", repo.URI)
 	}
+
+	a.mu.Lock()
+	if a.installations == nil {
+		a.installations = make(map[githubInstallationKey]int64)
+	}
+	a.installations[key] = response.ID
+	a.mu.Unlock()
 	return response.ID, nil
 }
 
