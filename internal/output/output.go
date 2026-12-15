@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/zon/octoba/internal/validate"
 	"github.com/zon/octoba/internal/work"
@@ -31,6 +32,11 @@ func (OSFilesystem) ReadFile(name string) ([]byte, error) {
 
 // WriteFile writes one local file.
 func (OSFilesystem) WriteFile(name string, data []byte, perm fs.FileMode) error {
+	if dir := filepath.Dir(name); dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
 	return os.WriteFile(name, data, perm)
 }
 
