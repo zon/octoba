@@ -121,8 +121,8 @@ func TestWebhookWorkflowOnKind(t *testing.T) {
 			t.Errorf("stored header %s = %q, want %q", name, got, want)
 		}
 	}
-	if got := stored.Header.Get(nats.MsgIdHdr); got != webhookWorkE2EDelivery {
-		t.Errorf("%s = %q, want %q", nats.MsgIdHdr, got, webhookWorkE2EDelivery)
+	if got := stored.Header.Get(nats.MsgIdHdr); got == "" {
+		t.Errorf("%s is empty, want an id from the delivery and subject", nats.MsgIdHdr)
 	}
 
 	before := streamMessageCount(t, jetstream, stream)

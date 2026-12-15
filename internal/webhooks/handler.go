@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/nats-io/nats.go"
@@ -37,6 +38,8 @@ type Handler struct {
 	publisher    MessagePublisher
 	payloadLimit int64
 	ready        func() bool
+	mu           sync.Mutex
+	pending      map[string]map[string]struct{}
 }
 
 // NewHandler returns a handler that serves the snapshot. A ready function
@@ -254,25 +257,76 @@ func (h *Handler) publish(subjects []string, body []byte, requestHeader http.Hea
 	}
 
 	headers := forwardHeaders(requestHeader)
-	if delivery := requestHeader.Get("X-GitHub-Delivery"); delivery != "" {
-		headers.Set(nats.MsgIdHdr, delivery)
-	}
-
+	delivery := requestHeader.Get("X-GitHub-Delivery")
+	stored := h.pendingFor(delivery)
+	var failures []error
 	for _, subject := range subjects {
+		messageHeaders := cloneHeader(headers)
+		messageID := ""
+		if delivery != "" {
+			messageID = webhookMessageID(delivery, subject)
+			if _, ok := stored[messageID]; ok {
+				continue
+			}
+			messageHeaders.Set(nats.MsgIdHdr, messageID)
+		}
 		message := &nats.Msg{
 			Subject: subject,
-			Header:  cloneHeader(headers),
+			Header:  messageHeaders,
 			Data:    body,
 		}
 		ack, err := h.publisher.PublishMsg(message)
 		if err != nil {
-			return err
+			failures = append(failures, fmt.Errorf("publish webhook to %q: %w", subject, err))
+			continue
 		}
 		if ack == nil {
-			return errors.New("publish webhook: no acknowledgement")
+			failures = append(failures, fmt.Errorf("publish webhook to %q: no acknowledgement", subject))
+			continue
+		}
+		if delivery != "" {
+			stored[messageID] = struct{}{}
 		}
 	}
-	return nil
+	h.recordPending(delivery, stored, len(failures) == 0)
+	return errors.Join(failures...)
+}
+
+func (h *Handler) pendingFor(delivery string) map[string]struct{} {
+	if delivery == "" {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	stored := make(map[string]struct{}, len(h.pending[delivery]))
+	for messageID := range h.pending[delivery] {
+		stored[messageID] = struct{}{}
+	}
+	return stored
+}
+
+func (h *Handler) recordPending(delivery string, stored map[string]struct{}, complete bool) {
+	if delivery == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if complete {
+		delete(h.pending, delivery)
+		return
+	}
+	if h.pending == nil {
+		h.pending = make(map[string]map[string]struct{})
+	}
+	h.pending[delivery] = stored
+}
+
+const webhookMessageKind = "webhook"
+
+func webhookMessageID(delivery, subject string) string {
+	value := strings.Join([]string{webhookMessageKind, delivery, subject}, "\x00")
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }
 
 var forwardedHeaders = []string{

@@ -769,8 +769,16 @@ func TestHandlerCopiesAllowedHeadersAndDropsOthers(t *testing.T) {
 	}
 }
 
-func TestHandlerSetsMessageIDFromDelivery(t *testing.T) {
+func TestHandlerSetsMessageIDFromDeliveryAndSubject(t *testing.T) {
 	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	snapshot := testSnapshot()
+	snapshot.Routes = []Route{{
+		URI: "github.com/zon/octoba",
+		Webhooks: []RouteWebhook{
+			{Subject: "github.zon/octoba.a", Events: []string{"push"}},
+			{Subject: "github.zon/octoba.b", Events: []string{"push"}},
+		},
+	}}
 	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 	request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
 	request.Header.Set("X-GitHub-Event", "push")
@@ -778,18 +786,104 @@ func TestHandlerSetsMessageIDFromDelivery(t *testing.T) {
 
 	publisher := &fakeHandlerPublisher{}
 	response := httptest.NewRecorder()
-	newTestHandler(publisher).ServeHTTP(response, request)
+	NewHandler(snapshot, publisher, 0).ServeHTTP(response, request)
 
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
 	}
-	if publisher.publishes != 1 {
-		t.Fatalf("publish calls = %d, want one", publisher.publishes)
+	if publisher.publishes != 2 {
+		t.Fatalf("publish calls = %d, want two", publisher.publishes)
 	}
 
-	message := publisher.messages[0]
-	if got := message.Header.Get(nats.MsgIdHdr); got != "delivery-1" {
-		t.Errorf("%s = %q, want %q", nats.MsgIdHdr, got, "delivery-1")
+	ids := make(map[string]string, len(publisher.messages))
+	for _, message := range publisher.messages {
+		id := message.Header.Get(nats.MsgIdHdr)
+		if id == "" {
+			t.Fatalf("subject %q has no %s", message.Subject, nats.MsgIdHdr)
+		}
+		if id == "delivery-1" {
+			t.Errorf("subject %q %s = %q, want it to include the target subject", message.Subject, nats.MsgIdHdr, id)
+		}
+		ids[message.Subject] = id
+	}
+	if ids["github.zon/octoba.a"] == ids["github.zon/octoba.b"] {
+		t.Errorf("message IDs are equal: %q", ids["github.zon/octoba.a"])
+	}
+	if got := webhookMessageID("delivery-1", "github.zon/octoba.a"); got != ids["github.zon/octoba.a"] {
+		t.Errorf("webhookMessageID() = %q, want %q", got, ids["github.zon/octoba.a"])
+	}
+	if got := webhookMessageID("delivery-2", "github.zon/octoba.a"); got == ids["github.zon/octoba.a"] {
+		t.Errorf("webhookMessageID() = %q, want it to depend on the delivery", got)
+	}
+	if got := webhookMessageID("delivery-1", "github.zon/octoba.b"); got == ids["github.zon/octoba.a"] {
+		t.Errorf("webhookMessageID() = %q, want it to depend on the subject", got)
+	}
+}
+
+func TestHandlerSuppressesRedeliveryToSameSubject(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	publisher := &fakeHandlerPublisher{}
+	handler := newTestHandler(publisher)
+
+	for range 2 {
+		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+		request.Header.Set("X-GitHub-Event", "push")
+		request.Header.Set("X-GitHub-Delivery", "delivery-1")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+		}
+	}
+
+	if len(publisher.messages) != 1 {
+		t.Fatalf("stored messages = %d, want 1 after a redelivery", len(publisher.messages))
+	}
+}
+
+func TestHandlerRetriesAfterPartialPublishFailure(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	snapshot := testSnapshot()
+	snapshot.Routes = []Route{{
+		URI: "github.com/zon/octoba",
+		Webhooks: []RouteWebhook{
+			{Subject: "github.zon/octoba.a", Events: []string{"push"}},
+			{Subject: "github.zon/octoba.b", Events: []string{"push"}},
+		},
+	}}
+	publisher := &fakeHandlerPublisher{
+		failSubjects: map[string]error{"github.zon/octoba.b": errors.New("publish failed")},
+	}
+	handler := NewHandler(snapshot, publisher, 0)
+
+	send := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+		request.Header.Set("X-GitHub-Event", "push")
+		request.Header.Set("X-GitHub-Delivery", "delivery-1")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	if response := send(); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("first status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+	if got := publisher.subjects(); !reflect.DeepEqual(got, []string{"github.zon/octoba.a"}) {
+		t.Fatalf("stored subjects = %#v, want only the first subject", got)
+	}
+
+	delete(publisher.failSubjects, "github.zon/octoba.b")
+	publisher.attempts = nil
+	if response := send(); response.Code != http.StatusAccepted {
+		t.Fatalf("retry status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if got := publisher.attempts; !reflect.DeepEqual(got, []string{"github.zon/octoba.b"}) {
+		t.Fatalf("retry publish attempts = %#v, want only the second subject", got)
+	}
+	if got := publisher.subjects(); !reflect.DeepEqual(got, []string{"github.zon/octoba.a", "github.zon/octoba.b"}) {
+		t.Fatalf("stored subjects after retry = %#v, want each subject once", got)
 	}
 }
 
@@ -824,6 +918,31 @@ func TestHandlerReturnsServiceUnavailableWithoutAcknowledgement(t *testing.T) {
 
 	if response.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+}
+
+func TestHandlerReturnsServiceUnavailableWhenAnyMessageIsNotStored(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	snapshot := testSnapshot()
+	snapshot.Routes = []Route{{
+		URI: "github.com/zon/octoba",
+		Webhooks: []RouteWebhook{
+			{Subject: "github.zon/octoba.a", Events: []string{"push"}},
+			{Subject: "github.zon/octoba.b", Events: []string{"push"}},
+		},
+	}}
+	publisher := &fakeHandlerPublisher{
+		failSubjects: map[string]error{"github.zon/octoba.b": errors.New("publish failed")},
+	}
+	handler := NewHandler(snapshot, publisher, 0)
+
+	response := serve(handler, http.MethodPost, body, "push")
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+	if got := publisher.attempts; !reflect.DeepEqual(got, []string{"github.zon/octoba.a", "github.zon/octoba.b"}) {
+		t.Errorf("publish attempts = %#v, want both subjects", got)
 	}
 }
 
@@ -1108,11 +1227,14 @@ func (failingBodyReader) Read([]byte) (int, error) {
 }
 
 type fakeHandlerPublisher struct {
-	mu        sync.Mutex
-	err       error
-	skipAck   bool
-	publishes int
-	messages  []*nats.Msg
+	mu           sync.Mutex
+	err          error
+	skipAck      bool
+	failSubjects map[string]error
+	attempts     []string
+	publishes    int
+	messages     []*nats.Msg
+	messageIDs   map[string]struct{}
 }
 
 func (p *fakeHandlerPublisher) subjects() []string {
@@ -1131,11 +1253,25 @@ func (p *fakeHandlerPublisher) PublishMsg(message *nats.Msg, options ...nats.Pub
 	defer p.mu.Unlock()
 
 	p.publishes++
+	p.attempts = append(p.attempts, message.Subject)
 	if p.err != nil {
 		return nil, p.err
 	}
+	if err := p.failSubjects[message.Subject]; err != nil {
+		return nil, err
+	}
 	if p.skipAck {
 		return nil, nil
+	}
+	id := message.Header.Get(nats.MsgIdHdr)
+	if id != "" {
+		if p.messageIDs == nil {
+			p.messageIDs = make(map[string]struct{})
+		}
+		if _, duplicate := p.messageIDs[id]; duplicate {
+			return &nats.PubAck{Duplicate: true}, nil
+		}
+		p.messageIDs[id] = struct{}{}
 	}
 	p.messages = append(p.messages, message)
 	return &nats.PubAck{Stream: "octoba", Sequence: uint64(len(p.messages))}, nil
