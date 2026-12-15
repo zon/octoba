@@ -72,6 +72,38 @@ repos:
 	}
 }
 
+func TestLoadSnapshotRejectsEmptyRepoSecret(t *testing.T) {
+	for name, value := range map[string]string{
+		"empty":      "",
+		"whitespace": " \n\t",
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			configPath := filepath.Join(dir, "webhooks.yaml")
+			secretsDir := filepath.Join(dir, "repos")
+
+			config := `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: empty
+`
+			if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+				t.Fatalf("write config: %v", err)
+			}
+			writeSecretFile(t, secretsDir, "empty", value)
+
+			_, err := LoadSnapshot(configPath, secretsDir)
+			if err == nil {
+				t.Fatal("LoadSnapshot() error = nil, want an error")
+			}
+			if !strings.Contains(err.Error(), "empty") {
+				t.Errorf("error %q does not name the secret", err)
+			}
+		})
+	}
+}
+
 func writeSecretFile(t *testing.T, dir, name, value string) {
 	t.Helper()
 
