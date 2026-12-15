@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -1515,11 +1516,18 @@ func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 	)
 	store := NewKubernetesResourceStore(client, dynamicClient)
 	ctx := context.Background()
-	template := &WorkflowTemplate{ObjectMeta: metav1.ObjectMeta{
-		Name:      "orders-created",
-		Namespace: "orders",
-		Labels:    map[string]string{ManagedByLabel: managedByValue},
-	}}
+	template := &WorkflowTemplate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "orders-created",
+			Namespace:   "orders",
+			Labels:      map[string]string{ManagedByLabel: managedByValue},
+			Annotations: map[string]string{RepositoryAnnotation: "example.com/orders"},
+		},
+		Spec: WorkflowTemplateSpec{
+			Entrypoint:      "main",
+			Synchronization: &Synchronization{Mutexes: []Mutex{{Name: "orders"}}},
+		},
+	}
 	resource := Resource{
 		APIVersion: WorkflowTemplateAPIVersion,
 		Kind:       WorkflowTemplateKind,
@@ -1540,7 +1548,24 @@ func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 		t.Errorf("WorkflowTemplates = %+v, want orders-created", existing.WorkflowTemplates)
 	}
 
+	stored, err := dynamicClient.Resource(workflowTemplateResource).Namespace("orders").Get(ctx, "orders-created", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get created WorkflowTemplate: %v", err)
+	}
+	if err := unstructured.SetNestedField(stored.Object, int64(600), "spec", "startingDeadlineSeconds"); err != nil {
+		t.Fatalf("set startingDeadlineSeconds: %v", err)
+	}
+	if err := unstructured.SetNestedStringSlice(stored.Object, []string{"example.com/keep"}, "metadata", "finalizers"); err != nil {
+		t.Fatalf("set finalizers: %v", err)
+	}
+	addStringMapEntry(t, stored, "keep", "metadata", "labels", "example.com/extra")
+	addStringMapEntry(t, stored, "keep", "metadata", "annotations", "example.com/extra")
+	if _, err := dynamicClient.Resource(workflowTemplateResource).Namespace("orders").Update(ctx, stored, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("set stored WorkflowTemplate metadata: %v", err)
+	}
+
 	template.Labels[InstanceLabel] = "orders"
+	template.Spec = WorkflowTemplateSpec{Entrypoint: "updated"}
 	if err := store.Update(ctx, resource); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
@@ -1552,6 +1577,25 @@ func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 	if labels[InstanceLabel] != "orders" {
 		t.Errorf("instance label = %q, want orders", labels[InstanceLabel])
 	}
+	if labels["example.com/extra"] != "keep" {
+		t.Errorf("extra label = %q, want keep", labels["example.com/extra"])
+	}
+	annotations := updated.GetAnnotations()
+	if annotations[RepositoryAnnotation] != "example.com/orders" || annotations["example.com/extra"] != "keep" {
+		t.Errorf("annotations = %v, want rendered and extra annotations", annotations)
+	}
+	if got := updated.GetFinalizers(); !reflect.DeepEqual(got, []string{"example.com/keep"}) {
+		t.Errorf("finalizers = %v, want example.com/keep", got)
+	}
+	if got, found, err := unstructured.NestedString(updated.Object, "spec", "entrypoint"); err != nil || !found || got != "updated" {
+		t.Errorf("spec.entrypoint = %q, found = %v, err = %v, want updated", got, found, err)
+	}
+	if _, found, err := unstructured.NestedFieldNoCopy(updated.Object, "spec", "synchronization"); err != nil || found {
+		t.Errorf("spec.synchronization found = %v, err = %v, want absent", found, err)
+	}
+	if got, found, err := unstructured.NestedFieldNoCopy(updated.Object, "spec", "startingDeadlineSeconds"); err != nil || !found || got != int64(600) {
+		t.Errorf("spec.startingDeadlineSeconds = %v, found = %v, err = %v, want 600", got, found, err)
+	}
 
 	if err := store.Delete(ctx, resource); err != nil {
 		t.Fatalf("Delete() error = %v", err)
@@ -1562,6 +1606,23 @@ func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 	}
 	if len(existing.WorkflowTemplates) != 0 {
 		t.Errorf("WorkflowTemplates after delete = %+v, want none", existing.WorkflowTemplates)
+	}
+}
+
+func addStringMapEntry(t *testing.T, object *unstructured.Unstructured, value string, fields ...string) {
+	t.Helper()
+	keys := fields[:len(fields)-1]
+	key := fields[len(fields)-1]
+	values, _, err := unstructured.NestedStringMap(object.Object, keys...)
+	if err != nil {
+		t.Fatalf("get string map %v: %v", keys, err)
+	}
+	if values == nil {
+		values = make(map[string]string)
+	}
+	values[key] = value
+	if err := unstructured.SetNestedStringMap(object.Object, values, keys...); err != nil {
+		t.Fatalf("set string map %v: %v", keys, err)
 	}
 }
 
