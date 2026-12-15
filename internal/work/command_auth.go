@@ -53,8 +53,10 @@ func commandAuthRepo(repos []config.Repo) (config.Repo, bool) {
 
 func commandAuthEnvironment(environment []string, auth *commandAuth) []string {
 	environment = removeEnvironment(environment, "GH_TOKEN")
+	environment = removeEnvironment(environment, "GITHUB_TOKEN")
 	environment = removeEnvironment(environment, "GH_HOST")
 	environment = removeEnvironment(environment, "GH_ENTERPRISE_TOKEN")
+	environment = removeEnvironment(environment, "GH_CONFIG_DIR")
 	if auth == nil {
 		return environment
 	}
