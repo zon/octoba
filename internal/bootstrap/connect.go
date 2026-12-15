@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -79,7 +81,11 @@ func ConnectJetStream(connection Connection, secret *corev1.Secret, name string,
 
 	conn, err := nats.Connect(connection.URL, options...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("connect to NATS %q: %w", connection.URL, err)
+		return nil, nil, fmt.Errorf(
+			"connect to NATS %q: %w",
+			redactURL(connection.URL),
+			redactURLError(err, connection.URL),
+		)
 	}
 	return jetStreamConnection(conn)
 }
@@ -112,7 +118,11 @@ func ConnectJetStreamWhenReady(
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil, nil, err
 		}
-		return nil, nil, fmt.Errorf("connect to NATS %q: %w", connection.URL, err)
+		return nil, nil, fmt.Errorf(
+			"connect to NATS %q: %w",
+			redactURL(connection.URL),
+			redactURLError(err, connection.URL),
+		)
 	}
 	return jetStreamConnection(conn)
 }
@@ -148,10 +158,10 @@ func connectWithRetry(
 			return conn, nil
 		}
 		if permanentConnectError(err) {
-			return nil, err
+			return nil, redactURLError(err, url)
 		}
 
-		logWait(logf, "waiting for NATS at %q: %v", url, err)
+		logWait(logf, "waiting for NATS at %q: %v", redactURL(url), redactURLError(err, url))
 
 		timer := time.NewTimer(delay)
 		select {
@@ -167,6 +177,42 @@ func permanentConnectError(err error) bool {
 	return errors.Is(err, nats.ErrAuthorization) ||
 		errors.Is(err, nats.ErrAuthExpired) ||
 		errors.Is(err, nats.ErrAuthRevoked)
+}
+
+func redactURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "***"
+	}
+	if parsed.User == nil {
+		return raw
+	}
+	parsed.User = nil
+	return parsed.String()
+}
+
+func redactURLError(err error, rawURL string) error {
+	if err == nil {
+		return nil
+	}
+	message := strings.ReplaceAll(err.Error(), rawURL, redactURL(rawURL))
+	if message == err.Error() {
+		return err
+	}
+	return redactedError{err: err, message: message}
+}
+
+type redactedError struct {
+	err     error
+	message string
+}
+
+func (e redactedError) Error() string {
+	return e.message
+}
+
+func (e redactedError) Unwrap() error {
+	return e.err
 }
 
 func logWait(logf func(string, ...any), format string, values ...any) {
@@ -193,7 +239,7 @@ func LogConnectionEvents(
 		}
 	})
 	conn.SetReconnectHandler(func(conn *nats.Conn) {
-		logWait(logf, "NATS reconnected to %s", conn.ConnectedUrl())
+		logWait(logf, "NATS reconnected to %s", redactURL(conn.ConnectedUrl()))
 		if reconnected != nil {
 			reconnected()
 		}
