@@ -212,9 +212,8 @@ func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader h
 		headers.Set(nats.MsgIdHdr, delivery)
 	}
 
-	_, path, _ := strings.Cut(repo.URI, "/")
 	message := &nats.Msg{
-		Subject: "github." + path + "." + event,
+		Subject: "github." + repoSubjectPath(repo.URI) + "." + event,
 		Header:  headers,
 		Data:    body,
 	}

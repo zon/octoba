@@ -102,13 +102,15 @@ func TestHandlerAcceptsBodyAtPayloadLimit(t *testing.T) {
 
 func TestHandlerMatchesNormalizedRepo(t *testing.T) {
 	tests := []struct {
-		name    string
-		htmlURL string
+		name        string
+		htmlURL     string
+		wantSubject string
 	}{
-		{name: "scheme", htmlURL: "https://github.com/zon/octoba"},
-		{name: "mixed case", htmlURL: "HTTPS://GitHub.com/Zon/Octoba"},
-		{name: "trailing slash and git suffix", htmlURL: "https://github.com/zon/octoba.git/"},
-		{name: "nested path", htmlURL: "https://gitlab.com/group/subgroup/project.git"},
+		{name: "scheme", htmlURL: "https://github.com/zon/octoba", wantSubject: "github.zon/octoba.push"},
+		{name: "mixed case", htmlURL: "HTTPS://GitHub.com/Zon/Octoba", wantSubject: "github.zon/octoba.push"},
+		{name: "trailing slash and git suffix", htmlURL: "https://github.com/zon/octoba.git/", wantSubject: "github.zon/octoba.push"},
+		{name: "nested path", htmlURL: "https://gitlab.com/group/subgroup/project.git", wantSubject: "github.group/subgroup/project.push"},
+		{name: "dotted path", htmlURL: "https://github.com/zon/v1.0", wantSubject: "github.zon/v1%2E0.push"},
 	}
 
 	for _, tt := range tests {
@@ -129,12 +131,8 @@ func TestHandlerMatchesNormalizedRepo(t *testing.T) {
 			if string(message.Data) != body {
 				t.Errorf("published data = %q, want %q", message.Data, body)
 			}
-			wantSubject := "github.zon/octoba.push"
-			if strings.Contains(tt.htmlURL, "gitlab") {
-				wantSubject = "github.group/subgroup/project.push"
-			}
-			if message.Subject != wantSubject {
-				t.Errorf("subject = %q, want %q", message.Subject, wantSubject)
+			if message.Subject != tt.wantSubject {
+				t.Errorf("subject = %q, want %q", message.Subject, tt.wantSubject)
 			}
 		})
 	}
@@ -780,6 +778,7 @@ func testSnapshot() *Snapshot {
 		Config: &Config{
 			Repos: []Repo{
 				{URI: "github.com/zon/octoba", Events: []string{"push"}, Secret: "octoba"},
+				{URI: "github.com/zon/v1.0", Events: []string{"push"}, Secret: "octoba"},
 				{URI: "gitlab.com/group/subgroup/project", Secret: "gitlab"},
 			},
 		},

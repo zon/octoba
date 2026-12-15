@@ -1,6 +1,7 @@
 package webhooks
 
 import (
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -15,7 +16,7 @@ func (c *Config) StreamSubjects() []string {
 
 	seen := make(map[string]struct{})
 	for _, repo := range c.Repos {
-		_, path, _ := strings.Cut(repo.URI, "/")
+		path := repoSubjectPath(repo.URI)
 		if len(repo.Events) == 0 {
 			seen["github."+path+".>"] = struct{}{}
 			continue
@@ -31,4 +32,10 @@ func (c *Config) StreamSubjects() []string {
 	}
 	sort.Strings(subjects)
 	return subjects
+}
+
+func repoSubjectPath(uri string) string {
+	_, path, _ := strings.Cut(uri, "/")
+	path = strings.ReplaceAll(url.PathEscape(path), "%2F", "/")
+	return strings.ReplaceAll(path, ".", "%2E")
 }

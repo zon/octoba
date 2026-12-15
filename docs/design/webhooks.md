@@ -18,7 +18,7 @@ The gateway terminates TLS on port 8443, and the Service exposes port 443. It re
 
 ## Subjects
 
-The subject for a repo and event is `github.<path>.<event>`. `<path>` is the repo `uri` without its host: the part after the first `/`, normalized as in [Request](#request). A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
+The subject for a repo and event is `github.<path>.<event>`. `<path>` is the repo `uri` without its host: the part after the first `/`, normalized as in [Request](#request), with `/` kept and other characters that need it percent-encoded so it stays one subject token. A `.` becomes `%2E`, so `zon/v1.0` becomes `zon/v1%2E0`. A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
 
 The [controller](controller.md) watches the `webhooks` ConfigMap and adds each repo and event subject to the stream. When a repo `events` list is empty, it adds `github.<path>.>` so the stream accepts any event. Filters do not change the subjects. The chart does not add subjects.
 
