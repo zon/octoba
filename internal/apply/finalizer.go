@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 )
 
 const (
@@ -77,31 +78,37 @@ func (s *OctobaConfigStore) updateFinalizers(
 	}
 
 	resource := s.Dynamic.Resource(octobaConfigResource).Namespace(cfg.Namespace)
-	current, err := resource.Get(ctx, cfg.Name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf(
-			"get OctobaConfig %q in namespace %q: %w",
-			cfg.Name,
-			cfg.Namespace,
-			err,
-		)
-	}
+	var finalizers []string
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		current, err := resource.Get(ctx, cfg.Name, metav1.GetOptions{})
+		if err != nil {
+			return fmt.Errorf(
+				"get OctobaConfig %q in namespace %q: %w",
+				cfg.Name,
+				cfg.Namespace,
+				err,
+			)
+		}
 
-	finalizers := update(append([]string(nil), current.GetFinalizers()...))
-	if equalFinalizers(current.GetFinalizers(), finalizers) {
-		cfg.Finalizers = finalizers
+		finalizers = update(append([]string(nil), current.GetFinalizers()...))
+		if equalFinalizers(current.GetFinalizers(), finalizers) {
+			return nil
+		}
+
+		object := current.DeepCopy()
+		object.SetFinalizers(finalizers)
+		if _, err := resource.Update(ctx, object, metav1.UpdateOptions{}); err != nil {
+			return fmt.Errorf(
+				"update OctobaConfig %q finalizers in namespace %q: %w",
+				cfg.Name,
+				cfg.Namespace,
+				err,
+			)
+		}
 		return nil
-	}
-
-	object := current.DeepCopy()
-	object.SetFinalizers(finalizers)
-	if _, err := resource.Update(ctx, object, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf(
-			"update OctobaConfig %q finalizers in namespace %q: %w",
-			cfg.Name,
-			cfg.Namespace,
-			err,
-		)
+	})
+	if err != nil {
+		return err
 	}
 	cfg.Finalizers = finalizers
 	return nil

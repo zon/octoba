@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/url"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -164,9 +165,15 @@ func connectWithRetry(
 }
 
 func permanentConnectError(err error) bool {
-	return errors.Is(err, nats.ErrAuthorization) ||
+	if errors.Is(err, nats.ErrAuthorization) ||
 		errors.Is(err, nats.ErrAuthExpired) ||
-		errors.Is(err, nats.ErrAuthRevoked)
+		errors.Is(err, nats.ErrAuthRevoked) ||
+		errors.Is(err, nats.ErrTLS) ||
+		errors.Is(err, nats.ErrSecureConnWanted) {
+		return true
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
 }
 
 func logWait(logf func(string, ...any), format string, values ...any) {

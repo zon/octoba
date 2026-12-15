@@ -510,6 +510,57 @@ triggers:
 	}
 }
 
+func TestConvertConfigSetRejectsDuplicateResourceNames(t *testing.T) {
+	first := renderTestConfig(t, "first", `
+namespace: shop
+triggers:
+  orders.created:
+    command: [run]
+`)
+	second := renderTestConfig(t, "second", `
+namespace: shop
+triggers:
+  billing.paid:
+    command: [run]
+`)
+	identity := renderTestIdentity()
+
+	_, err := ConvertConfigSet(&config.Set{Configs: []*config.Config{first, second}}, identity)
+	if err == nil {
+		t.Fatal("ConvertConfigSet() error = nil, want a duplicate resource error")
+	}
+	if !strings.Contains(err.Error(), identity.Identifier) || !strings.Contains(err.Error(), "shop") {
+		t.Errorf("ConvertConfigSet() error = %v, want the duplicate name and namespace", err)
+	}
+}
+
+func TestConvertConfigSetAllowsSameNameInDifferentNamespaces(t *testing.T) {
+	first := renderTestConfig(t, "first", `
+namespace: shop
+triggers:
+  orders.created:
+    command: [run]
+`)
+	second := renderTestConfig(t, "second", `
+namespace: billing
+triggers:
+  billing.paid:
+    command: [run]
+`)
+	identity := renderTestIdentity()
+
+	got, err := ConvertConfigSet(&config.Set{Configs: []*config.Config{first, second}}, identity)
+	if err != nil {
+		t.Fatalf("ConvertConfigSet() error = %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("ConvertConfigSet() returned %d configs, want 2", len(got))
+	}
+	if got[0].Namespace == got[1].Namespace {
+		t.Errorf("namespaces = %q, want distinct namespaces", got[0].Namespace)
+	}
+}
+
 func TestConvertConfigRejectsMissingConfig(t *testing.T) {
 	if _, err := ConvertConfig(nil, renderTestIdentity()); err == nil {
 		t.Fatal("ConvertConfig() error = nil, want an error")

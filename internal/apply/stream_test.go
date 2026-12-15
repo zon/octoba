@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -301,6 +302,114 @@ func TestAddStreamSubjectsRejectsStreamLookupError(t *testing.T) {
 	assertLeaseReleased(t, leases, StreamLeaseName(stream))
 }
 
+func TestAddStreamSubjectsRenewsLeaseDuringAction(t *testing.T) {
+	namespace := "octoba"
+	stream := "orders"
+	client := fake.NewSimpleClientset()
+	leases := client.CoordinationV1().Leases(namespace)
+	leaseName := StreamLeaseName(stream)
+	holder := "apply-test"
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	var once sync.Once
+	streamClient := &fakeStreamClient{
+		config: nats.StreamConfig{Name: stream},
+		onInfo: func() {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		},
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := AddStreamSubjects(
+			context.Background(),
+			streamClient,
+			leases,
+			namespace,
+			stream,
+			[]string{"orders.created"},
+			StreamLeaseOptions{Holder: holder, Duration: time.Second, Wait: time.Second, PollInterval: 5 * time.Millisecond},
+		)
+		done <- err
+	}()
+
+	<-entered
+	time.Sleep(1200 * time.Millisecond)
+	assertLeaseHeld(t, leases, leaseName, holder)
+	if lease, err := AcquireStreamLease(
+		context.Background(),
+		leases,
+		namespace,
+		leaseName,
+		StreamLeaseOptions{Holder: "other", Wait: 100 * time.Millisecond, PollInterval: 5 * time.Millisecond},
+	); err == nil {
+		t.Fatalf("AcquireStreamLease() during action acquired Lease held by %q", *lease.Spec.HolderIdentity)
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("AddStreamSubjects() error = %v", err)
+	}
+	assertLeaseReleased(t, leases, leaseName)
+}
+
+func TestAddStreamSubjectsRejectsLostLease(t *testing.T) {
+	namespace := "octoba"
+	stream := "orders"
+	client := fake.NewSimpleClientset()
+	leases := client.CoordinationV1().Leases(namespace)
+	leaseName := StreamLeaseName(stream)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+
+	var once sync.Once
+	streamClient := &fakeStreamClient{
+		config: nats.StreamConfig{Name: stream},
+		onInfo: func() {
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
+		},
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := AddStreamSubjects(
+			context.Background(),
+			streamClient,
+			leases,
+			namespace,
+			stream,
+			[]string{"orders.created"},
+			StreamLeaseOptions{Holder: "apply-test", Duration: time.Second, Wait: time.Second, PollInterval: 5 * time.Millisecond},
+		)
+		done <- err
+	}()
+
+	<-entered
+	lease, err := leases.Get(context.Background(), leaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get active Lease: %v", err)
+	}
+	other := "other"
+	lease.Spec.HolderIdentity = &other
+	if _, err := leases.Update(context.Background(), lease, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("take over Lease: %v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	close(release)
+
+	if err := <-done; err == nil {
+		t.Fatal("AddStreamSubjects() error = nil, want a lost lease error")
+	}
+	assertLeaseHeld(t, leases, leaseName, "other")
+}
+
 func TestAddStreamSubjectsWaitsForLease(t *testing.T) {
 	namespace := "octoba"
 	stream := "orders"
@@ -420,6 +529,7 @@ type fakeStreamClient struct {
 	updates      []nats.StreamConfig
 	calls        []string
 	checkLease   func()
+	onInfo       func()
 	onStreamInfo func()
 }
 
@@ -427,6 +537,9 @@ func (f *fakeStreamClient) StreamInfo(name string) (*nats.StreamInfo, error) {
 	f.calls = append(f.calls, "StreamInfo")
 	if f.checkLease != nil {
 		f.checkLease()
+	}
+	if f.onInfo != nil {
+		f.onInfo()
 	}
 	if f.streamErr != nil {
 		return nil, f.streamErr

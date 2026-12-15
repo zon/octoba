@@ -35,7 +35,7 @@ In a workflow, read the comment from `/inputs/body.json`. When the user names a 
 
 6. **Verify.** Read the testing rules, such as `docs/testing.md`. Test the affected package and build the whole project. Add or adjust tests when the comment describes untested or wrongly tested behavior. Report a pre-existing failure as unrelated and show why.
 
-7. **Push the fix in container mode.** When files changed and an open pull request was found, commit and push to its branch so the existing pull request updates. When files changed and no open pull request was found, create the review branch, commit and push it, and open a pull request against the base branch. When nothing changed, push nothing and open no pull request.
+7. **Push the fix in container mode.** When files changed and an open pull request was found, commit and push to its branch so the existing pull request updates. When files changed and no open pull request was found, create the review branch, commit and push it, and open a pull request against the base branch. Include a description of the review comment and its severity in the pull request description. Keep existing description content when updating a pull request. When nothing changed, push nothing and open no pull request.
 
 8. **Report** the severity, category, source path, and line range. Also report what changed, the version bump or why none was needed, and the verification result. In container mode, also report the new or updated pull request URL, or that nothing changed.
 
