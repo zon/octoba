@@ -199,22 +199,23 @@ func TestWatchConfigMapsReturnsContextErrorWhenSyncFails(t *testing.T) {
 	}
 }
 
-func TestEnqueueConfigMapStopsWhenContextIsDone(t *testing.T) {
+func TestEnqueueConfigMapStopsWhenContextIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan *corev1.ConfigMap, 1)
+	configMap := webhookTestConfigMap(t, "")
+	events <- configMap
 	cancel()
-	events := make(chan *corev1.ConfigMap)
+
 	done := make(chan struct{})
 	go func() {
-		enqueueConfigMap(ctx, events, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Name: webhooks.ConfigMapName},
-		})
+		enqueueConfigMap(ctx, events, configMap)
 		close(done)
 	}()
 
 	select {
 	case <-done:
 	case <-time.After(time.Second):
-		t.Fatal("enqueueConfigMap() did not stop after its context was cancelled")
+		t.Fatal("enqueueConfigMap blocked after its context was cancelled")
 	}
 }
 

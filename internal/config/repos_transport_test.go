@@ -54,6 +54,9 @@ func TestLoadAcceptsHTTPSRepoWithInstallationID(t *testing.T) {
 	}{
 		{name: "quoted", value: `"7890"`},
 		{name: "plain", value: `7890`},
+		{name: "whitespace", value: `" 7890 "`},
+		{name: "leading plus", value: `"+7890"`},
+		{name: "leading zeros", value: `"007890"`},
 	}
 
 	for _, tt := range tests {

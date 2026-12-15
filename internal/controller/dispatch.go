@@ -128,9 +128,11 @@ func (s *DispatchService) Sync(ctx context.Context, cfg *apply.OctobaConfig) {
 
 	if previous != nil {
 		previous.cancel()
+		<-previous.done
 	}
 	go func() {
 		defer close(loop.done)
+		defer cancel()
 		s.runLoop(loopCtx, consumer, config)
 		s.mu.Lock()
 		if s.loops[key] == loop {
@@ -154,7 +156,7 @@ func (s *DispatchService) Stop(key string) {
 	}
 }
 
-// StopAll ends every dispatch loop.
+// StopAll ends every dispatch loop and waits for them to stop.
 func (s *DispatchService) StopAll() {
 	if s == nil {
 		return
@@ -166,6 +168,9 @@ func (s *DispatchService) StopAll() {
 	for _, loop := range loops {
 		loop.cancel()
 	}
+	for _, loop := range loops {
+		<-loop.done
+	}
 }
 
 // Reload stops every dispatch loop and applies the cluster settings the service
@@ -174,7 +179,7 @@ func (s *DispatchService) Reload(cluster *apply.ClusterConfig) {
 	if s == nil {
 		return
 	}
-	s.stopAllAndWait()
+	s.StopAll()
 	s.configure(cluster)
 }
 
@@ -188,28 +193,32 @@ func dispatchSettingsChanged(previous, current *apply.ClusterConfig) bool {
 		previous.Limits.DispatchTimeout != current.Limits.DispatchTimeout
 }
 
+const defaultDispatchTimeout = time.Hour
+
 func (s *DispatchService) configure(cluster *apply.ClusterConfig) {
 	if cluster == nil {
 		return
 	}
 	s.StreamName = cluster.NATS.Stream
 	s.Attempts = cluster.Limits.DispatchAttempts
-	s.Timeout, _ = time.ParseDuration(cluster.Limits.DispatchTimeout)
+	s.configureTimeout(cluster.Limits.DispatchTimeout)
 	if publisher, ok := s.DeadLetters.(*dispatcher.NATSDeadLetterPublisher); ok {
 		publisher.PayloadLimit = dispatchPayloadLimit(cluster, s.Messages)
 	}
 }
 
-func (s *DispatchService) stopAllAndWait() {
-	s.mu.Lock()
-	loops := s.loops
-	s.loops = nil
-	s.mu.Unlock()
-	for _, loop := range loops {
-		loop.cancel()
+func (s *DispatchService) configureTimeout(value string) {
+	timeout, err := time.ParseDuration(value)
+	if err == nil && timeout > 0 {
+		s.Timeout = timeout
+		return
 	}
-	for _, loop := range loops {
-		<-loop.done
+	if err == nil {
+		err = fmt.Errorf("duration must be positive")
+	}
+	s.logf("controller: invalid limits.dispatchTimeout %q: %v", value, err)
+	if s.Timeout <= 0 {
+		s.Timeout = defaultDispatchTimeout
 	}
 }
 
