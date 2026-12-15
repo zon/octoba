@@ -196,6 +196,9 @@ func (c *Config) resolveSecretList(secrets []Secret, prefix string) ([]Secret, e
 
 func resolveSecretDestination(secret *Secret) error {
 	if secret.DestFile == "" && secret.DestDir == "" {
+		if secret.Name == "." || secret.Name == ".." || strings.ContainsAny(secret.Name, `/\`) {
+			return fmt.Errorf("secret name %q cannot be used as a destination", secret.Name)
+		}
 		secret.DestDir = path.Join(defaultSecretDir, secret.Name)
 		return nil
 	}

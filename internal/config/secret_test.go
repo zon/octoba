@@ -205,6 +205,30 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
 			contains:  []string{"destFile", "destDir"},
 		},
 		{
+			name: "secret name is dot",
+			config: `secrets:
+  - name: "."
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"destination"},
+		},
+		{
+			name: "secret name is dot dot",
+			config: `secrets:
+  - name: ".."
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"destination"},
+		},
+		{
+			name: "secret name escapes default directory",
+			config: `secrets:
+  - name: ../../etc/octoba
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"../../etc/octoba", "destination"},
+		},
+		{
 			name: "workflow both destinations",
 			config: `triggers:
   orders.created:
