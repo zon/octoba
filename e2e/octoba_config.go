@@ -42,6 +42,7 @@ func waitForOctobaConfigStatus(
 			last = err
 			return false, nil
 		}
+		last = nil
 		status = current
 		return status.Consumer != "" && status.Epoch != "" && status.Resume > 0 && len(status.Patterns) > 0, nil
 	})
@@ -92,6 +93,7 @@ func waitForOctobaConfigReady(
 			last = err
 			return false, nil
 		}
+		last = nil
 		status = current
 		for _, condition := range current.Conditions {
 			if condition.Type == "Ready" {
