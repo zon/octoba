@@ -52,20 +52,19 @@ func RenderDeployment(namespace string, connection Connection, stream string, li
 		return nil, err
 	}
 
-	labels := sharedLabels()
 	replicas := int32(1)
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:      DeploymentName,
 			Namespace: namespace,
-			Labels:    labels,
+			Labels:    sharedLabels(),
 		},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
-			Selector: &metav1.LabelSelector{MatchLabels: labels},
+			Selector: &metav1.LabelSelector{MatchLabels: deploymentLabels()},
 			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				ObjectMeta: metav1.ObjectMeta{Labels: deploymentLabels()},
 				Spec: corev1.PodSpec{
 					ServiceAccountName: ServiceAccountName,
 					Volumes: []corev1.Volume{{
@@ -119,6 +118,12 @@ func ApplyDeployment(ctx context.Context, deployments typedappsv1.DeploymentInte
 // ApplyDispatcherDeployment is an alias for ApplyDeployment.
 func ApplyDispatcherDeployment(ctx context.Context, deployments typedappsv1.DeploymentInterface, desired *appsv1.Deployment) error {
 	return ApplyDeployment(ctx, deployments, desired)
+}
+
+func deploymentLabels() map[string]string {
+	labels := sharedLabels()
+	labels["app.kubernetes.io/name"] = DeploymentName
+	return labels
 }
 
 func dispatcherImage(parts []string) (string, error) {
