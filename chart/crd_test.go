@@ -1,6 +1,7 @@
 package chart_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -213,6 +214,62 @@ func TestChartOctobaConfigCRDAcceptsSchemasAndReferences(t *testing.T) {
 		if got, _, _ := unstructured.NestedString(outputSchema, "type"); got != "string" {
 			t.Errorf("%s output schema type = %q, want string", list, got)
 		}
+	}
+}
+
+func TestChartOctobaConfigCRDWorkflowFields(t *testing.T) {
+	resources := render(t, baseValues("shop"))
+	version := chartCRDVersion(t, find(t, resources, "CustomResourceDefinition", "", "octobaconfigs.octoba.io"))
+
+	triggerProperties := chartCRDNestedMap(
+		t,
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "triggers", "items", "properties",
+	)
+	scheduleProperties := chartCRDNestedMap(
+		t,
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "schedule", "items", "properties",
+	)
+
+	for _, field := range []string{"subjects", "input"} {
+		if _, ok := triggerProperties[field]; !ok {
+			t.Errorf("trigger properties have no %s", field)
+		}
+		if _, ok := scheduleProperties[field]; ok {
+			t.Errorf("schedule properties include %s", field)
+		}
+	}
+	if _, ok := triggerProperties["cron"]; ok {
+		t.Error("trigger properties include cron")
+	}
+	if _, ok := scheduleProperties["cron"]; !ok {
+		t.Error("schedule properties have no cron")
+	}
+
+	for list, want := range map[string]int64{"triggers": 63, "schedule": 52} {
+		properties := triggerProperties
+		if list == "schedule" {
+			properties = scheduleProperties
+		}
+		name := chartCRDNestedMap(t, properties, "name")
+		got, found, err := unstructured.NestedInt64(name, "maxLength")
+		if err != nil || !found {
+			t.Errorf("%s name maxLength: found=%t err=%v", list, found, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("%s name maxLength = %d, want %d", list, got, want)
+		}
+	}
+
+	delete(triggerProperties, "name")
+	delete(triggerProperties, "subjects")
+	delete(triggerProperties, "input")
+	delete(scheduleProperties, "name")
+	delete(scheduleProperties, "cron")
+	if !reflect.DeepEqual(triggerProperties, scheduleProperties) {
+		t.Errorf("shared workflow properties differ:\ntriggers = %#v\nschedule = %#v", triggerProperties, scheduleProperties)
 	}
 }
 

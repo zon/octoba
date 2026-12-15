@@ -13,6 +13,81 @@ app.kubernetes.io/name: octoba
 app.kubernetes.io/component: common
 {{- end -}}
 
+{{/*
+octoba.workflowProperties is the shared OpenAPI schema for trigger and schedule
+workflow items. Each list adds its own fields.
+*/}}
+{{- define "octoba.workflowProperties" -}}
+prompt:
+  type: string
+command:
+  type: array
+  items:
+    type: string
+args:
+  type: array
+  items:
+    type: string
+image:
+  type: object
+  required:
+    - repository
+  properties:
+    repository:
+      type: string
+    tag:
+      type: string
+model:
+  type: string
+deadLetter:
+  type: object
+  nullable: true
+  required:
+    - subject
+  properties:
+    subject:
+      type: string
+    attempts:
+      type: integer
+      minimum: 1
+ttl:
+  type: string
+mutex:
+  type: string
+out:
+  type: array
+  items:
+    type: object
+    required:
+      - subject
+    properties:
+      subject:
+        type: string
+      env:
+        type: string
+      file:
+        type: string
+      default:
+        type: string
+      schema:
+        type: string
+      fanout:
+        type: boolean
+secrets:
+  type: array
+  items:
+    type: object
+    required:
+      - name
+    properties:
+      name:
+        type: string
+      destFile:
+        type: string
+      destDir:
+        type: string
+{{- end -}}
+
 {{- define "octoba.controllerLabels" -}}
 app.kubernetes.io/managed-by: Helm
 app.kubernetes.io/name: controller
