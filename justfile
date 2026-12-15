@@ -42,6 +42,10 @@ install:
 update:
     octoba publish octoba.update
 
+# Trigger the review scan workflow.
+review-scan:
+    octoba publish octoba.review.scan
+
 # Promote the dev release to prod by fast-forwarding main to dev. The push to main publishes the prod release.
 release:
     #!/usr/bin/env bash

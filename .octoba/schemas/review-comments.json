@@ -1,0 +1,18 @@
+{
+  "type": "array",
+  "items": {
+    "type": "object",
+    "required": ["path", "content", "start_line", "end_line", "category", "severity"],
+    "properties": {
+      "path": {"type": "string"},
+      "content": {"type": "string"},
+      "suggestion_code": {"type": "string"},
+      "existing_code": {"type": "string"},
+      "start_line": {"type": "integer"},
+      "end_line": {"type": "integer"},
+      "thinking": {"type": "string"},
+      "category": {"type": "string"},
+      "severity": {"type": "string"}
+    }
+  }
+}

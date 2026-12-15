@@ -1,0 +1,15 @@
+{
+  "type": "object",
+  "required": ["name", "version", "newest", "type", "direct", "sources"],
+  "properties": {
+    "name": {"type": "string"},
+    "version": {"type": "string"},
+    "newest": {"type": "string"},
+    "type": {"type": "string"},
+    "direct": {"const": true},
+    "sources": {
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  }
+}

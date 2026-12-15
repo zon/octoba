@@ -6,32 +6,10 @@ image: ghcr.io/zon/go-dev:1.0.14
 model: deepseek/deepseek-flash#high
 
 schemas:
-  outdated-dependency:
-    type: object
-    required: [name, version, newest, type, direct, sources]
-    properties:
-      name: {type: string}
-      version: {type: string}
-      newest: {type: string}
-      type: {type: string}
-      direct: {const: true}
-      sources:
-        type: array
-        items: {type: string}
-  outdated-dependencies:
-    type: array
-    items:
-      type: object
-      required: [name, version, newest, type, direct, sources]
-      properties:
-        name: {type: string}
-        version: {type: string}
-        newest: {type: string}
-        type: {type: string}
-        direct: {const: true}
-        sources:
-          type: array
-          items: {type: string}
+  outdated-dependency: .octoba/schemas/outdated-dependency.json
+  outdated-dependencies: .octoba/schemas/outdated-dependencies.json
+  review-comment: .octoba/schemas/review-comment.json
+  review-comments: .octoba/schemas/review-comments.json
 
 repos:
   - uri: https://github.com/zon/octoba
@@ -51,6 +29,25 @@ triggers:
     input:
       schema: outdated-dependency
     prompt: Use the update-dependency skill to update the input dependency. Open the pull request against dev.
+
+  octoba.review.scan:
+    out:
+      - subject: octoba.review.address
+        schema: review-comments
+        fanout: true
+    command:
+      - sh
+      - -c
+      - |
+        set -eu
+        ocr scan --format json --output /tmp/review-scan.json
+        jq '[.[] | select(.severity == "critical" or .severity == "high" or .severity == "medium")]' /tmp/review-scan.json \
+          | octoba output octoba.review.address
+
+  octoba.review.address:
+    input:
+      schema: review-comment
+    prompt: Use the address-review skill to address the input review comment.
 
 schedule:
   "0 0 * * 1":
