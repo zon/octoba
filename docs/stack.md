@@ -13,3 +13,4 @@
 * [kind](https://kind.sigs.k8s.io/) — local Kubernetes clusters for end-to-end tests
 * [Trivy](https://trivy.dev/) — container image vulnerability scanning
 * [Ralph](https://github.com/zon/ralph) — runs [projects](zpecs/process.md#projects)
+* [Zpecs](https://github.com/zon/specs) — installs the spec standards and skills, recorded in the [manifest](zpecs-manifest.md)
