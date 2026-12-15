@@ -258,6 +258,77 @@ func TestRunUsesConfiguredPublishImage(t *testing.T) {
 	}
 }
 
+func TestRunRejectsConflictingPublishImageAcrossMatches(t *testing.T) {
+	first := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	first.Name = "repo-11111111"
+	first.Spec.PublishImage = &config.Image{Repository: "ghcr.io/zon/octoba", Tag: "1.0.0"}
+	second := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	second.Name = "repo-22222222"
+	second.Spec.PublishImage = &config.Image{Repository: "ghcr.io/zon/octoba", Tag: "2.0.0"}
+	client, dynamicClient := newPublishClients(t, first, second)
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a publishImage conflict")
+	}
+	for _, want := range []string{"orders.created", first.Name, second.Name, "publishImage"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to name %q", err, want)
+		}
+	}
+	if workflows := createdWorkflows(t, dynamicClient); len(workflows) != 0 {
+		t.Errorf("created workflows = %d, want none", len(workflows))
+	}
+}
+
+func TestRunRejectsConflictingOctobaNamespaceAcrossMatches(t *testing.T) {
+	first := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	first.Name = "repo-11111111"
+	second := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	second.Name = "repo-22222222"
+	second.Spec.OctobaNamespace = "other"
+	client, dynamicClient := newPublishClients(t, first, second)
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want an octobaNamespace conflict")
+	}
+	for _, want := range []string{"orders.created", first.Name, second.Name, "octobaNamespace"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to name %q", err, want)
+		}
+	}
+	if workflows := createdWorkflows(t, dynamicClient); len(workflows) != 0 {
+		t.Errorf("created workflows = %d, want none", len(workflows))
+	}
+}
+
+func TestRunAllowsMatchingConfigsWithSamePublishSettings(t *testing.T) {
+	first := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	first.Name = "repo-11111111"
+	second := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	second.Name = "repo-22222222"
+	client, dynamicClient := newPublishClients(t, first, second)
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	workflows := createdWorkflows(t, dynamicClient)
+	if len(workflows) != 1 {
+		t.Fatalf("created workflows = %d, want 1", len(workflows))
+	}
+}
+
 func TestRunOmitsPayloadWhenFileIsAbsent(t *testing.T) {
 	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
 	client, dynamicClient := newPublishClients(t, cfg)
