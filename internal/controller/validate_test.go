@@ -711,6 +711,27 @@ func TestReconcileWritesReadyStatus(t *testing.T) {
 	}
 }
 
+func TestKubernetesSecretReaderRejectsNilClient(t *testing.T) {
+	tests := []struct {
+		name   string
+		reader SecretReader
+	}{
+		{name: "nil reader", reader: (*KubernetesSecretReader)(nil)},
+		{name: "nil client", reader: &KubernetesSecretReader{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.reader.GetSecret(context.Background(), "orders", "nats")
+			if err == nil {
+				t.Fatal("GetSecret() error = nil, want a nil client error")
+			}
+			if !strings.Contains(err.Error(), "client is nil") {
+				t.Errorf("GetSecret() error = %q, want a nil client error", err)
+			}
+		})
+	}
+}
+
 func testReconciler(store apply.ResourceStore, secrets map[string]*corev1.Secret, status *memoryStatus) *Reconciler {
 	return &Reconciler{
 		Resources: store,

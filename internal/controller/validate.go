@@ -122,6 +122,9 @@ func (r *KubernetesSecretReader) GetSecret(
 	namespace string,
 	name string,
 ) (*corev1.Secret, error) {
+	if r == nil || r.Client == nil {
+		return nil, fmt.Errorf("get Secret %q in namespace %q: kubernetes client is nil", name, namespace)
+	}
 	return r.Client.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
 }
 
