@@ -365,6 +365,84 @@ func TestLoadRejectsSchemaFileThatEscapesRepository(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsSymlinkSchemaFileThatEscapesRepository(t *testing.T) {
+	tests := []struct {
+		name string
+		link string
+		make func(t *testing.T, root, outside, target string)
+	}{
+		{
+			name: "file",
+			link: "schemas/order.json",
+			make: func(t *testing.T, root, outside, target string) {
+				if err := os.MkdirAll(filepath.Join(root, "schemas"), 0o755); err != nil {
+					t.Fatalf("MkdirAll() error = %v", err)
+				}
+				if err := os.Symlink(target, filepath.Join(root, "schemas", "order.json")); err != nil {
+					t.Skipf("Symlink() error = %v", err)
+				}
+			},
+		},
+		{
+			name: "directory",
+			link: "schemas/order.json",
+			make: func(t *testing.T, root, outside, target string) {
+				if err := os.Symlink(filepath.Dir(target), filepath.Join(root, "schemas")); err != nil {
+					t.Skipf("Symlink() error = %v", err)
+				}
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			outside := t.TempDir()
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+schemas:
+  order: schemas/order.json
+triggers:
+  orders.created:
+    command: [run]
+`)
+			writeFile(t, outside, "order.json", `{"type": "object"}`)
+			tt.make(t, root, outside, filepath.Join(outside, "order.json"))
+
+			_, err := Load(root)
+			configErr := requireConfigError(t, err)
+			if configErr.Field != "schemas.order" {
+				t.Errorf("error field = %q, want %q", configErr.Field, "schemas.order")
+			}
+			if !strings.Contains(err.Error(), "escapes") {
+				t.Errorf("error = %q, want it to say the path escapes the repository", err)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsSymlinkSchemaFileInsideRepository(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+schemas:
+  order: schemas/order.json
+triggers:
+  orders.created:
+    command: [run]
+`)
+	writeFile(t, root, "schemas/order.target.json", `{"type": "object"}`)
+	if err := os.Symlink(filepath.Join(root, "schemas", "order.target.json"), filepath.Join(root, "schemas", "order.json")); err != nil {
+		t.Skipf("Symlink() error = %v", err)
+	}
+
+	set, err := Load(root)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got := set.Configs[0].Schemas["order"].Document["type"]; got != "object" {
+		t.Errorf("schema type = %v, want object", got)
+	}
+}
+
 func TestLoadRejectsEmptySchemaFile(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, ".octoba/config.yaml", `namespace: shop

@@ -179,7 +179,21 @@ func resolveSchemaFile(file, root string) (string, error) {
 
 	resolved, err := filepath.Abs(filepath.Join(root, clean))
 	if err != nil {
-		return "", fmt.Errorf("resolve file path %q: %v", file, err)
+		return "", fmt.Errorf("resolve file path %q: %w", file, err)
+	}
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve repository root: %w", err)
+	}
+	realPath, err := filepath.EvalSymlinks(resolved)
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("resolve file path %q: %w", file, err)
+	}
+	if err == nil {
+		rel, err := filepath.Rel(realRoot, realPath)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("file path %q escapes the repository", file)
+		}
 	}
 	return resolved, nil
 }
