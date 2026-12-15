@@ -305,6 +305,31 @@ func TestRenderCopiesNATSSecretToEveryRepoNamespace(t *testing.T) {
 	assertChartLabels(t, resources)
 }
 
+func TestRenderCopiedNATSSecretIsOpaque(t *testing.T) {
+	values := baseValues("shop")
+	source := natsSecretObject(releaseNamespace, "nats", map[string]any{"username": "b2N0b2Jh"})
+	source.Object["type"] = "kubernetes.io/basic-auth"
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+		source,
+	)
+
+	resources, err := renderWithProvider(values, provider)
+	if err != nil {
+		t.Fatalf("render chart: %v", err)
+	}
+	if got := secret(t, resources, "shop", "octoba-nats").Type; got != corev1.SecretTypeOpaque {
+		t.Errorf("copied secret type = %q, want Opaque", got)
+	}
+
+	resources = render(t, values)
+	if got := secret(t, resources, "shop", "octoba-nats").Type; got != corev1.SecretTypeOpaque {
+		t.Errorf("secret type without lookup = %q, want Opaque", got)
+	}
+}
+
 func TestRenderRefreshesNATSSecretCopies(t *testing.T) {
 	values := baseValues("shop")
 	provider := func(username string) fakeProvider {
