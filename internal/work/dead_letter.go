@@ -72,6 +72,9 @@ func publishInputDeadLetter(ctx context.Context, publisher MessagePublisher, clo
 	if work.DeadLetter == nil {
 		return nil
 	}
+	if !InputExitCode(failure) && failedAttempt(args) < attemptLimit(work) {
+		return nil
+	}
 
 	now := time.Now()
 	if clock != nil {
