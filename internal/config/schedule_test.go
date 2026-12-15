@@ -146,6 +146,8 @@ func TestLoadRejectsInvalidScheduleCron(t *testing.T) {
 		{name: "not a cron expression", cron: "not a cron"},
 		{name: "too many fields", cron: "0 0 9 * * *"},
 		{name: "unknown descriptor", cron: "@sometimes"},
+		{name: "timezone prefix", cron: "TZ=America/New_York 0 9 * * *"},
+		{name: "cron timezone prefix", cron: "CRON_TZ=America/New_York 0 9 * * *"},
 	}
 
 	for _, tt := range tests {

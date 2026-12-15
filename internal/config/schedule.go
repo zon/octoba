@@ -19,6 +19,9 @@ func (c *Config) validateSchedule(expression string, workflow *Workflow, workflo
 	if strings.TrimSpace(expression) == "" {
 		return &Error{File: c.File, Field: field, Message: "cron expression is required"}
 	}
+	if strings.HasPrefix(expression, "TZ=") || strings.HasPrefix(expression, "CRON_TZ=") {
+		return &Error{File: c.File, Field: field, Message: "cron expression must be interpreted in UTC"}
+	}
 	if _, err := cron.ParseStandard(expression); err != nil {
 		return &Error{
 			File:    c.File,
