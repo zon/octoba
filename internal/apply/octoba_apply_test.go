@@ -2,6 +2,7 @@ package apply
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"sort"
 	"strings"
@@ -10,11 +11,14 @@ import (
 
 	"github.com/zon/octoba/internal/config"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestApplyOctobaConfigWritesSecretsThenAppliesResource(t *testing.T) {
@@ -565,6 +569,117 @@ func TestOctobaConfigStoreCheckInstalled(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("CheckInstalled() error = %v", err)
+			}
+		})
+	}
+}
+
+func TestOctobaConfigStoreApplySkipsFallbackForIneligibleError(t *testing.T) {
+	tests := []struct {
+		name     string
+		applyErr error
+		cancel   bool
+	}{
+		{
+			name:     "forbidden",
+			applyErr: apierrors.NewForbidden(octobaConfigResource.GroupResource(), "config", errors.New("denied")),
+		},
+		{
+			name:     "invalid",
+			applyErr: apierrors.NewInvalid(schema.GroupKind{Group: "octoba.io", Kind: "OctobaConfig"}, "config", nil),
+		},
+		{
+			name: "context done",
+			applyErr: apierrors.NewMethodNotSupported(
+				octobaConfigResource.GroupResource(),
+				"apply",
+			),
+			cancel: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+			client.PrependReactor("patch", "octobaconfigs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, tt.applyErr
+			})
+			ctx := context.Background()
+			if tt.cancel {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+
+			_, err := NewOctobaConfigStore(client).Apply(ctx, &OctobaConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: "config", Namespace: "orders"},
+			})
+			if err == nil {
+				t.Fatal("Apply() error = nil, want the apply error")
+			}
+			got := make([]string, 0, len(client.Actions()))
+			for _, action := range client.Actions() {
+				got = append(got, action.GetVerb())
+			}
+			if want := []string{"patch"}; !octobaApplyEqualStrings(got, want) {
+				t.Errorf("actions = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
+func TestOctobaConfigStoreApplyFallsBackWhenApplyUnsupported(t *testing.T) {
+	tests := []struct {
+		name     string
+		applyErr error
+	}{
+		{
+			name: "method not supported",
+			applyErr: apierrors.NewMethodNotSupported(
+				octobaConfigResource.GroupResource(),
+				"apply",
+			),
+		},
+		{
+			name: "not acceptable",
+			applyErr: &apierrors.StatusError{ErrStatus: metav1.Status{
+				Status: metav1.StatusFailure,
+				Reason: metav1.StatusReasonNotAcceptable,
+				Code:   406,
+			}},
+		},
+		{
+			name: "unsupported media type",
+			applyErr: &apierrors.StatusError{ErrStatus: metav1.Status{
+				Status: metav1.StatusFailure,
+				Reason: metav1.StatusReasonUnsupportedMediaType,
+				Code:   415,
+			}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+			client.PrependReactor("patch", "octobaconfigs", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return true, nil, tt.applyErr
+			})
+
+			applied, err := NewOctobaConfigStore(client).Apply(context.Background(), &OctobaConfig{
+				ObjectMeta: metav1.ObjectMeta{Name: "config", Namespace: "orders"},
+			})
+			if err != nil {
+				t.Fatalf("Apply() error = %v", err)
+			}
+			if applied.Name != "config" || applied.Namespace != "orders" {
+				t.Errorf("applied resource = %s/%s, want orders/config", applied.Namespace, applied.Name)
+			}
+			got := make([]string, 0, len(client.Actions()))
+			for _, action := range client.Actions() {
+				got = append(got, action.GetVerb())
+			}
+			if want := []string{"patch", "get", "create"}; !octobaApplyEqualStrings(got, want) {
+				t.Errorf("actions = %v, want %v", got, want)
 			}
 		})
 	}

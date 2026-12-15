@@ -138,6 +138,9 @@ func (s *OctobaConfigStore) Apply(ctx context.Context, cfg *OctobaConfig) (*Octo
 		metav1.ApplyOptions{FieldManager: OctobaConfigFieldManager, Force: true},
 	)
 	if applyErr != nil {
+		if ctx.Err() != nil || !ssaFallbackEligible(applyErr) {
+			return nil, fmt.Errorf("apply OctobaConfig %q in namespace %q: %w", cfg.Name, cfg.Namespace, applyErr)
+		}
 		var err error
 		stored, err = s.writeWithoutApply(ctx, resource, object, applyErr)
 		if err != nil {
@@ -152,6 +155,12 @@ func (s *OctobaConfigStore) Apply(ctx context.Context, cfg *OctobaConfig) (*Octo
 		result.Generation = 1
 	}
 	return result, nil
+}
+
+func ssaFallbackEligible(err error) bool {
+	return apierrors.IsMethodNotSupported(err) ||
+		apierrors.IsNotAcceptable(err) ||
+		apierrors.IsUnsupportedMediaType(err)
 }
 
 func (s *OctobaConfigStore) writeWithoutApply(
