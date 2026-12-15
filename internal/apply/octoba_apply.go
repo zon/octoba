@@ -178,10 +178,11 @@ func (s *OctobaConfigStore) writeWithoutApply(
 	}
 	if err != nil {
 		return nil, fmt.Errorf(
-			"apply OctobaConfig %q in namespace %q: %w",
+			"apply OctobaConfig %q in namespace %q (server-side apply failed: %w): get existing resource: %w",
 			name,
 			namespace,
 			applyErr,
+			err,
 		)
 	}
 
