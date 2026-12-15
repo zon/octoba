@@ -108,6 +108,9 @@ func TestRenderDeployment(t *testing.T) {
 			}
 			assertSharedLabels(t, deployment.Spec.Selector.MatchLabels)
 			assertSharedLabels(t, deployment.Spec.Template.Labels)
+			assertDeploymentNameLabel(t, deployment.Spec.Selector.MatchLabels)
+			assertDeploymentNameLabel(t, deployment.Spec.Template.Labels)
+			assertDeploymentLabelMapsSeparate(t, deployment)
 			if got := deployment.Spec.Template.Spec.ServiceAccountName; got != ServiceAccountName {
 				t.Errorf("ServiceAccountName = %q, want %q", got, ServiceAccountName)
 			}
@@ -324,6 +327,31 @@ func assertNATSSecretMount(t *testing.T, deployment *appsv1.Deployment, secretNa
 		return
 	}
 	t.Fatalf("container has no %q volume mount", NATSSecretVolumeName)
+}
+
+func assertDeploymentNameLabel(t *testing.T, labels map[string]string) {
+	t.Helper()
+
+	if got := labels["app.kubernetes.io/name"]; got != DeploymentName {
+		t.Errorf("name label = %q, want %q", got, DeploymentName)
+	}
+}
+
+func assertDeploymentLabelMapsSeparate(t *testing.T, deployment *appsv1.Deployment) {
+	t.Helper()
+
+	deployment.Labels["test.octoba.dev/metadata"] = "true"
+	if _, ok := deployment.Spec.Selector.MatchLabels["test.octoba.dev/metadata"]; ok {
+		t.Error("Deployment labels share a map with the selector")
+	}
+	if _, ok := deployment.Spec.Template.Labels["test.octoba.dev/metadata"]; ok {
+		t.Error("Deployment labels share a map with the pod template")
+	}
+
+	deployment.Spec.Selector.MatchLabels["test.octoba.dev/selector"] = "true"
+	if _, ok := deployment.Spec.Template.Labels["test.octoba.dev/selector"]; ok {
+		t.Error("Deployment selector shares a map with the pod template")
+	}
 }
 
 func assertSharedLabels(t *testing.T, labels map[string]string) {
