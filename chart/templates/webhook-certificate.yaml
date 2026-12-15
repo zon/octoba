@@ -16,7 +16,7 @@ spec:
     - {{ . | quote }}
 {{- end }}
 {{- else }}
-  dnsNames: []
+  {{- fail "webhooks.tls.dnsNames must contain at least one DNS name when the webhook Certificate is created" }}
 {{- end }}
   issuerRef:
     name: {{ $issuer.name | default "" | quote }}
