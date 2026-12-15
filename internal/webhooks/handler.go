@@ -27,6 +27,8 @@ type Snapshot struct {
 	Secrets map[string]string
 }
 
+const defaultPayloadLimit int64 = 1 << 20
+
 // Handler serves GitHub webhook requests.
 type Handler struct {
 	Logger       *log.Logger
@@ -44,6 +46,9 @@ func NewHandler(
 	payloadLimit int64,
 	ready ...func() bool,
 ) *Handler {
+	if payloadLimit <= 0 {
+		payloadLimit = defaultPayloadLimit
+	}
 	handler := &Handler{
 		publisher:    publisher,
 		payloadLimit: payloadLimit,
@@ -135,16 +140,6 @@ func matchesEvent(events []string, event string) bool {
 }
 
 func (h *Handler) readBody(response http.ResponseWriter, request *http.Request) ([]byte, bool) {
-	if h.payloadLimit <= 0 {
-		body, err := io.ReadAll(request.Body)
-		if err != nil {
-			h.logf("gateway: read webhook body: %v", err)
-			response.WriteHeader(http.StatusInternalServerError)
-			return nil, false
-		}
-		return body, true
-	}
-
 	if request.ContentLength > h.payloadLimit {
 		response.WriteHeader(http.StatusRequestEntityTooLarge)
 		return nil, false
