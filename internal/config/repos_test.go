@@ -103,6 +103,8 @@ func TestLoadRejectsInvalidRepoDir(t *testing.T) {
 		{name: "dot dot", dirLine: `dir: ".."`, uri: "github.com/zon/octoba", wantErr: `dir ".." is not a path segment`},
 		{name: "slash", dirLine: `dir: "nested/repo"`, uri: "github.com/zon/octoba", wantErr: "contains a path separator"},
 		{name: "backslash", dirLine: `dir: "nested\\repo"`, uri: "github.com/zon/octoba", wantErr: "contains a path separator"},
+		{name: "leading whitespace", dirLine: `dir: " octoba"`, uri: "github.com/zon/octoba", wantErr: "leading or trailing whitespace"},
+		{name: "trailing whitespace", dirLine: `dir: "octoba "`, uri: "github.com/zon/octoba", wantErr: "leading or trailing whitespace"},
 		{name: "empty default", uri: "github.com/zon/.git", wantErr: "dir is empty"},
 	}
 
@@ -166,6 +168,16 @@ func TestLoadRejectsDuplicateRepoDir(t *testing.T) {
 			first:   "github.com/zon/octoba",
 			second:  "github.com/zon/service",
 			wantDir: "octoba",
+		},
+		{
+			name: "case variant",
+			repos: `  - uri: github.com/zon/octoba
+    dir: Service
+  - uri: gitlab.com/group/project
+    dir: service`,
+			first:   "github.com/zon/octoba",
+			second:  "gitlab.com/group/project",
+			wantDir: "service",
 		},
 	}
 

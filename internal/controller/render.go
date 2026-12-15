@@ -82,10 +82,11 @@ func renderTriggers(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig, resou
 			return fmt.Errorf("workflow %q: %w", workflow.Name, err)
 		}
 		resources.WorkflowTemplates = append(resources.WorkflowTemplates, template)
-		resources.WorkConfigMaps = append(
-			resources.WorkConfigMaps,
-			renderWorkConfigMap(cfg, workflow),
-		)
+		workConfigMap, err := renderWorkConfigMap(cfg, workflow)
+		if err != nil {
+			return fmt.Errorf("workflow %q: %w", workflow.Name, err)
+		}
+		resources.WorkConfigMaps = append(resources.WorkConfigMaps, workConfigMap)
 	}
 	return nil
 }
@@ -98,10 +99,11 @@ func renderSchedules(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig, reso
 			return fmt.Errorf("schedule %q: %w", workflow.Name, err)
 		}
 		resources.WorkflowTemplates = append(resources.WorkflowTemplates, template)
-		resources.WorkConfigMaps = append(
-			resources.WorkConfigMaps,
-			renderWorkConfigMap(cfg, workflow),
-		)
+		workConfigMap, err := renderWorkConfigMap(cfg, workflow)
+		if err != nil {
+			return fmt.Errorf("schedule %q: %w", workflow.Name, err)
+		}
+		resources.WorkConfigMaps = append(resources.WorkConfigMaps, workConfigMap)
 		resources.CronWorkflows = append(resources.CronWorkflows, renderCronWorkflow(cfg, workflow))
 	}
 	return nil
@@ -184,7 +186,7 @@ func renderWorkflowTemplate(
 	return template, nil
 }
 
-func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) *corev1.ConfigMap {
+func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) (*corev1.ConfigMap, error) {
 	labels := ResourceLabels(cfg)
 	labels[apply.ComponentLabel] = apply.WorkComponent
 
@@ -193,7 +195,7 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 		attempts = workflow.DeadLetter.Attempts
 	}
 	command, args := workCommand(workflow, effectiveModel(cfg, workflow))
-	data, _ := yaml.Marshal(apply.WorkConfig{
+	data, err := yaml.Marshal(apply.WorkConfig{
 		Command:    command,
 		Args:       args,
 		Repos:      cfg.Spec.Repos,
@@ -204,6 +206,9 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 		Attempts:   attempts,
 		Cron:       workflow.Cron,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal work config for %q: %w", workflow.Name, err)
+	}
 
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -214,7 +219,7 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 			OwnerReferences: []metav1.OwnerReference{ownerReference(cfg)},
 		},
 		Data: map[string]string{apply.WorkConfigMapKey: string(data)},
-	}
+	}, nil
 }
 
 func workflowSchemas(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) map[string]map[string]any {
@@ -243,6 +248,7 @@ func workflowSchemas(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) ma
 func renderCronWorkflow(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) *apply.CronWorkflow {
 	labels := ResourceLabels(cfg)
 	labels[apply.ComponentLabel] = apply.ScheduleComponent
+	schedule, timezone := scheduleWithTimezone(workflow.Cron)
 
 	return &apply.CronWorkflow{
 		TypeMeta: metav1.TypeMeta{
@@ -257,8 +263,8 @@ func renderCronWorkflow(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow)
 			OwnerReferences: []metav1.OwnerReference{ownerReference(cfg)},
 		},
 		Spec: apply.CronWorkflowSpec{
-			Schedules:         []string{workflow.Cron},
-			Timezone:          apply.CronWorkflowTimezone,
+			Schedules:         []string{schedule},
+			Timezone:          timezone,
 			ConcurrencyPolicy: apply.CronWorkflowConcurrencyPolicy,
 			WorkflowSpec: apply.CronWorkflowWorkflowSpec{
 				WorkflowTemplateRef: &apply.WorkflowTemplateRef{Name: workflow.Name},
@@ -269,6 +275,21 @@ func renderCronWorkflow(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow)
 			},
 		},
 	}
+}
+
+func scheduleWithTimezone(cron string) (string, string) {
+	for _, prefix := range []string{"TZ=", "CRON_TZ="} {
+		if !strings.HasPrefix(cron, prefix) {
+			continue
+		}
+		rest := cron[len(prefix):]
+		index := strings.IndexByte(rest, ' ')
+		if index == -1 {
+			return cron, apply.CronWorkflowTimezone
+		}
+		return strings.TrimSpace(rest[index+1:]), rest[:index]
+	}
+	return cron, apply.CronWorkflowTimezone
 }
 
 func workCommand(workflow *apply.OctobaWorkflow, model string) ([]string, []string) {

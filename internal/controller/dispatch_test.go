@@ -1719,6 +1719,125 @@ func TestDispatchServiceRestartsWhenConsumerChanges(t *testing.T) {
 	}
 }
 
+func TestDispatchServiceWaitsForPreviousLoopBeforeRestart(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Consumer = "octoba-first"
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	stream := newLifecycleMessageStream()
+	gate := make(chan struct{})
+	stream.unsubscribeGate = gate
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate) }) }
+	defer release()
+	service := &DispatchService{
+		Messages:   stream,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	defer service.StopAll()
+	waitForLifecycleSubscriptions(t, stream, 1)
+	first := stream.subscription("octoba-first")
+	if first == nil {
+		t.Fatal("first consumer was not subscribed")
+	}
+
+	cfg.Status.Consumer = "octoba-second"
+	done := make(chan struct{})
+	go func() {
+		service.Sync(ctx, cfg)
+		close(done)
+	}()
+
+	select {
+	case <-first.unsubscribeStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("previous loop did not start unsubscribing")
+	}
+	select {
+	case <-done:
+		t.Fatal("Sync returned before the previous loop stopped")
+	case <-time.After(20 * time.Millisecond):
+	}
+	if got := stream.subscriptionCount(); got != 1 {
+		t.Fatalf("subscriptions = %d before the previous loop stopped, want 1", got)
+	}
+	release()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Sync did not finish after the previous loop stopped")
+	}
+	waitForLifecycleSubscriptions(t, stream, 2)
+	if got := stream.lastConsumer(); got != "octoba-second" {
+		t.Errorf("subscribed consumer = %q, want octoba-second", got)
+	}
+}
+
+func TestDispatchServiceStopAllWaitsForLoops(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status.Consumer = ConsumerName(cfg)
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	stream := newLifecycleMessageStream()
+	gate := make(chan struct{})
+	stream.unsubscribeGate = gate
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(gate) }) }
+	defer release()
+	service := &DispatchService{
+		Messages:   stream,
+		StreamName: "octoba",
+		Workflows:  newRecordingWorkflowCreator(),
+		Attempts:   5,
+		Timeout:    time.Hour,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForLifecycleSubscriptions(t, stream, 1)
+	subscription := stream.subscription(ConsumerName(cfg))
+	if subscription == nil {
+		t.Fatal("consumer was not subscribed")
+	}
+
+	stopped := make(chan struct{})
+	go func() {
+		service.StopAll()
+		close(stopped)
+	}()
+
+	select {
+	case <-subscription.unsubscribeStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("loop did not start unsubscribing")
+	}
+	select {
+	case <-stopped:
+		t.Fatal("StopAll returned before the loop stopped")
+	case <-time.After(20 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("StopAll did not finish after the loop stopped")
+	}
+	waitForDispatchLoopDone(t, loop)
+}
+
 func TestReconcileReplacingConsumerStopsDispatch(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)
@@ -1983,8 +2102,9 @@ func waitForLifecycleSubscriptions(t *testing.T, stream *lifecycleMessageStream,
 }
 
 type lifecycleMessageStream struct {
-	mu            sync.Mutex
-	subscriptions []*lifecycleSubscription
+	mu              sync.Mutex
+	subscriptions   []*lifecycleSubscription
+	unsubscribeGate <-chan struct{}
 }
 
 func newLifecycleMessageStream() *lifecycleMessageStream {
@@ -1996,10 +2116,12 @@ func (s *lifecycleMessageStream) PullSubscribe(
 	_ ...nats.SubOpt,
 ) (dispatcher.PullSubscription, error) {
 	subscription := &lifecycleSubscription{
-		consumer:     durable,
-		messages:     make(chan *nats.Msg, 1),
-		closed:       make(chan struct{}),
-		fetchTimeout: 2 * time.Millisecond,
+		consumer:           durable,
+		messages:           make(chan *nats.Msg, 1),
+		closed:             make(chan struct{}),
+		fetchTimeout:       2 * time.Millisecond,
+		unsubscribeStarted: make(chan struct{}),
+		unsubscribeGate:    s.unsubscribeGate,
 	}
 	s.mu.Lock()
 	s.subscriptions = append(s.subscriptions, subscription)
@@ -2040,14 +2162,17 @@ func (s *lifecycleMessageStream) fail(consumer string, err error) {
 }
 
 type lifecycleSubscription struct {
-	consumer     string
-	fetchTimeout time.Duration
-	messages     chan *nats.Msg
-	closed       chan struct{}
-	closeOnce    sync.Once
-	mu           sync.Mutex
-	fetchErr     error
-	unsubscribed bool
+	consumer               string
+	fetchTimeout           time.Duration
+	messages               chan *nats.Msg
+	closed                 chan struct{}
+	closeOnce              sync.Once
+	unsubscribeStarted     chan struct{}
+	unsubscribeStartedOnce sync.Once
+	unsubscribeGate        <-chan struct{}
+	mu                     sync.Mutex
+	fetchErr               error
+	unsubscribed           bool
 }
 
 func (s *lifecycleSubscription) Fetch(int, ...nats.PullOpt) ([]*nats.Msg, error) {
@@ -2075,6 +2200,12 @@ func (s *lifecycleSubscription) Fetch(int, ...nats.PullOpt) ([]*nats.Msg, error)
 }
 
 func (s *lifecycleSubscription) Unsubscribe() error {
+	if s.unsubscribeStarted != nil {
+		s.unsubscribeStartedOnce.Do(func() { close(s.unsubscribeStarted) })
+	}
+	if s.unsubscribeGate != nil {
+		<-s.unsubscribeGate
+	}
 	s.closeOnce.Do(func() { close(s.closed) })
 	s.mu.Lock()
 	s.unsubscribed = true

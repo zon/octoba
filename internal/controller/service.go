@@ -217,7 +217,6 @@ func (c *Controller) reconcileAll(
 	configs, err := c.listConfigs(ctx, cluster.RepoNamespaces)
 	if err != nil {
 		c.logf("controller: list configs: %v", err)
-		return
 	}
 	for _, cfg := range configs {
 		if err := reconciler.Reconcile(ctx, cfg); err != nil {
@@ -238,7 +237,6 @@ func (c *Controller) stopRemovedNamespaces(
 	configs, err := c.listConfigs(ctx, removedNamespaces(previous, current))
 	if err != nil {
 		c.logf("controller: list configs in removed namespaces: %v", err)
-		return
 	}
 	for _, cfg := range configs {
 		if cfg == nil {
@@ -291,7 +289,6 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 		configs, err = c.listConfigs(ctx, cluster.RepoNamespaces)
 		if err != nil {
 			failures = append(failures, err)
-			return errors.Join(failures...)
 		}
 	}
 	service := c.Dispatch
@@ -442,20 +439,23 @@ func (c *Controller) loadCluster(ctx context.Context) (*apply.ClusterConfig, err
 
 func (c *Controller) listConfigs(ctx context.Context, namespaces []string) ([]*apply.OctobaConfig, error) {
 	var configs []*apply.OctobaConfig
+	var failures []error
 	for _, namespace := range uniqueNamespaces(namespaces) {
 		list, err := c.Dynamic.Resource(octobaConfigResource).Namespace(namespace).List(ctx, metav1.ListOptions{})
 		if err != nil {
-			return nil, fmt.Errorf("list OctobaConfig resources in namespace %q: %w", namespace, err)
+			failures = append(failures, fmt.Errorf("list OctobaConfig resources in namespace %q: %w", namespace, err))
+			continue
 		}
 		for index := range list.Items {
 			cfg, err := octobaConfigFromObject(&list.Items[index])
 			if err != nil {
-				return nil, err
+				failures = append(failures, err)
+				continue
 			}
 			configs = append(configs, cfg)
 		}
 	}
-	return configs, nil
+	return configs, errors.Join(failures...)
 }
 
 func (c *Controller) enqueue(events chan<- configEvent, object interface{}, deleted bool) {
