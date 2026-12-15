@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"syscall"
+	"time"
 )
 
 // CommandFailure reports a child process that exited with a non-zero status.
@@ -42,6 +43,7 @@ func (OSRunner) Run(ctx context.Context, command Command) error {
 	}
 
 	child := exec.CommandContext(ctx, command.Name, command.Args...)
+	child.WaitDelay = 5 * time.Second
 	child.Env = command.Env
 	child.Dir = command.Dir
 	child.Stdin = command.Stdin
