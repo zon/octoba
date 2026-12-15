@@ -167,11 +167,17 @@ func ConvertConfigSet(set *config.Set, identity repository.Identity) ([]*OctobaC
 	}
 
 	converted := make([]*OctobaConfig, 0, len(set.Configs))
+	seen := make(map[string]struct{}, len(set.Configs))
 	for _, cfg := range set.Configs {
 		resource, err := ConvertConfig(cfg, identity)
 		if err != nil {
 			return nil, err
 		}
+		key := resource.Namespace + "/" + resource.Name
+		if _, ok := seen[key]; ok {
+			return nil, fmt.Errorf("convert OctobaConfig set: duplicate OctobaConfig %q in namespace %q", resource.Name, resource.Namespace)
+		}
+		seen[key] = struct{}{}
 		converted = append(converted, resource)
 	}
 	return converted, nil
