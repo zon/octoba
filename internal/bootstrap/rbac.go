@@ -95,8 +95,9 @@ func ApplyServiceAccount(ctx context.Context, serviceAccounts typedcorev1.Servic
 		return nil
 	}
 
-	desired.ResourceVersion = existing.ResourceVersion
-	if _, err := serviceAccounts.Update(ctx, desired, metav1.UpdateOptions{}); err != nil {
+	updated := desired.DeepCopy()
+	updated.ResourceVersion = existing.ResourceVersion
+	if _, err := serviceAccounts.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update ServiceAccount %q: %w", desired.Name, err)
 	}
 	return nil
@@ -115,8 +116,9 @@ func ApplyClusterRole(ctx context.Context, clusterRoles typedrbacv1.ClusterRoleI
 		return nil
 	}
 
-	desired.ResourceVersion = existing.ResourceVersion
-	if _, err := clusterRoles.Update(ctx, desired, metav1.UpdateOptions{}); err != nil {
+	updated := desired.DeepCopy()
+	updated.ResourceVersion = existing.ResourceVersion
+	if _, err := clusterRoles.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update ClusterRole %q: %w", desired.Name, err)
 	}
 	return nil
@@ -135,8 +137,9 @@ func ApplyRoleBinding(ctx context.Context, roleBindings typedrbacv1.RoleBindingI
 		return nil
 	}
 
-	desired.ResourceVersion = existing.ResourceVersion
-	if _, err := roleBindings.Update(ctx, desired, metav1.UpdateOptions{}); err != nil {
+	updated := desired.DeepCopy()
+	updated.ResourceVersion = existing.ResourceVersion
+	if _, err := roleBindings.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update RoleBinding %q: %w", desired.Name, err)
 	}
 	return nil

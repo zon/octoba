@@ -128,9 +128,10 @@ func TestApplyServiceAccount(t *testing.T) {
 		{
 			name: "replaces an existing ServiceAccount",
 			existing: &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{
-				Name:      ServiceAccountName,
-				Namespace: "octoba",
-				Labels:    map[string]string{"app.kubernetes.io/component": "old"},
+				Name:            ServiceAccountName,
+				Namespace:       "octoba",
+				ResourceVersion: "1",
+				Labels:          map[string]string{"app.kubernetes.io/component": "old"},
 			}},
 		},
 	}
@@ -147,6 +148,9 @@ func TestApplyServiceAccount(t *testing.T) {
 			desired := RenderServiceAccount("octoba")
 			if err := ApplyServiceAccount(context.Background(), client.CoreV1().ServiceAccounts("octoba"), desired); err != nil {
 				t.Fatalf("ApplyServiceAccount() error = %v", err)
+			}
+			if desired.ResourceVersion != "" {
+				t.Errorf("desired ResourceVersion = %q, want empty", desired.ResourceVersion)
 			}
 
 			list, err := client.CoreV1().ServiceAccounts("octoba").List(context.Background(), metav1.ListOptions{})
@@ -172,8 +176,9 @@ func TestApplyClusterRole(t *testing.T) {
 		{
 			name: "replaces an existing ClusterRole",
 			existing: &rbacv1.ClusterRole{ObjectMeta: metav1.ObjectMeta{
-				Name:   ClusterRoleName,
-				Labels: map[string]string{"app.kubernetes.io/component": "old"},
+				Name:            ClusterRoleName,
+				ResourceVersion: "1",
+				Labels:          map[string]string{"app.kubernetes.io/component": "old"},
 			}},
 		},
 	}
@@ -190,6 +195,9 @@ func TestApplyClusterRole(t *testing.T) {
 			desired := RenderClusterRole()
 			if err := ApplyClusterRole(context.Background(), client.RbacV1().ClusterRoles(), desired); err != nil {
 				t.Fatalf("ApplyClusterRole() error = %v", err)
+			}
+			if desired.ResourceVersion != "" {
+				t.Errorf("desired ResourceVersion = %q, want empty", desired.ResourceVersion)
 			}
 
 			list, err := client.RbacV1().ClusterRoles().List(context.Background(), metav1.ListOptions{})
@@ -215,9 +223,10 @@ func TestApplyRoleBinding(t *testing.T) {
 		{
 			name: "replaces an existing RoleBinding",
 			existing: &rbacv1.RoleBinding{ObjectMeta: metav1.ObjectMeta{
-				Name:      RoleBindingName,
-				Namespace: "octoba",
-				Labels:    map[string]string{"app.kubernetes.io/component": "old"},
+				Name:            RoleBindingName,
+				Namespace:       "octoba",
+				ResourceVersion: "1",
+				Labels:          map[string]string{"app.kubernetes.io/component": "old"},
 			}},
 		},
 	}
@@ -234,6 +243,9 @@ func TestApplyRoleBinding(t *testing.T) {
 			desired := RenderRoleBinding("octoba")
 			if err := ApplyRoleBinding(context.Background(), client.RbacV1().RoleBindings("octoba"), desired); err != nil {
 				t.Fatalf("ApplyRoleBinding() error = %v", err)
+			}
+			if desired.ResourceVersion != "" {
+				t.Errorf("desired ResourceVersion = %q, want empty", desired.ResourceVersion)
 			}
 
 			list, err := client.RbacV1().RoleBindings("octoba").List(context.Background(), metav1.ListOptions{})

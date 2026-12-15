@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/bootstrap"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -53,8 +54,11 @@ func TestOpenClientWaitsForNATSUntilTimeout(t *testing.T) {
 		context.Background(),
 		20*time.Millisecond,
 		nil,
-		Settings{URL: "nats://" + address},
-		&corev1.Secret{},
+		Settings{URL: "nats://" + address, Auth: bootstrap.AuthBasic},
+		&corev1.Secret{Data: map[string][]byte{
+			"username": []byte("octoba"),
+			"password": []byte("secret"),
+		}},
 	)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("openClient() error = %v, want context.DeadlineExceeded", err)

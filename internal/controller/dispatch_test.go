@@ -1813,10 +1813,14 @@ func TestControllerRunStopsDispatchOnDisconnectAndResumesOnReconnect(t *testing.
 func TestControllerLogsNATSDisconnectAndReconnect(t *testing.T) {
 	server := startControllerNATSPort(t, -1)
 	port := server.Addr().(*net.TCPAddr).Port
+	secret := &corev1.Secret{Data: map[string][]byte{
+		"username": []byte("octoba"),
+		"password": []byte("secret"),
+	}}
 	conn, _, err := bootstrap.ConnectJetStreamWhenReady(
 		context.Background(),
-		bootstrap.Connection{URL: server.ClientURL(), Secret: "nats"},
-		&corev1.Secret{},
+		bootstrap.Connection{URL: server.ClientURL(), Secret: "nats", Auth: bootstrap.AuthBasic},
+		secret,
 		"octoba-controller",
 		nil,
 		nats.ReconnectWait(time.Millisecond),

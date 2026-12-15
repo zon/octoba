@@ -274,6 +274,9 @@ func connectionError(conn *nats.Conn, err error) error {
 }
 
 func natsOptions(connection Connection, secret *corev1.Secret, name string, extra ...nats.Option) ([]nats.Option, error) {
+	if secret == nil {
+		return nil, errors.New("NATS Secret is nil")
+	}
 	options := []nats.Option{
 		nats.Name(name),
 		// Never give up reconnecting because NATS stays down.
@@ -299,6 +302,8 @@ func natsOptions(connection Connection, secret *corev1.Secret, name string, extr
 			return nil, err
 		}
 		options = append(options, option)
+	default:
+		return nil, fmt.Errorf("NATS auth method %q: unsupported", connection.Auth)
 	}
 
 	if connection.TLS {

@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -1408,6 +1409,103 @@ func TestKubernetesResourceStoreCreatesUpdatesAndDeletes(t *testing.T) {
 	}
 }
 
+func TestKubernetesResourceStoreUpdatePreservesUnmanagedMetadata(t *testing.T) {
+	ctx := context.Background()
+	managedOwner := metav1.OwnerReference{
+		APIVersion: "octoba.io/v1alpha1",
+		Kind:       "OctobaConfig",
+		Name:       "orders",
+		UID:        "managed-uid",
+	}
+	externalOwner := metav1.OwnerReference{
+		APIVersion: "v1",
+		Kind:       "ConfigMap",
+		Name:       "external",
+		UID:        "external-uid",
+	}
+	existingMeta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       "orders",
+			Annotations:     map[string]string{RepositoryAnnotation: "repo/old", "external.example.com/note": "keep"},
+			Finalizers:      []string{"external.example.com/cleanup"},
+			OwnerReferences: []metav1.OwnerReference{managedOwner, externalOwner},
+		}
+	}
+	desiredMeta := func(name string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{
+			Name:            name,
+			Namespace:       "orders",
+			Annotations:     map[string]string{RepositoryAnnotation: "repo/new"},
+			OwnerReferences: []metav1.OwnerReference{managedOwner},
+		}
+	}
+
+	cases := []struct {
+		name     string
+		existing runtime.Object
+		resource func() Resource
+		get      func(context.Context, *fake.Clientset) (metav1.Object, error)
+	}{
+		{
+			name:     "ConfigMap",
+			existing: &corev1.ConfigMap{ObjectMeta: existingMeta("orders-work")},
+			resource: func() Resource {
+				return configMapResource(&corev1.ConfigMap{ObjectMeta: desiredMeta("orders-work")})
+			},
+			get: func(ctx context.Context, client *fake.Clientset) (metav1.Object, error) {
+				return client.CoreV1().ConfigMaps("orders").Get(ctx, "orders-work", metav1.GetOptions{})
+			},
+		},
+		{
+			name:     "RoleBinding",
+			existing: &rbacv1.RoleBinding{ObjectMeta: existingMeta("orders-dispatcher")},
+			resource: func() Resource {
+				return roleBindingResource(&rbacv1.RoleBinding{ObjectMeta: desiredMeta("orders-dispatcher")})
+			},
+			get: func(ctx context.Context, client *fake.Clientset) (metav1.Object, error) {
+				return client.RbacV1().RoleBindings("orders").Get(ctx, "orders-dispatcher", metav1.GetOptions{})
+			},
+		},
+		{
+			name:     "Secret",
+			existing: &corev1.Secret{ObjectMeta: existingMeta("orders-nats")},
+			resource: func() Resource {
+				return secretResource(&corev1.Secret{ObjectMeta: desiredMeta("orders-nats")})
+			},
+			get: func(ctx context.Context, client *fake.Clientset) (metav1.Object, error) {
+				return client.CoreV1().Secrets("orders").Get(ctx, "orders-nats", metav1.GetOptions{})
+			},
+		},
+	}
+	wantAnnotations := map[string]string{RepositoryAnnotation: "repo/new", "external.example.com/note": "keep"}
+	wantFinalizers := []string{"external.example.com/cleanup"}
+	wantOwnerReferences := []metav1.OwnerReference{managedOwner, externalOwner}
+
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			client := fake.NewSimpleClientset(test.existing)
+			store := NewKubernetesResourceStore(client, nil)
+			if err := store.Update(ctx, test.resource()); err != nil {
+				t.Fatalf("Update() error = %v", err)
+			}
+			updated, err := test.get(ctx, client)
+			if err != nil {
+				t.Fatalf("get updated %s: %v", test.name, err)
+			}
+			if !reflect.DeepEqual(updated.GetAnnotations(), wantAnnotations) {
+				t.Errorf("annotations = %v, want %v", updated.GetAnnotations(), wantAnnotations)
+			}
+			if !reflect.DeepEqual(updated.GetFinalizers(), wantFinalizers) {
+				t.Errorf("finalizers = %v, want %v", updated.GetFinalizers(), wantFinalizers)
+			}
+			if !reflect.DeepEqual(updated.GetOwnerReferences(), wantOwnerReferences) {
+				t.Errorf("ownerReferences = %+v, want %+v", updated.GetOwnerReferences(), wantOwnerReferences)
+			}
+		})
+	}
+}
+
 func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 	client := fake.NewSimpleClientset()
 	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
@@ -1418,11 +1516,18 @@ func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 	)
 	store := NewKubernetesResourceStore(client, dynamicClient)
 	ctx := context.Background()
-	template := &WorkflowTemplate{ObjectMeta: metav1.ObjectMeta{
-		Name:      "orders-created",
-		Namespace: "orders",
-		Labels:    map[string]string{ManagedByLabel: managedByValue},
-	}}
+	template := &WorkflowTemplate{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "orders-created",
+			Namespace:   "orders",
+			Labels:      map[string]string{ManagedByLabel: managedByValue},
+			Annotations: map[string]string{RepositoryAnnotation: "example.com/orders"},
+		},
+		Spec: WorkflowTemplateSpec{
+			Entrypoint:      "main",
+			Synchronization: &Synchronization{Mutexes: []Mutex{{Name: "orders"}}},
+		},
+	}
 	resource := Resource{
 		APIVersion: WorkflowTemplateAPIVersion,
 		Kind:       WorkflowTemplateKind,
@@ -1443,7 +1548,24 @@ func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 		t.Errorf("WorkflowTemplates = %+v, want orders-created", existing.WorkflowTemplates)
 	}
 
+	stored, err := dynamicClient.Resource(workflowTemplateResource).Namespace("orders").Get(ctx, "orders-created", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get created WorkflowTemplate: %v", err)
+	}
+	if err := unstructured.SetNestedField(stored.Object, int64(600), "spec", "startingDeadlineSeconds"); err != nil {
+		t.Fatalf("set startingDeadlineSeconds: %v", err)
+	}
+	if err := unstructured.SetNestedStringSlice(stored.Object, []string{"example.com/keep"}, "metadata", "finalizers"); err != nil {
+		t.Fatalf("set finalizers: %v", err)
+	}
+	addStringMapEntry(t, stored, "keep", "metadata", "labels", "example.com/extra")
+	addStringMapEntry(t, stored, "keep", "metadata", "annotations", "example.com/extra")
+	if _, err := dynamicClient.Resource(workflowTemplateResource).Namespace("orders").Update(ctx, stored, metav1.UpdateOptions{}); err != nil {
+		t.Fatalf("set stored WorkflowTemplate metadata: %v", err)
+	}
+
 	template.Labels[InstanceLabel] = "orders"
+	template.Spec = WorkflowTemplateSpec{Entrypoint: "updated"}
 	if err := store.Update(ctx, resource); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
@@ -1455,6 +1577,25 @@ func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 	if labels[InstanceLabel] != "orders" {
 		t.Errorf("instance label = %q, want orders", labels[InstanceLabel])
 	}
+	if labels["example.com/extra"] != "keep" {
+		t.Errorf("extra label = %q, want keep", labels["example.com/extra"])
+	}
+	annotations := updated.GetAnnotations()
+	if annotations[RepositoryAnnotation] != "example.com/orders" || annotations["example.com/extra"] != "keep" {
+		t.Errorf("annotations = %v, want rendered and extra annotations", annotations)
+	}
+	if got := updated.GetFinalizers(); !reflect.DeepEqual(got, []string{"example.com/keep"}) {
+		t.Errorf("finalizers = %v, want example.com/keep", got)
+	}
+	if got, found, err := unstructured.NestedString(updated.Object, "spec", "entrypoint"); err != nil || !found || got != "updated" {
+		t.Errorf("spec.entrypoint = %q, found = %v, err = %v, want updated", got, found, err)
+	}
+	if _, found, err := unstructured.NestedFieldNoCopy(updated.Object, "spec", "synchronization"); err != nil || found {
+		t.Errorf("spec.synchronization found = %v, err = %v, want absent", found, err)
+	}
+	if got, found, err := unstructured.NestedFieldNoCopy(updated.Object, "spec", "startingDeadlineSeconds"); err != nil || !found || got != int64(600) {
+		t.Errorf("spec.startingDeadlineSeconds = %v, found = %v, err = %v, want 600", got, found, err)
+	}
 
 	if err := store.Delete(ctx, resource); err != nil {
 		t.Fatalf("Delete() error = %v", err)
@@ -1465,6 +1606,23 @@ func TestKubernetesResourceStoreHandlesWorkflowTemplates(t *testing.T) {
 	}
 	if len(existing.WorkflowTemplates) != 0 {
 		t.Errorf("WorkflowTemplates after delete = %+v, want none", existing.WorkflowTemplates)
+	}
+}
+
+func addStringMapEntry(t *testing.T, object *unstructured.Unstructured, value string, fields ...string) {
+	t.Helper()
+	keys := fields[:len(fields)-1]
+	key := fields[len(fields)-1]
+	values, _, err := unstructured.NestedStringMap(object.Object, keys...)
+	if err != nil {
+		t.Fatalf("get string map %v: %v", keys, err)
+	}
+	if values == nil {
+		values = make(map[string]string)
+	}
+	values[key] = value
+	if err := unstructured.SetNestedStringMap(object.Object, values, keys...); err != nil {
+		t.Fatalf("set string map %v: %v", keys, err)
 	}
 }
 
@@ -1499,6 +1657,16 @@ func (s *memoryResourceStore) ListExisting(context.Context, []string) (ExistingR
 		}
 	}
 	return existing, nil
+}
+
+func (s *memoryResourceStore) ListCronWorkflows(context.Context, []string) ([]*CronWorkflow, error) {
+	var cronWorkflows []*CronWorkflow
+	for _, resource := range s.objects {
+		if cronWorkflow, ok := resource.Object.(*CronWorkflow); ok {
+			cronWorkflows = append(cronWorkflows, cronWorkflow)
+		}
+	}
+	return cronWorkflows, nil
 }
 
 func newMemoryResourceStoreWithNATSSecret(namespace string) *memoryResourceStore {

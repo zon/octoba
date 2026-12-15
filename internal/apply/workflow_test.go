@@ -353,7 +353,10 @@ triggers:
 		})
 	}
 
-	configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+	configMap, err := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+	if err != nil {
+		t.Fatalf("RenderWorkConfigMap() error = %v", err)
+	}
 	var work map[string]interface{}
 	if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
 		t.Fatalf("decode work ConfigMap: %v", err)
@@ -451,6 +454,42 @@ triggers:
 	}
 }
 
+func TestRenderWorkflowTemplateRejectsUnsupportedTTL(t *testing.T) {
+	tests := []struct {
+		name    string
+		ttl     string
+		wantErr string
+	}{
+		{name: "sub-second", ttl: "500ms", wantErr: "must be at least 1s"},
+		{name: "exceeds int32 seconds", ttl: "1000000h", wantErr: "exceeds maximum supported duration"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+triggers:
+  orders.created:
+    command: [run]
+    ttl: `+tt.ttl+`
+`)
+			_, err := RenderWorkflowTemplate(
+				cfg.Namespace,
+				cfg.Triggers["orders.created"],
+				renderTestIdentity(),
+				cfg.Name,
+				renderTestClusterConfig(),
+				false,
+			)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("RenderWorkflowTemplate() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestRenderWorkConfigMap(t *testing.T) {
 	cfg := renderTestConfig(t, "orders", `
 namespace: orders
@@ -479,7 +518,10 @@ triggers:
 `)
 
 	workflow := cfg.Triggers["orders.created"]
-	configMap := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name)
+	configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name)
+	if err != nil {
+		t.Fatalf("RenderWorkConfigMap() error = %v", err)
+	}
 
 	if want := workflow.Name + "-work"; configMap.Name != want {
 		t.Errorf("Name = %q, want %q", configMap.Name, want)
@@ -622,7 +664,10 @@ image:
   repository: ghcr.io/zon/work
 `+tt.contents)
 
-			configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+			configMap, err := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+			if err != nil {
+				t.Fatalf("RenderWorkConfigMap() error = %v", err)
+			}
 			var work WorkConfig
 			if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
 				t.Fatalf("decode work ConfigMap: %v", err)
@@ -719,6 +764,27 @@ func TestRenderSecretCopy(t *testing.T) {
 	copy.Data["username"][0] = 'X'
 	if got := string(source.Data["username"]); got != "octoba" {
 		t.Errorf("source Data changed through the copy: %q", got)
+	}
+}
+
+func TestRenderWorkflowTemplateRejectsMissingInputs(t *testing.T) {
+	tests := []struct {
+		name     string
+		workflow *config.Workflow
+		cluster  *ClusterConfig
+		wantErr  string
+	}{
+		{name: "missing workflow", cluster: renderTestClusterConfig(), wantErr: "workflow"},
+		{name: "missing cluster config", workflow: &config.Workflow{Name: "orders-created"}, wantErr: "cluster config"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := RenderWorkflowTemplate("orders", tt.workflow, renderTestIdentity(), "orders", tt.cluster)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
 	}
 }
 

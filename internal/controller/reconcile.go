@@ -145,10 +145,6 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	return r.reconcileConsumer(ctx, cfg, previous, stream)
 }
 
-type cronWorkflowLister interface {
-	ListCronWorkflows(ctx context.Context, namespaces []string) ([]*apply.CronWorkflow, error)
-}
-
 // listCronWorkflowsForReconcile lists CronWorkflows so a deleted or removed
 // schedule is noticed on the next event or resync. Without a schedule it can
 // only find stale CronWorkflows when the CRD is installed.
@@ -162,15 +158,7 @@ func (r *Reconciler) listCronWorkflowsForReconcile(
 			return nil, nil
 		}
 	}
-	return r.listCronWorkflows(ctx, namespace)
-}
-
-func (r *Reconciler) listCronWorkflows(ctx context.Context, namespace string) ([]*apply.CronWorkflow, error) {
-	lister, ok := r.Resources.(cronWorkflowLister)
-	if !ok {
-		return nil, nil
-	}
-	return lister.ListCronWorkflows(ctx, []string{namespace})
+	return r.Resources.ListCronWorkflows(ctx, []string{namespace})
 }
 
 func (r *Reconciler) updateStatus(ctx context.Context, cfg *apply.OctobaConfig) error {

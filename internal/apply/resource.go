@@ -33,6 +33,7 @@ var (
 // the resources in an apply plan.
 type ResourceStore interface {
 	ListExisting(ctx context.Context, namespaces []string) (ExistingResources, error)
+	ListCronWorkflows(ctx context.Context, namespaces []string) ([]*CronWorkflow, error)
 	Create(ctx context.Context, resource Resource) error
 	Update(ctx context.Context, resource Resource) error
 	Delete(ctx context.Context, resource Resource) error
@@ -50,9 +51,10 @@ func NewKubernetesResourceStore(client kubernetes.Interface, dynamicClient dynam
 	return &KubernetesResourceStore{Client: client, Dynamic: dynamicClient}
 }
 
-// ListExisting returns every resource of the kinds apply manages in the
-// namespaces. It reads unmanaged resources too so BuildPlan can reject name
-// conflicts.
+// ListExisting returns the WorkflowTemplates, ConfigMaps, RoleBindings, and
+// Secrets in the namespaces. It reads unmanaged resources too so BuildPlan can
+// reject name conflicts. It does not list CronWorkflows because that CRD is
+// optional. Call ListCronWorkflows for them.
 func (s *KubernetesResourceStore) ListExisting(ctx context.Context, namespaces []string) (ExistingResources, error) {
 	var existing ExistingResources
 	for _, namespace := range namespaces {
@@ -125,7 +127,7 @@ func (s *KubernetesResourceStore) Create(ctx context.Context, resource Resource)
 	}
 }
 
-// Update replaces one resource in the cluster.
+// Update updates one resource in the cluster.
 func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource) error {
 	switch object := resource.Object.(type) {
 	case *WorkflowTemplate:
@@ -138,6 +140,7 @@ func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource)
 			return wrapResourceError("get", resource, err)
 		}
 		desired := object.DeepCopy()
+		preserveUnmanagedMetadata(&current.ObjectMeta, &desired.ObjectMeta)
 		desired.ResourceVersion = current.ResourceVersion
 		_, err = s.Client.CoreV1().ConfigMaps(resource.Namespace).Update(ctx, desired, metav1.UpdateOptions{})
 		return wrapResourceError("update", resource, err)
@@ -147,6 +150,7 @@ func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource)
 			return wrapResourceError("get", resource, err)
 		}
 		desired := object.DeepCopy()
+		preserveUnmanagedMetadata(&current.ObjectMeta, &desired.ObjectMeta)
 		desired.ResourceVersion = current.ResourceVersion
 		_, err = s.Client.RbacV1().RoleBindings(resource.Namespace).Update(ctx, desired, metav1.UpdateOptions{})
 		return wrapResourceError("update", resource, err)
@@ -156,12 +160,82 @@ func (s *KubernetesResourceStore) Update(ctx context.Context, resource Resource)
 			return wrapResourceError("get", resource, err)
 		}
 		desired := object.DeepCopy()
+		preserveUnmanagedMetadata(&current.ObjectMeta, &desired.ObjectMeta)
 		desired.ResourceVersion = current.ResourceVersion
 		_, err = s.Client.CoreV1().Secrets(resource.Namespace).Update(ctx, desired, metav1.UpdateOptions{})
 		return wrapResourceError("update", resource, err)
 	default:
 		return fmt.Errorf("update %s %q: unsupported object %T", resource.Kind, resource.Name, resource.Object)
 	}
+}
+
+func preserveUnmanagedMetadata(current, desired *metav1.ObjectMeta) {
+	desired.Annotations = mergeStringMaps(current.Annotations, desired.Annotations)
+	desired.Finalizers = mergeFinalizers(desired.Finalizers, current.Finalizers)
+	desired.OwnerReferences = mergeOwnerReferences(desired.OwnerReferences, current.OwnerReferences)
+}
+
+func mergeStringMaps(existing, desired map[string]string) map[string]string {
+	if len(existing) == 0 {
+		return desired
+	}
+	merged := make(map[string]string, len(existing)+len(desired))
+	for key, value := range existing {
+		merged[key] = value
+	}
+	for key, value := range desired {
+		merged[key] = value
+	}
+	return merged
+}
+
+func mergeFinalizers(desired, existing []string) []string {
+	if len(existing) == 0 {
+		return desired
+	}
+	merged := append([]string(nil), desired...)
+	present := make(map[string]struct{}, len(merged))
+	for _, finalizer := range merged {
+		present[finalizer] = struct{}{}
+	}
+	for _, finalizer := range existing {
+		if _, ok := present[finalizer]; ok {
+			continue
+		}
+		present[finalizer] = struct{}{}
+		merged = append(merged, finalizer)
+	}
+	return merged
+}
+
+func mergeOwnerReferences(desired, existing []metav1.OwnerReference) []metav1.OwnerReference {
+	if len(existing) == 0 {
+		return desired
+	}
+	merged := append([]metav1.OwnerReference(nil), desired...)
+	for _, reference := range existing {
+		if containsOwnerReference(merged, reference) {
+			continue
+		}
+		merged = append(merged, reference)
+	}
+	return merged
+}
+
+func containsOwnerReference(references []metav1.OwnerReference, candidate metav1.OwnerReference) bool {
+	for _, reference := range references {
+		if sameOwnerReference(reference, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameOwnerReference(left, right metav1.OwnerReference) bool {
+	if left.UID != "" || right.UID != "" {
+		return left.UID == right.UID
+	}
+	return left.APIVersion == right.APIVersion && left.Kind == right.Kind && left.Name == right.Name
 }
 
 // Delete removes one resource from the cluster.
@@ -262,11 +336,14 @@ func (s *KubernetesResourceStore) updateWorkflowTemplate(ctx context.Context, te
 		return wrapResourceError("get", workflowTemplateResourceObject(template), err)
 	}
 
-	object, err := workflowTemplateObject(template)
+	desired, err := workflowTemplateObject(template)
 	if err != nil {
 		return err
 	}
-	object.SetResourceVersion(current.GetResourceVersion())
+	object, err := mergeRenderedObject(current, desired, workflowTemplateRenderedFields)
+	if err != nil {
+		return fmt.Errorf("update WorkflowTemplate %q: %w", template.Name, err)
+	}
 
 	_, err = s.Dynamic.Resource(workflowTemplateResource).Namespace(template.Namespace).Update(ctx, object, metav1.UpdateOptions{})
 	return wrapResourceError("update", workflowTemplateResourceObject(template), err)
@@ -307,11 +384,14 @@ func (s *KubernetesResourceStore) updateCronWorkflow(ctx context.Context, cronWo
 		return wrapResourceError("get", cronWorkflowResourceObject(cronWorkflow), err)
 	}
 
-	object, err := cronWorkflowObject(cronWorkflow)
+	desired, err := cronWorkflowObject(cronWorkflow)
 	if err != nil {
 		return err
 	}
-	object.SetResourceVersion(current.GetResourceVersion())
+	object, err := mergeRenderedObject(current, desired, cronWorkflowRenderedFields)
+	if err != nil {
+		return fmt.Errorf("update CronWorkflow %q: %w", cronWorkflow.Name, err)
+	}
 
 	_, err = s.Dynamic.Resource(cronWorkflowResource).Namespace(cronWorkflow.Namespace).Update(ctx, object, metav1.UpdateOptions{})
 	return wrapResourceError("update", cronWorkflowResourceObject(cronWorkflow), err)
@@ -336,6 +416,70 @@ func (s *KubernetesResourceStore) deleteCronWorkflow(ctx context.Context, resour
 func backgroundDeleteOptions() metav1.DeleteOptions {
 	policy := metav1.DeletePropagationBackground
 	return metav1.DeleteOptions{PropagationPolicy: &policy}
+}
+
+var (
+	workflowTemplateRenderedFields = [][]string{
+		{"spec", "arguments"},
+		{"spec", "entrypoint"},
+		{"spec", "synchronization"},
+		{"spec", "ttlStrategy"},
+		{"spec", "templates"},
+	}
+	cronWorkflowRenderedFields = [][]string{
+		{"spec", "schedules"},
+		{"spec", "timezone"},
+		{"spec", "concurrencyPolicy"},
+		{"spec", "workflowSpec", "workflowTemplateRef"},
+		{"spec", "workflowSpec", "arguments"},
+	}
+)
+
+// mergeRenderedObject applies the fields Octoba renders onto the object fetched
+// from the server, preserving unmodeled spec fields and metadata.
+func mergeRenderedObject(current, rendered *unstructured.Unstructured, fields [][]string) (*unstructured.Unstructured, error) {
+	merged := current.DeepCopy()
+	for _, keys := range [][]string{{"metadata", "labels"}, {"metadata", "annotations"}} {
+		if err := mergeStringMapField(merged, rendered, keys...); err != nil {
+			return nil, err
+		}
+	}
+	for _, field := range fields {
+		if err := replaceField(merged, rendered, field); err != nil {
+			return nil, err
+		}
+	}
+	return merged, nil
+}
+
+func mergeStringMapField(current, rendered *unstructured.Unstructured, keys ...string) error {
+	desired, found, err := unstructured.NestedStringMap(rendered.Object, keys...)
+	if err != nil || !found {
+		return err
+	}
+	existing, _, err := unstructured.NestedStringMap(current.Object, keys...)
+	if err != nil {
+		return err
+	}
+	if existing == nil {
+		existing = make(map[string]string, len(desired))
+	}
+	for key, value := range desired {
+		existing[key] = value
+	}
+	return unstructured.SetNestedStringMap(current.Object, existing, keys...)
+}
+
+func replaceField(current, rendered *unstructured.Unstructured, keys []string) error {
+	value, found, err := unstructured.NestedFieldNoCopy(rendered.Object, keys...)
+	if err != nil {
+		return err
+	}
+	if !found {
+		unstructured.RemoveNestedField(current.Object, keys...)
+		return nil
+	}
+	return unstructured.SetNestedField(current.Object, value, keys...)
 }
 
 func cronWorkflowObject(cronWorkflow *CronWorkflow) (*unstructured.Unstructured, error) {
