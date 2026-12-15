@@ -268,7 +268,7 @@ func workflowImage(subject string, match matchedTrigger) (string, error) {
 	return image.Repository + ":" + image.Tag, nil
 }
 
-func publishEnvironment(cluster *apply.ClusterConfig, payload []byte) []any {
+func publishEnvironment(subject string, cluster *apply.ClusterConfig, payload []byte) []any {
 	return []any{
 		envVar(bootstrap.EnvNATSURL, cluster.NATS.URL),
 		envVar(bootstrap.EnvNATSSecret, apply.NATSSecretName),
@@ -279,6 +279,7 @@ func publishEnvironment(cluster *apply.ClusterConfig, payload []byte) []any {
 		envVar(bootstrap.EnvDispatchAttempts, fmt.Sprint(cluster.Limits.DispatchAttempts)),
 		envVar(bootstrap.EnvDispatchTimeout, cluster.Limits.DispatchTimeout),
 		envVar(bootstrap.EnvWorkflowTTL, cluster.Limits.WorkflowTTL),
+		envVar(SubjectEnv, subject),
 		envVar(PayloadEnv, encodePayload(payload)),
 	}
 }
