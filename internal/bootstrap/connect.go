@@ -174,9 +174,15 @@ func connectWithRetry(
 }
 
 func permanentConnectError(err error) bool {
-	return errors.Is(err, nats.ErrAuthorization) ||
+	if errors.Is(err, nats.ErrAuthorization) ||
 		errors.Is(err, nats.ErrAuthExpired) ||
-		errors.Is(err, nats.ErrAuthRevoked)
+		errors.Is(err, nats.ErrAuthRevoked) ||
+		errors.Is(err, nats.ErrTLS) ||
+		errors.Is(err, nats.ErrSecureConnWanted) {
+		return true
+	}
+	var urlErr *url.Error
+	return errors.As(err, &urlErr)
 }
 
 func redactURL(raw string) string {

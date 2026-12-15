@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
 )
@@ -42,7 +43,7 @@ func (s *OctobaConfigStore) AddFinalizer(
 	cfg *OctobaConfig,
 	finalizer string,
 ) error {
-	return s.updateFinalizers(ctx, cfg, func(finalizers []string) []string {
+	return s.updateFinalizers(ctx, cfg, false, func(finalizers []string) []string {
 		if containsFinalizer(finalizers, finalizer) {
 			return finalizers
 		}
@@ -56,7 +57,7 @@ func (s *OctobaConfigStore) RemoveFinalizer(
 	cfg *OctobaConfig,
 	finalizer string,
 ) error {
-	return s.updateFinalizers(ctx, cfg, func(finalizers []string) []string {
+	return s.updateFinalizers(ctx, cfg, true, func(finalizers []string) []string {
 		return withoutFinalizer(finalizers, finalizer)
 	})
 }
@@ -64,6 +65,7 @@ func (s *OctobaConfigStore) RemoveFinalizer(
 func (s *OctobaConfigStore) updateFinalizers(
 	ctx context.Context,
 	cfg *OctobaConfig,
+	ignoreNotFound bool,
 	update func([]string) []string,
 ) error {
 	if cfg == nil {
@@ -79,9 +81,14 @@ func (s *OctobaConfigStore) updateFinalizers(
 
 	resource := s.Dynamic.Resource(octobaConfigResource).Namespace(cfg.Namespace)
 	var finalizers []string
+	missing := false
 	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		current, err := resource.Get(ctx, cfg.Name, metav1.GetOptions{})
 		if err != nil {
+			if ignoreNotFound && apierrors.IsNotFound(err) {
+				missing = true
+				return nil
+			}
 			return fmt.Errorf(
 				"get OctobaConfig %q in namespace %q: %w",
 				cfg.Name,
@@ -110,7 +117,9 @@ func (s *OctobaConfigStore) updateFinalizers(
 	if err != nil {
 		return err
 	}
-	cfg.Finalizers = finalizers
+	if !missing {
+		cfg.Finalizers = finalizers
+	}
 	return nil
 }
 

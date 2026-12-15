@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -124,6 +125,83 @@ func TestAddStreamSubjects(t *testing.T) {
 	assertLeaseReleased(t, leases, leaseName)
 }
 
+func TestAddStreamSubjectsMergesConcurrentChange(t *testing.T) {
+	namespace := "octoba"
+	stream := "orders"
+	client := fake.NewSimpleClientset()
+	leases := client.CoordinationV1().Leases(namespace)
+
+	infoCalls := 0
+	streamClient := &fakeStreamClient{
+		config: nats.StreamConfig{
+			Name:     stream,
+			Subjects: []string{"orders.existing"},
+		},
+	}
+	streamClient.onStreamInfo = func() {
+		infoCalls++
+		if infoCalls == 1 {
+			streamClient.config.Subjects = append(streamClient.config.Subjects, "orders.concurrent")
+		}
+	}
+
+	info, err := AddStreamSubjects(
+		context.Background(),
+		streamClient,
+		leases,
+		namespace,
+		stream,
+		[]string{"orders.created"},
+		StreamLeaseOptions{Holder: "apply-test", Duration: time.Minute, Wait: time.Second, PollInterval: time.Millisecond},
+	)
+	if err != nil {
+		t.Fatalf("AddStreamSubjects() error = %v", err)
+	}
+
+	want := []string{"orders.existing", "orders.concurrent", "orders.created"}
+	if !reflect.DeepEqual(info.Config.Subjects, want) {
+		t.Errorf("subjects = %v, want %v", info.Config.Subjects, want)
+	}
+	if len(streamClient.updates) != 1 {
+		t.Fatalf("UpdateStream calls = %d, want 1", len(streamClient.updates))
+	}
+	if !reflect.DeepEqual(streamClient.updates[0].Subjects, want) {
+		t.Errorf("updated subjects = %v, want %v", streamClient.updates[0].Subjects, want)
+	}
+	assertLeaseReleased(t, leases, StreamLeaseName(stream))
+}
+
+func TestAddStreamSubjectsDoesNotMutateStreamInfo(t *testing.T) {
+	namespace := "octoba"
+	stream := "orders"
+	client := fake.NewSimpleClientset()
+	leases := client.CoordinationV1().Leases(namespace)
+
+	subjects := make([]string, 1, 4)
+	subjects[0] = "orders.existing"
+	streamClient := &fakeStreamClient{
+		config: nats.StreamConfig{Name: stream, Subjects: subjects},
+	}
+
+	_, err := AddStreamSubjects(
+		context.Background(),
+		streamClient,
+		leases,
+		namespace,
+		stream,
+		[]string{"orders.created"},
+		StreamLeaseOptions{Holder: "apply-test", Duration: time.Minute, Wait: time.Second, PollInterval: time.Millisecond},
+	)
+	if err != nil {
+		t.Fatalf("AddStreamSubjects() error = %v", err)
+	}
+
+	if subjects[:cap(subjects)][1] != "" {
+		t.Errorf("stream info subjects backing array changed: %v", subjects[:cap(subjects)])
+	}
+	assertLeaseReleased(t, leases, StreamLeaseName(stream))
+}
+
 func TestAddStreamSubjectsKeepsExistingSubjects(t *testing.T) {
 	namespace := "octoba"
 	stream := "orders"
@@ -234,11 +312,14 @@ func TestAddStreamSubjectsRenewsLeaseDuringAction(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 
+	var once sync.Once
 	streamClient := &fakeStreamClient{
 		config: nats.StreamConfig{Name: stream},
 		onInfo: func() {
-			close(entered)
-			<-release
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
 		},
 	}
 
@@ -285,11 +366,14 @@ func TestAddStreamSubjectsRejectsLostLease(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 
+	var once sync.Once
 	streamClient := &fakeStreamClient{
 		config: nats.StreamConfig{Name: stream},
 		onInfo: func() {
-			close(entered)
-			<-release
+			once.Do(func() {
+				close(entered)
+				<-release
+			})
 		},
 	}
 
@@ -439,13 +523,14 @@ func TestAcquireStreamLeaseTakesOverExpiredLease(t *testing.T) {
 }
 
 type fakeStreamClient struct {
-	config     nats.StreamConfig
-	streamErr  error
-	updateErr  error
-	updates    []nats.StreamConfig
-	calls      []string
-	checkLease func()
-	onInfo     func()
+	config       nats.StreamConfig
+	streamErr    error
+	updateErr    error
+	updates      []nats.StreamConfig
+	calls        []string
+	checkLease   func()
+	onInfo       func()
+	onStreamInfo func()
 }
 
 func (f *fakeStreamClient) StreamInfo(name string) (*nats.StreamInfo, error) {
@@ -460,7 +545,11 @@ func (f *fakeStreamClient) StreamInfo(name string) (*nats.StreamInfo, error) {
 		return nil, f.streamErr
 	}
 	config := f.config
-	return &nats.StreamInfo{Config: config}, nil
+	info := &nats.StreamInfo{Config: config}
+	if f.onStreamInfo != nil {
+		f.onStreamInfo()
+	}
+	return info, nil
 }
 
 func (f *fakeStreamClient) UpdateStream(config *nats.StreamConfig, options ...nats.JSOpt) (*nats.StreamInfo, error) {

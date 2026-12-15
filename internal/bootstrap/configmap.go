@@ -12,6 +12,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	typedcorev1 "k8s.io/client-go/kubernetes/typed/core/v1"
+	"k8s.io/client-go/util/retry"
 )
 
 const (
@@ -51,9 +52,11 @@ type clusterLimits struct {
 
 // RenderConfigMap builds the cluster ConfigMap from the connection and limits.
 func RenderConfigMap(namespace string, connection Connection, stream string, limits Limits) (*corev1.ConfigMap, error) {
-	payload := ""
-	if limits.NATSPayload != nil {
-		payload = limits.NATSPayload.String()
+	if limits.NATSPayload == nil {
+		return nil, fmt.Errorf("limits.natsPayload: required")
+	}
+	if limits.NATSPayload.Sign() <= 0 {
+		return nil, fmt.Errorf("limits.natsPayload: must be positive")
 	}
 
 	data, err := yaml.Marshal(clusterConfig{
@@ -65,7 +68,7 @@ func RenderConfigMap(namespace string, connection Connection, stream string, lim
 			Stream: stream,
 		},
 		Limits: clusterLimits{
-			NATSPayload:      payload,
+			NATSPayload:      limits.NATSPayload.String(),
 			DispatchAttempts: limits.DispatchAttempts,
 			DispatchTimeout:  formatDuration(limits.DispatchTimeout),
 			WorkflowTTL:      formatDuration(limits.WorkflowTTL),
@@ -85,22 +88,65 @@ func RenderConfigMap(namespace string, connection Connection, stream string, lim
 	}, nil
 }
 
-// ApplyConfigMap creates or replaces a ConfigMap.
+// ApplyConfigMap creates or updates a ConfigMap, preserving existing metadata and extra keys.
 func ApplyConfigMap(ctx context.Context, configMaps typedcorev1.ConfigMapInterface, desired *corev1.ConfigMap) error {
-	existing, err := configMaps.Get(ctx, desired.Name, metav1.GetOptions{})
-	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			return fmt.Errorf("get ConfigMap %q: %w", desired.Name, err)
+	desired = desired.DeepCopy()
+	return retry.OnError(retry.DefaultRetry, func(err error) bool {
+		return apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err)
+	}, func() error {
+		existing, err := configMaps.Get(ctx, desired.Name, metav1.GetOptions{})
+		if err != nil {
+			if !apierrors.IsNotFound(err) {
+				return fmt.Errorf("get ConfigMap %q: %w", desired.Name, err)
+			}
+			if _, err := configMaps.Create(ctx, desired, metav1.CreateOptions{}); err != nil {
+				return fmt.Errorf("create ConfigMap %q: %w", desired.Name, err)
+			}
+			return nil
 		}
-		if _, err := configMaps.Create(ctx, desired, metav1.CreateOptions{}); err != nil {
-			return fmt.Errorf("create ConfigMap %q: %w", desired.Name, err)
+		return updateConfigMap(ctx, configMaps, existing, desired)
+	})
+}
+
+func updateConfigMap(ctx context.Context, configMaps typedcorev1.ConfigMapInterface, existing, desired *corev1.ConfigMap) error {
+	updated := existing.DeepCopy()
+	changed := false
+
+	if len(desired.Data) > 0 && updated.Data == nil {
+		updated.Data = make(map[string]string, len(desired.Data))
+	}
+	for key, value := range desired.Data {
+		if current, ok := updated.Data[key]; !ok || current != value {
+			updated.Data[key] = value
+			changed = true
 		}
-		return nil
 	}
 
-	desired.ResourceVersion = existing.ResourceVersion
-	if _, err := configMaps.Update(ctx, desired, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("update ConfigMap %q: %w", desired.Name, err)
+	if updated.Labels == nil && len(desired.Labels) > 0 {
+		updated.Labels = make(map[string]string, len(desired.Labels))
+	}
+	for key, value := range desired.Labels {
+		if _, ok := updated.Labels[key]; !ok {
+			updated.Labels[key] = value
+			changed = true
+		}
+	}
+
+	if updated.Annotations == nil && len(desired.Annotations) > 0 {
+		updated.Annotations = make(map[string]string, len(desired.Annotations))
+	}
+	for key, value := range desired.Annotations {
+		if _, ok := updated.Annotations[key]; !ok {
+			updated.Annotations[key] = value
+			changed = true
+		}
+	}
+
+	if !changed {
+		return nil
+	}
+	if _, err := configMaps.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("update ConfigMap %q: %w", existing.Name, err)
 	}
 	return nil
 }
