@@ -156,7 +156,7 @@ func stringValues(value any) []string {
 	return values
 }
 
-func workflowPayload(t *testing.T, workflow *unstructured.Unstructured) string {
+func workflowEnv(t *testing.T, workflow *unstructured.Unstructured, name string) string {
 	t.Helper()
 	env, ok := workflowContainer(t, workflow)["env"].([]any)
 	if !ok {
@@ -167,17 +167,23 @@ func workflowPayload(t *testing.T, workflow *unstructured.Unstructured) string {
 		if !ok {
 			continue
 		}
-		if values["name"] == PayloadEnv {
+		if values["name"] == name {
 			value, _ := values["value"].(string)
-			decoded, err := base64.StdEncoding.DecodeString(value)
-			if err != nil {
-				t.Fatalf("decode payload %q: %v", value, err)
-			}
-			return string(decoded)
+			return value
 		}
 	}
-	t.Fatalf("workflow env has no %s: %v", PayloadEnv, env)
+	t.Fatalf("workflow env has no %s: %v", name, env)
 	return ""
+}
+
+func workflowPayload(t *testing.T, workflow *unstructured.Unstructured) string {
+	t.Helper()
+	value := workflowEnv(t, workflow, PayloadEnv)
+	decoded, err := base64.StdEncoding.DecodeString(value)
+	if err != nil {
+		t.Fatalf("decode payload %q: %v", value, err)
+	}
+	return string(decoded)
 }
 
 func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
@@ -212,9 +218,11 @@ func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
 	if len(command) != 2 || command[0] != "octoba" || command[1] != "publish-message" {
 		t.Errorf("container command = %v", container["command"])
 	}
-	args := stringValues(container["args"])
-	if len(args) != 1 || args[0] != "orders.created" {
-		t.Errorf("container args = %v", container["args"])
+	if got := workflowEnv(t, workflow, SubjectEnv); got != "orders.created" {
+		t.Errorf("workflow subject = %q, want orders.created", got)
+	}
+	if args := stringValues(container["args"]); len(args) != 0 {
+		t.Errorf("container args = %v, want none", container["args"])
 	}
 	wantImage := config.DefaultPublishImage()
 	wantReference := wantImage.Repository + ":" + wantImage.Tag
@@ -233,6 +241,27 @@ func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
 	ttl, found, err := unstructured.NestedInt64(workflow.Object, "spec", "ttlStrategy", "secondsAfterCompletion")
 	if err != nil || !found || ttl != 168*60*60 {
 		t.Errorf("ttl = %d, found %v, err %v", ttl, found, err)
+	}
+}
+
+func TestRunPassesLeadingDashSubjectThroughEnvironment(t *testing.T) {
+	cfg := testPublishConfig(publishTrigger("orders-created", "-orders.created"))
+	client, dynamicClient := newPublishClients(t, cfg)
+
+	err := Run(Args{Namespace: "orders", Subject: "-orders.created"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	workflows := createdWorkflows(t, dynamicClient)
+	if len(workflows) != 1 {
+		t.Fatalf("created workflows = %d, want 1", len(workflows))
+	}
+	if got := workflowEnv(t, workflows[0], SubjectEnv); got != "-orders.created" {
+		t.Errorf("workflow subject = %q, want -orders.created", got)
 	}
 }
 
