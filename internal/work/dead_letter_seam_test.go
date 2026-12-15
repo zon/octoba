@@ -306,6 +306,44 @@ func TestExecuteDeadLetterEnvelopeAndHeaders(t *testing.T) {
 	}
 }
 
+func TestExecuteDeadLetterStripsPropagatedDeadLetterHeaders(t *testing.T) {
+	publisher := &fakePublisher{}
+	plan := newDeadLetterPlan(1, 0)
+	plan.Source.Headers.Set(deadLetterBodyMissing, "true")
+	plan.Source.Headers.Set(deadLetterHeaderPrefix+"Spoofed", "value")
+	plan.Source.Headers.Set("octoba-lower", "value")
+
+	err := (&Executor{
+		Filesystem: newFakeFilesystem(),
+		Clock:      fakeClock{now: deadLetterNow},
+		Runner:     &fakeRunner{err: &CommandFailure{Code: 1}},
+		Publisher:  publisher,
+	}).Execute(context.Background(), plan)
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a command failure")
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("published %d dead letters, want 1", len(publisher.messages))
+	}
+
+	published := publisher.messages[0]
+	if len(published.Data) == 0 {
+		t.Fatal("body = empty, want the envelope body")
+	}
+	if got := published.Header.Get(deadLetterBodyMissing); got != "" {
+		t.Errorf("%s = %q, want the propagated header stripped", deadLetterBodyMissing, got)
+	}
+	for key := range published.Header {
+		lower := strings.ToLower(key)
+		if lower == strings.ToLower(deadLetterHeaderPrefix+"Spoofed") || lower == "octoba-lower" {
+			t.Errorf("propagated header %q = %q, want it stripped", key, published.Header[key])
+		}
+	}
+	if published.Header.Get("X-Trace") != "trace-1" {
+		t.Errorf("X-Trace = %q, want the source header propagated", published.Header.Get("X-Trace"))
+	}
+}
+
 func TestExecuteDeadLetterAfterOutputFailure(t *testing.T) {
 	publisher := &fakePublisher{}
 	plan := newDeadLetterPlan(1, 0)
