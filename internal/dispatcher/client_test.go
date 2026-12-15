@@ -11,6 +11,7 @@ import (
 
 	natsserver "github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/zon/octoba/internal/bootstrap"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -22,8 +23,8 @@ func TestGatewayLogsNATSDisconnectAndReconnect(t *testing.T) {
 
 	client, err := ConnectWhenReady(
 		context.Background(),
-		Settings{URL: server.ClientURL()},
-		&corev1.Secret{},
+		Settings{URL: server.ClientURL(), Auth: bootstrap.AuthBasic},
+		clientTestAuthSecret(),
 		logger.Printf,
 		fastClientReconnectOptions()...,
 	)
@@ -71,8 +72,8 @@ func TestGatewayClientReportsPermanentConnectionClose(t *testing.T) {
 
 	client, err := ConnectWhenReady(
 		context.Background(),
-		Settings{URL: server.ClientURL()},
-		&corev1.Secret{},
+		Settings{URL: server.ClientURL(), Auth: bootstrap.AuthBasic},
+		clientTestAuthSecret(),
 		logger.Printf,
 		fastClientReconnectOptions()...,
 	)
@@ -104,8 +105,8 @@ func TestGatewayClientReportsConnectionState(t *testing.T) {
 
 	client, err := ConnectWhenReady(
 		context.Background(),
-		Settings{URL: server.ClientURL()},
-		&corev1.Secret{},
+		Settings{URL: server.ClientURL(), Auth: bootstrap.AuthBasic},
+		clientTestAuthSecret(),
 		nil,
 		fastClientReconnectOptions()...,
 	)
@@ -164,8 +165,8 @@ func startClientAuthNATS(t *testing.T, port int) *natsserver.Server {
 		StoreDir:  t.TempDir(),
 		NoLog:     true,
 		NoSigs:    true,
-		Username:  "octoba",
-		Password:  "secret",
+		Username:  "other",
+		Password:  "other",
 	})
 	if err != nil {
 		t.Fatalf("create NATS server: %v", err)
@@ -177,6 +178,13 @@ func startClientAuthNATS(t *testing.T, port int) *natsserver.Server {
 	}
 	t.Cleanup(server.Shutdown)
 	return server
+}
+
+func clientTestAuthSecret() *corev1.Secret {
+	return &corev1.Secret{Data: map[string][]byte{
+		"username": []byte("octoba"),
+		"password": []byte("secret"),
+	}}
 }
 
 func fastClientReconnectOptions() []nats.Option {
