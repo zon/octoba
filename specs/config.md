@@ -393,7 +393,7 @@ A workflow `ttl` MUST be a duration. The effective TTL MUST be the workflow `ttl
 
 ### Requirement: Schedule Definition
 
-The `schedule` map MUST map each cron key to one workflow. The key MUST be a standard cron expression or an `@` descriptor that Argo accepts. Octoba SHALL interpret the cron in UTC. The key MUST NOT be empty.
+The `schedule` map MUST map each cron key to one workflow. The key MUST use the [Argo Workflows cron schedule](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/) syntax. Octoba SHALL use UTC unless a `TZ=` or `CRON_TZ=` prefix sets the timezone. The key MUST NOT be empty.
 
 A schedule workflow MUST NOT set `subjects`. It MUST NOT set `input`. It MUST NOT use input mapping in `prompt`, `command`, `args`, or an output `default`.
 
@@ -436,9 +436,16 @@ Two cron keys MAY name the same time and start separate workflows.
 
 #### Scenario: Invalid cron expression is rejected
 
-- GIVEN a `schedule` key that is not a cron expression or an accepted `@` descriptor
+- GIVEN a `schedule` key that Argo Workflows does not accept
 - WHEN the config is validated
 - THEN the command reports an error naming the cron key
+
+#### Scenario: Timezone prefix sets the schedule timezone
+
+- GIVEN a `schedule` key with a `TZ=` or `CRON_TZ=` prefix
+- WHEN the controller reconciles the config
+- THEN the CronWorkflow uses that timezone
+- AND its schedule omits the prefix
 
 #### Scenario: Schedule uses the top-level repos
 

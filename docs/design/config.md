@@ -133,7 +133,7 @@ A string is short form for `{uri: <string>}`.
 
 The repository goes into the work directory under its base name. The base name is the last part of the `uri` path without `.git`. For `github.com/zon/octoba`, the default `dir` is `octoba`.
 
-`dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`. Two repositories in one config file must not use the same directory.
+`dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`, and cannot have leading or trailing whitespace. Two repositories in one config file must not use the same directory, ignoring case.
 
 `branch` checks out that branch after the clone. Without it, the clone uses the default branch.
 
@@ -222,7 +222,7 @@ schedule:
     prompt: Summarize yesterday's orders
 ```
 
-The key is a standard cron expression or an `@` descriptor Argo accepts. Octoba interprets it in UTC. It must not be empty. A cron key holds one workflow.
+The key uses the [Argo Workflows cron schedule](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/) syntax. Octoba uses UTC unless a `TZ=` or `CRON_TZ=` prefix sets the timezone. It must not be empty. A cron key holds one workflow.
 
 The value is a workflow. A schedule must not set `subjects`. It has no source message, so it must not use input mapping in `prompt`, `command`, `args`, or an output `default`.
 

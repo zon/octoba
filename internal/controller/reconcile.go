@@ -135,8 +135,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	if err != nil {
 		return err
 	}
-	existing.CronWorkflows = append(existing.CronWorkflows, cronWorkflows...)
-	plan, err := BuildPlan(cfg, rendered, existing)
+	plan, err := BuildPlan(cfg, rendered, existing, cronWorkflows)
 	if err != nil {
 		return err
 	}
@@ -231,6 +230,7 @@ func BuildPlan(
 	cfg *apply.OctobaConfig,
 	rendered *Resources,
 	existing apply.ExistingResources,
+	cronWorkflows []*apply.CronWorkflow,
 ) (*Plan, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("build controller plan: config is nil")
@@ -240,7 +240,7 @@ func BuildPlan(
 		return nil, err
 	}
 
-	current := existingIndex(existing)
+	current := existingIndex(existing, cronWorkflows)
 	desiredKeys := make(map[resourceKey]struct{}, len(desired))
 	var upserts []Operation
 
@@ -328,8 +328,8 @@ func desiredResources(rendered *Resources) ([]apply.Resource, error) {
 	return resources, nil
 }
 
-func existingIndex(existing apply.ExistingResources) map[resourceKey]apply.Resource {
-	index := make(map[resourceKey]apply.Resource, len(existing.WorkflowTemplates)+len(existing.CronWorkflows)+len(existing.ConfigMaps))
+func existingIndex(existing apply.ExistingResources, cronWorkflows []*apply.CronWorkflow) map[resourceKey]apply.Resource {
+	index := make(map[resourceKey]apply.Resource, len(existing.WorkflowTemplates)+len(cronWorkflows)+len(existing.ConfigMaps))
 	for _, template := range existing.WorkflowTemplates {
 		if template == nil {
 			continue
@@ -345,7 +345,7 @@ func existingIndex(existing apply.ExistingResources) map[resourceKey]apply.Resou
 		}
 		index[keyFor(resource)] = resource
 	}
-	for _, cronWorkflow := range existing.CronWorkflows {
+	for _, cronWorkflow := range cronWorkflows {
 		if cronWorkflow == nil {
 			continue
 		}

@@ -173,6 +173,8 @@ func TestLoadResolvesWorkflowTTL(t *testing.T) {
 		{name: "defaults to the cluster ttl", clusterTTL: 48 * time.Hour, want: 48 * time.Hour},
 		{name: "defaults to the default cluster ttl", want: DefaultWorkflowTTL},
 		{name: "invalid duration", ttl: "ttl: soon\n", wantError: true},
+		{name: "zero duration", ttl: "ttl: 0s\n", wantError: true},
+		{name: "negative duration", ttl: "ttl: -1h\n", wantError: true},
 	}
 
 	for _, tt := range tests {

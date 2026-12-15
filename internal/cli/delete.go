@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/zon/octoba/internal/apply"
@@ -98,6 +99,18 @@ func runDelete(
 	identity, err := repository.Resolve(root, options.Repo)
 	if err != nil {
 		return err
+	}
+	if options.Config != "" {
+		found := false
+		for _, cfg := range set.Configs {
+			if cfg != nil && cfg.Name == options.Config {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return fmt.Errorf("delete: config %q not found", options.Config)
+		}
 	}
 
 	return apply.DeleteOctobaConfig(

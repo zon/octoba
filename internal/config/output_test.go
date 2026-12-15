@@ -122,6 +122,61 @@ triggers:
 	}
 }
 
+func TestLoadRejectsInvalidOutputSubject(t *testing.T) {
+	tests := []struct {
+		name      string
+		output    string
+		wantField string
+	}{
+		{
+			name:      "single token wildcard",
+			output:    `      - review.*`,
+			wantField: "triggers.orders.created.out[0]",
+		},
+		{
+			name:      "rest wildcard",
+			output:    `      - review.>`,
+			wantField: "triggers.orders.created.out[0]",
+		},
+		{
+			name:      "partial wildcard",
+			output:    `      - subject: review*`,
+			wantField: "triggers.orders.created.out[0].subject",
+		},
+		{
+			name:      "empty token",
+			output:    `      - review..x`,
+			wantField: "triggers.orders.created.out[0]",
+		},
+		{
+			name:      "whitespace",
+			output:    `      - subject: review x`,
+			wantField: "triggers.orders.created.out[0].subject",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := t.TempDir()
+			writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+triggers:
+  orders.created:
+    command: [run]
+    out:
+`+tt.output+"\n")
+
+			_, err := Load(root)
+			configErr := requireConfigError(t, err)
+			if configErr.File != ".octoba/config.yaml" {
+				t.Errorf("error file = %q, want %q", configErr.File, ".octoba/config.yaml")
+			}
+			if configErr.Field != tt.wantField {
+				t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsDuplicateOutputs(t *testing.T) {
 	tests := []struct {
 		name       string

@@ -216,6 +216,58 @@ func TestRenderResourcesBuildsScheduleResources(t *testing.T) {
 	}
 }
 
+func TestRenderResourcesUsesScheduleTimezone(t *testing.T) {
+	tests := []struct {
+		name     string
+		cron     string
+		schedule string
+		timezone string
+	}{
+		{
+			name:     "TZ prefix",
+			cron:     "TZ=America/New_York 0 9 * * *",
+			schedule: "0 9 * * *",
+			timezone: "America/New_York",
+		},
+		{
+			name:     "CRON_TZ prefix",
+			cron:     "CRON_TZ=Asia/Tokyo 0 9 * * *",
+			schedule: "0 9 * * *",
+			timezone: "Asia/Tokyo",
+		},
+		{
+			name:     "UTC default",
+			cron:     "0 9 * * *",
+			schedule: "0 9 * * *",
+			timezone: "UTC",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Spec.Triggers = nil
+			cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+				Name:    "weekday-report",
+				Cron:    tt.cron,
+				Command: []string{"run"},
+			}}
+
+			rendered, err := RenderResources(cfg, testCluster())
+			if err != nil {
+				t.Fatalf("RenderResources() error = %v", err)
+			}
+			cronWorkflow := rendered.CronWorkflows[0]
+			if !equalStrings(cronWorkflow.Spec.Schedules, []string{tt.schedule}) {
+				t.Errorf("CronWorkflow schedules = %v, want %v", cronWorkflow.Spec.Schedules, tt.schedule)
+			}
+			if cronWorkflow.Spec.Timezone != tt.timezone {
+				t.Errorf("CronWorkflow timezone = %q, want %q", cronWorkflow.Spec.Timezone, tt.timezone)
+			}
+		})
+	}
+}
+
 func TestRenderResourcesBuildsScheduleWithoutTriggers(t *testing.T) {
 	cfg := testConfig()
 	cfg.Spec.Triggers = nil

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -100,6 +101,21 @@ func TestApplyFlags(t *testing.T) {
 				t.Errorf("options() = %+v, want %+v", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestApplyRunStopsWhenContextIsCanceled(t *testing.T) {
+	root := t.TempDir()
+	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nimage:\n  repository: ghcr.io/zon/work\ntriggers:\n  orders.created:\n    command: [run]\n")
+	t.Chdir(root)
+	setCLIKubeconfig(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := (&ApplyCmd{}).run(ctx, &App{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("run() error = %v, want context.Canceled", err)
 	}
 }
 

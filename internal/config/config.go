@@ -417,7 +417,7 @@ func workflowTTLValue(value string, clusterTTL time.Duration) (time.Duration, er
 	}
 
 	ttl, err := time.ParseDuration(value)
-	if err != nil {
+	if err != nil || ttl <= 0 {
 		return 0, fmt.Errorf("invalid duration %q", value)
 	}
 	return ttl, nil

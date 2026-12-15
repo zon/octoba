@@ -3,7 +3,10 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/zon/octoba/internal/bootstrap"
@@ -23,6 +26,12 @@ type BootstrapCmd struct {
 }
 
 func (c *BootstrapCmd) Run(app *App) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return c.run(ctx, app)
+}
+
+func (c *BootstrapCmd) run(ctx context.Context, app *App) error {
 	options, err := c.options(app.Context)
 	if err != nil {
 		return err
@@ -32,7 +41,7 @@ func (c *BootstrapCmd) Run(app *App) error {
 	if err != nil {
 		return err
 	}
-	return bootstrapCluster(context.Background(), client, options)
+	return bootstrapCluster(ctx, client, options)
 }
 
 func bootstrapCluster(ctx context.Context, client kubernetes.Interface, options bootstrapOptions) error {

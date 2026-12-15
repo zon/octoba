@@ -12,6 +12,7 @@ func TestRepoSSHURL(t *testing.T) {
 		{uri: "https://gitlab.com/group/project.git", want: "git@gitlab.com:group/project.git"},
 		{uri: "ssh://git@github.com/zon/other", want: "git@github.com:zon/other"},
 		{uri: "git@github.com:zon/other.git", want: "git@github.com:zon/other.git"},
+		{uri: "git@[::1]:zon/other", want: "git@[::1]:zon/other"},
 	}
 
 	for _, tt := range tests {
@@ -72,6 +73,8 @@ func TestRepoHostPath(t *testing.T) {
 		{uri: "https://github.com/zon/octoba.git", wantHost: "github.com", wantPath: "zon/octoba.git"},
 		{uri: "https://github.example.com/zon/octoba", wantHost: "github.example.com", wantPath: "zon/octoba"},
 		{uri: "ssh://git@github.com/zon/octoba", wantHost: "github.com", wantPath: "zon/octoba"},
+		{uri: "git@[::1]:zon/octoba", wantHost: "[::1]", wantPath: "zon/octoba"},
+		{uri: "host/org/repo@v1:x", wantHost: "host", wantPath: "org/repo@v1:x"},
 	}
 
 	for _, tt := range tests {

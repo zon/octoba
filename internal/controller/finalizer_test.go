@@ -38,12 +38,14 @@ func TestReconcileFinalizesWithoutChangingGeneratedResources(t *testing.T) {
 	cfg.Finalizers = []string{Finalizer}
 	cfg.Status.Consumer = ConsumerName(cfg)
 
-	store := &memoryStore{existing: apply.ExistingResources{
-		WorkflowTemplates: []*apply.WorkflowTemplate{testOwnedTemplate(cfg, "orders-created", "image")},
-		CronWorkflows: []*apply.CronWorkflow{
+	store := &memoryStore{
+		existing: apply.ExistingResources{
+			WorkflowTemplates: []*apply.WorkflowTemplate{testOwnedTemplate(cfg, "orders-created", "image")},
+		},
+		cronWorkflows: []*apply.CronWorkflow{
 			testOwnedCronWorkflow(cfg, "weekday-report", "0 9 * * 1-5"),
 		},
-	}}
+	}
 	consumers := newFakeConsumerClient()
 	consumers.consumers[ConsumerName(cfg)] = &nats.ConsumerInfo{Name: ConsumerName(cfg)}
 	finalizers := &fakeFinalizerStore{}
