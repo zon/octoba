@@ -1412,6 +1412,29 @@ func TestControllerReconcileWritesMissingSecretStatus(t *testing.T) {
 	}
 }
 
+func TestControllerEnqueueStopsWhenContextIsDone(t *testing.T) {
+	cfg := testConfig()
+	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cfg)
+	if err != nil {
+		t.Fatalf("encode OctobaConfig: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	events := make(chan configEvent)
+	controller := &Controller{}
+	done := make(chan struct{})
+	go func() {
+		controller.enqueue(ctx, events, &unstructured.Unstructured{Object: object}, false)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("enqueue() did not stop after its context was cancelled")
+	}
+}
+
 func testClusterConfigMap(t *testing.T) *corev1.ConfigMap {
 	t.Helper()
 	return testClusterConfigMapFor(t, "orders")

@@ -105,7 +105,12 @@ func (c *Controller) watchConfigMaps(ctx context.Context, events chan<- *corev1.
 	}
 
 	factory.Start(ctx.Done())
-	factory.WaitForCacheSync(ctx.Done())
+	if !cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("sync ConfigMap informer in namespace %q", c.Namespace)
+	}
 	return nil
 }
 

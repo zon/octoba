@@ -116,26 +116,34 @@ func (c *Controller) Run(ctx context.Context) error {
 	events := make(chan configEvent, 128)
 	configMapEvents := make(chan *corev1.ConfigMap, 16)
 
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+
 	factory := dynamicinformer.NewDynamicSharedInformerFactory(c.Dynamic, c.resyncPeriod())
 	informer := factory.ForResource(octobaConfigResource).Informer()
 	_, err = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(object interface{}) {
-			c.enqueue(events, object, false)
+			c.enqueue(runCtx, events, object, false)
 		},
 		UpdateFunc: func(_, object interface{}) {
-			c.enqueue(events, object, false)
+			c.enqueue(runCtx, events, object, false)
 		},
 		DeleteFunc: func(object interface{}) {
-			c.enqueue(events, object, true)
+			c.enqueue(runCtx, events, object, true)
 		},
 	})
 	if err != nil {
 		return fmt.Errorf("watch OctobaConfig resources: %w", err)
 	}
 
-	factory.Start(ctx.Done())
-	factory.WaitForCacheSync(ctx.Done())
-	if err := c.watchConfigMaps(ctx, configMapEvents); err != nil {
+	factory.Start(runCtx.Done())
+	if !cache.WaitForCacheSync(runCtx.Done(), informer.HasSynced) {
+		if err := runCtx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("sync OctobaConfig informer")
+	}
+	if err := c.watchConfigMaps(runCtx, configMapEvents); err != nil {
 		return err
 	}
 
@@ -458,7 +466,12 @@ func (c *Controller) listConfigs(ctx context.Context, namespaces []string) ([]*a
 	return configs, errors.Join(failures...)
 }
 
-func (c *Controller) enqueue(events chan<- configEvent, object interface{}, deleted bool) {
+func (c *Controller) enqueue(
+	ctx context.Context,
+	events chan<- configEvent,
+	object interface{},
+	deleted bool,
+) {
 	if tombstone, ok := object.(cache.DeletedFinalStateUnknown); ok {
 		object = tombstone.Obj
 	}
@@ -471,7 +484,10 @@ func (c *Controller) enqueue(events chan<- configEvent, object interface{}, dele
 		c.logf("controller: read OctobaConfig: %v", err)
 		return
 	}
-	events <- configEvent{config: cfg, deleted: deleted}
+	select {
+	case events <- configEvent{config: cfg, deleted: deleted}:
+	case <-ctx.Done():
+	}
 }
 
 func (c *Controller) logf(format string, values ...interface{}) {
