@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -92,7 +93,7 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 	}
 
 	event := strings.ToLower(request.Header.Get("X-GitHub-Event"))
-	if event == "" || !matchesEvent(repo.Events, event) {
+	if event == "" || validateEvent(event) != nil || !matchesEvent(repo.Events, event) {
 		response.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -206,13 +207,20 @@ func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader h
 	if h.publisher == nil {
 		return errors.New("publish webhook: publisher is nil")
 	}
+	if err := validateEvent(event); err != nil {
+		return fmt.Errorf("publish webhook: %w", err)
+	}
+
+	_, path, found := strings.Cut(repo.URI, "/")
+	if !found || path == "" {
+		return errors.New("publish webhook: repo URI has no path")
+	}
 
 	headers := forwardHeaders(requestHeader)
 	if delivery := requestHeader.Get("X-GitHub-Delivery"); delivery != "" {
 		headers.Set(nats.MsgIdHdr, delivery)
 	}
 
-	_, path, _ := strings.Cut(repo.URI, "/")
 	message := &nats.Msg{
 		Subject: "github." + path + "." + event,
 		Header:  headers,
