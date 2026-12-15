@@ -15,6 +15,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func TestStreamSubjects(t *testing.T) {
@@ -79,6 +80,170 @@ func TestStreamLeaseName(t *testing.T) {
 	if first == second {
 		t.Errorf("two streams produced the same Lease name %q", first)
 	}
+}
+
+func TestStreamLeaseOptionsDefaultHolderIsUnique(t *testing.T) {
+	first := (StreamLeaseOptions{}).withDefaults()
+	second := (StreamLeaseOptions{}).withDefaults()
+
+	if first.Holder == "" {
+		t.Fatal("default holder is empty")
+	}
+	if first.Holder == "octoba" {
+		t.Errorf("default holder = %q, want a unique identity", first.Holder)
+	}
+	if first.Holder == second.Holder {
+		t.Errorf("two default holders are both %q, want unique identities", first.Holder)
+	}
+}
+
+func TestStreamLeaseAvailableRequiresExpiryForSameHolder(t *testing.T) {
+	holder := "apply-test"
+	seconds := int32(1)
+	now := time.Now()
+	renewed := metav1.NewMicroTime(now)
+	lease := &coordv1.Lease{
+		Spec: coordv1.LeaseSpec{
+			HolderIdentity:       &holder,
+			LeaseDurationSeconds: &seconds,
+			RenewTime:            &renewed,
+		},
+	}
+
+	if streamLeaseAvailable(lease, holder, now) {
+		t.Error("streamLeaseAvailable() = true for an unexpired Lease held by the same holder, want false")
+	}
+	if !streamLeaseAvailable(lease, holder, now.Add(2*time.Second)) {
+		t.Error("streamLeaseAvailable() = false for an expired Lease held by the same holder, want true")
+	}
+}
+
+func TestAcquireStreamLeaseRenewsExpiredLeaseWithSameHolder(t *testing.T) {
+	namespace := "octoba"
+	leaseName := StreamLeaseName("orders")
+	client := fake.NewSimpleClientset()
+	leases := client.CoordinationV1().Leases(namespace)
+	holder := "apply-test"
+	seconds := int32(1)
+	expired := metav1.NewMicroTime(time.Now().Add(-time.Minute))
+	transitions := int32(2)
+	_, err := leases.Create(context.Background(), &coordv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: leaseName, Namespace: namespace},
+		Spec: coordv1.LeaseSpec{
+			HolderIdentity:       &holder,
+			LeaseDurationSeconds: &seconds,
+			AcquireTime:          &expired,
+			RenewTime:            &expired,
+			LeaseTransitions:     &transitions,
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("create expired Lease: %v", err)
+	}
+
+	lease, err := AcquireStreamLease(
+		context.Background(),
+		leases,
+		namespace,
+		leaseName,
+		StreamLeaseOptions{Holder: holder, Duration: time.Minute, Wait: time.Second, PollInterval: time.Millisecond},
+	)
+	if err != nil {
+		t.Fatalf("AcquireStreamLease() error = %v", err)
+	}
+	if lease.Spec.LeaseTransitions == nil || *lease.Spec.LeaseTransitions != 3 {
+		t.Errorf("lease transitions = %v, want 3", lease.Spec.LeaseTransitions)
+	}
+	if lease.Spec.AcquireTime == nil || !lease.Spec.AcquireTime.Time.After(expired.Time) {
+		t.Errorf("lease acquire time = %v, want after %v", lease.Spec.AcquireTime, expired)
+	}
+}
+
+func TestReleaseStreamLeaseDeletesWithUIDPrecondition(t *testing.T) {
+	namespace := "octoba"
+	leaseName := StreamLeaseName("orders")
+	client := fake.NewSimpleClientset()
+	leases := client.CoordinationV1().Leases(namespace)
+	holder := "apply-test"
+	seconds := int32(60)
+	now := metav1.NewMicroTime(time.Now())
+	created, err := leases.Create(context.Background(), &coordv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: leaseName, Namespace: namespace, UID: "lease-uid"},
+		Spec: coordv1.LeaseSpec{
+			HolderIdentity:       &holder,
+			LeaseDurationSeconds: &seconds,
+			AcquireTime:          &now,
+			RenewTime:            &now,
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("create Lease: %v", err)
+	}
+
+	if err := ReleaseStreamLease(context.Background(), leases, created); err != nil {
+		t.Fatalf("ReleaseStreamLease() error = %v", err)
+	}
+	assertLeaseReleased(t, leases, leaseName)
+
+	var deleteAction k8stesting.DeleteAction
+	for _, action := range client.Actions() {
+		if action.GetVerb() == "delete" {
+			deleteAction, _ = action.(k8stesting.DeleteAction)
+		}
+	}
+	if deleteAction == nil {
+		t.Fatal("ReleaseStreamLease() did not delete the Lease")
+	}
+	preconditions := deleteAction.GetDeleteOptions().Preconditions
+	if preconditions == nil || preconditions.UID == nil || *preconditions.UID != created.UID {
+		t.Errorf("delete preconditions = %v, want UID %q", preconditions, created.UID)
+	}
+}
+
+func TestReleaseStreamLeaseRejectsRecreatedLease(t *testing.T) {
+	namespace := "octoba"
+	leaseName := StreamLeaseName("orders")
+	client := fake.NewSimpleClientset()
+	leases := client.CoordinationV1().Leases(namespace)
+	holder := "apply-test"
+	seconds := int32(60)
+	now := metav1.NewMicroTime(time.Now())
+	_, err := leases.Create(context.Background(), &coordv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: leaseName, Namespace: namespace, UID: "old-uid"},
+		Spec: coordv1.LeaseSpec{
+			HolderIdentity:       &holder,
+			LeaseDurationSeconds: &seconds,
+			AcquireTime:          &now,
+			RenewTime:            &now,
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("create Lease: %v", err)
+	}
+	oldLease, err := leases.Get(context.Background(), leaseName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get Lease: %v", err)
+	}
+	if err := leases.Delete(context.Background(), leaseName, metav1.DeleteOptions{}); err != nil {
+		t.Fatalf("delete old Lease: %v", err)
+	}
+	_, err = leases.Create(context.Background(), &coordv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: leaseName, Namespace: namespace, UID: "new-uid"},
+		Spec: coordv1.LeaseSpec{
+			HolderIdentity:       &holder,
+			LeaseDurationSeconds: &seconds,
+			AcquireTime:          &now,
+			RenewTime:            &now,
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatalf("create replacement Lease: %v", err)
+	}
+
+	if err := ReleaseStreamLease(context.Background(), leases, oldLease); err == nil {
+		t.Fatal("ReleaseStreamLease() error = nil, want a recreated Lease error")
+	}
+	assertLeaseHeld(t, leases, leaseName, holder)
 }
 
 func TestAddStreamSubjects(t *testing.T) {
