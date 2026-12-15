@@ -29,6 +29,23 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
+func TestControllerEnqueueSendsEvent(t *testing.T) {
+	cfg := testConfig()
+	events := make(chan configEvent, 1)
+	controller := &Controller{}
+
+	controller.enqueue(context.Background(), events, storedConfig(t, cfg), true)
+
+	select {
+	case event := <-events:
+		if event.config.Name != cfg.Name || !event.deleted {
+			t.Errorf("event = %+v, want deleted %q", event, cfg.Name)
+		}
+	default:
+		t.Fatal("enqueue() did not send an event")
+	}
+}
+
 func TestControllerReconcileListsAndReconcilesConfigs(t *testing.T) {
 	cfg := testConfig()
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cfg)
@@ -921,6 +938,44 @@ func TestControllerRunExitsWhenNATSConnectionCloses(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run() did not stop after the NATS connection closed")
+	}
+}
+
+func TestConnectionNotifierSerializesNotifications(t *testing.T) {
+	events := make(chan connectionEvent, 2)
+	notifier := newConnectionNotifier(events, func() bool { return true })
+	notifier.mu.Lock()
+
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		close(started)
+		notifier.notify()
+		close(done)
+	}()
+	<-started
+
+	select {
+	case <-done:
+		notifier.mu.Unlock()
+		t.Fatal("notify returned without the lock")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	notifier.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("notify did not return after the lock was released")
+	}
+
+	select {
+	case event := <-events:
+		if !event.connected {
+			t.Fatalf("connection event connected = %t, want true", event.connected)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("notify did not send a connection event")
 	}
 }
 

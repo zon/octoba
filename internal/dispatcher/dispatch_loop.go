@@ -3,22 +3,29 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"reflect"
 
 	"github.com/nats-io/nats.go"
 	corev1 "k8s.io/api/core/v1"
 )
 
+type runningDispatch struct {
+	cancel context.CancelFunc
+	config Config
+	done   chan struct{}
+}
+
 func (r *Reconciler) restartDispatch(ctx context.Context, configMaps []*corev1.ConfigMap) {
-	r.stopDispatch()
+	r.dispatchLifecycleMu.Lock()
+	defer r.dispatchLifecycleMu.Unlock()
 
 	stream, ok := r.Stream.(MessageStream)
 	if !ok || r.Workflows == nil {
+		r.stopDispatchLocked()
 		return
 	}
 
-	r.dispatchMu.Lock()
-	defer r.dispatchMu.Unlock()
-	r.dispatchCancels = make(map[string]context.CancelFunc, len(configMaps))
+	desired := make(map[string]Config, len(configMaps))
 	for _, configMap := range configMaps {
 		config, err := readConfig(configMap)
 		if err != nil {
@@ -28,24 +35,77 @@ func (r *Reconciler) restartDispatch(ctx context.Context, configMaps []*corev1.C
 		if err != nil {
 			continue
 		}
+		desired[consumer] = config
+	}
+
+	r.dispatchMu.Lock()
+	if r.dispatchLoops == nil {
+		r.dispatchLoops = make(map[string]*runningDispatch, len(desired))
+	}
+	var stopping []*runningDispatch
+	for consumer, running := range r.dispatchLoops {
+		config, wanted := desired[consumer]
+		if wanted && reflect.DeepEqual(running.config, config) {
+			continue
+		}
+		delete(r.dispatchLoops, consumer)
+		stopping = append(stopping, running)
+	}
+	r.dispatchMu.Unlock()
+
+	stopDispatchLoops(stopping)
+
+	r.dispatchMu.Lock()
+	defer r.dispatchMu.Unlock()
+	for consumer, config := range desired {
+		if _, running := r.dispatchLoops[consumer]; running {
+			continue
+		}
 		loopCtx, cancel := context.WithCancel(ctx)
-		r.dispatchCancels[consumer] = cancel
-		r.dispatchLoops.Add(1)
+		entry := &runningDispatch{cancel: cancel, config: config, done: make(chan struct{})}
+		r.dispatchLoops[consumer] = entry
 		go func() {
-			defer r.dispatchLoops.Done()
+			defer close(entry.done)
+			defer entry.cancel()
+			defer r.clearDispatch(consumer, entry)
 			r.dispatchLoop(loopCtx, stream, consumer, config)
 		}()
 	}
 }
 
-func (r *Reconciler) stopDispatch() {
+func (r *Reconciler) clearDispatch(consumer string, entry *runningDispatch) {
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
-	for _, cancel := range r.dispatchCancels {
-		cancel()
+	if r.dispatchLoops[consumer] == entry {
+		delete(r.dispatchLoops, consumer)
 	}
-	r.dispatchCancels = nil
-	r.dispatchLoops.Wait()
+}
+
+func (r *Reconciler) stopDispatch() {
+	r.dispatchLifecycleMu.Lock()
+	defer r.dispatchLifecycleMu.Unlock()
+	r.stopDispatchLocked()
+}
+
+func (r *Reconciler) stopDispatchLocked() {
+	r.dispatchMu.Lock()
+	stopping := make([]*runningDispatch, 0, len(r.dispatchLoops))
+	for _, running := range r.dispatchLoops {
+		stopping = append(stopping, running)
+	}
+	r.dispatchLoops = nil
+	r.dispatchMu.Unlock()
+
+	stopDispatchLoops(stopping)
+}
+
+func stopDispatchLoops(stopping []*runningDispatch) {
+	for _, running := range stopping {
+		running.cancel()
+	}
+	for _, running := range stopping {
+		<-running.done
+	}
 }
 
 func (r *Reconciler) dispatchLoop(

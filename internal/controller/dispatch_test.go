@@ -1556,6 +1556,168 @@ func TestDispatchServiceStopsAfterConsumerDeletionAndRestartsWhenRecreated(t *te
 	}
 }
 
+func TestDispatchServiceStopsOnPermanentFetchErrors(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+	}{
+		{name: "consumer not found", err: nats.ErrConsumerNotFound},
+		{name: "consumer deleted", err: nats.ErrConsumerDeleted},
+		{name: "bad subscription", err: nats.ErrBadSubscription},
+		{name: "subscription closed", err: nats.ErrSubscriptionClosed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := testConfig()
+			consumer := ConsumerName(cfg)
+			cfg.Status.Consumer = consumer
+			cfg.Status.Patterns = subjects.Sequences{
+				"orders-created": {"orders.created": 10},
+				"orders-manual":  {"orders.manual": 10},
+			}
+			stream := newLifecycleMessageStream()
+			service := &DispatchService{
+				Messages:   stream,
+				StreamName: "octoba",
+				Workflows:  newRecordingWorkflowCreator(),
+				Attempts:   5,
+				Timeout:    time.Hour,
+			}
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			service.Sync(ctx, cfg)
+			defer service.StopAll()
+			loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
+			waitForLifecycleSubscriptions(t, stream, 1)
+
+			stream.fail(consumer, test.err)
+			waitForDispatchLoopDone(t, loop)
+			waitForDispatchLoopCount(t, service, 0)
+		})
+	}
+}
+
+func TestDispatchServiceRetriesTransientFetchErrors(t *testing.T) {
+	cfg := testConfig()
+	consumer := ConsumerName(cfg)
+	cfg.Status.Consumer = consumer
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	stream := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:        stream,
+		StreamName:      "octoba",
+		Workflows:       newRecordingWorkflowCreator(),
+		Attempts:        5,
+		Timeout:         time.Hour,
+		FetchRetryDelay: time.Millisecond,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	defer service.StopAll()
+	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForLifecycleSubscriptions(t, stream, 1)
+	subscription := stream.subscription(consumer)
+	if subscription == nil {
+		t.Fatal("consumer was not subscribed")
+	}
+
+	transient := []error{nats.ErrNoResponders, nats.ErrConnectionClosed, nats.ErrConsumerLeadershipChanged}
+	callsBefore := subscription.fetchCallCount()
+	for _, err := range transient {
+		subscription.failNext(err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for subscription.fetchErrorCount() < len(transient) {
+		if time.Now().After(deadline) {
+			t.Fatalf("transient fetch errors = %d, want %d", subscription.fetchErrorCount(), len(transient))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	for subscription.fetchCallCount() <= callsBefore+len(transient) {
+		if time.Now().After(deadline) {
+			t.Fatal("dispatch loop did not fetch again after transient errors")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case <-loop.done:
+		t.Fatal("dispatch loop stopped after transient fetch errors")
+	default:
+	}
+	waitForDispatchLoopCount(t, service, 1)
+}
+
+func TestDispatchServiceStopsDuringFetchRetryBackoffWhenCanceled(t *testing.T) {
+	cfg := testConfig()
+	consumer := ConsumerName(cfg)
+	cfg.Status.Consumer = consumer
+	cfg.Status.Patterns = subjects.Sequences{
+		"orders-created": {"orders.created": 10},
+		"orders-manual":  {"orders.manual": 10},
+	}
+	stream := newLifecycleMessageStream()
+	service := &DispatchService{
+		Messages:        stream,
+		StreamName:      "octoba",
+		Workflows:       newRecordingWorkflowCreator(),
+		Attempts:        5,
+		Timeout:         time.Hour,
+		FetchRetryDelay: time.Hour,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	service.Sync(ctx, cfg)
+	defer service.StopAll()
+	loop := waitForDispatchLoop(t, service, dispatchKey(cfg))
+	waitForLifecycleSubscriptions(t, stream, 1)
+	subscription := stream.subscription(consumer)
+	if subscription == nil {
+		t.Fatal("consumer was not subscribed")
+	}
+
+	subscription.failNext(nats.ErrNoResponders)
+	deadline := time.Now().Add(5 * time.Second)
+	for subscription.fetchErrorCount() < 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("fetch error was not returned")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+
+	select {
+	case <-loop.done:
+	case <-time.After(time.Second):
+		t.Fatal("dispatch loop did not stop during fetch retry backoff after cancellation")
+	}
+	waitForDispatchLoopCount(t, service, 0)
+}
+
+func TestFetchRetryDelayIsBounded(t *testing.T) {
+	service := &DispatchService{}
+	if got := service.fetchRetryDelay(); got != defaultFetchRetryDelay {
+		t.Errorf("default fetch retry delay = %s, want %s", got, defaultFetchRetryDelay)
+	}
+	if got := (&DispatchService{FetchRetryDelay: time.Hour}).fetchRetryDelay(); got != maxFetchRetryDelay {
+		t.Errorf("clamped fetch retry delay = %s, want %s", got, maxFetchRetryDelay)
+	}
+	delay := defaultFetchRetryDelay
+	for step := 0; step < 20; step++ {
+		delay = nextFetchRetryDelay(delay)
+		if delay <= 0 || delay > maxFetchRetryDelay {
+			t.Fatalf("next fetch retry delay = %s, want at most %s", delay, maxFetchRetryDelay)
+		}
+	}
+}
+
 func TestDispatchServiceStopsWhenConfigIsDeleted(t *testing.T) {
 	cfg := testConfig()
 	consumer := ConsumerName(cfg)
@@ -2172,11 +2334,22 @@ type lifecycleSubscription struct {
 	unsubscribeGate        <-chan struct{}
 	mu                     sync.Mutex
 	fetchErr               error
+	fetchErrs              []error
+	fetchCalls             int
+	fetchErrors            int
 	unsubscribed           bool
 }
 
 func (s *lifecycleSubscription) Fetch(int, ...nats.PullOpt) ([]*nats.Msg, error) {
 	s.mu.Lock()
+	s.fetchCalls++
+	if len(s.fetchErrs) > 0 {
+		err := s.fetchErrs[0]
+		s.fetchErrs = s.fetchErrs[1:]
+		s.fetchErrors++
+		s.mu.Unlock()
+		return nil, err
+	}
 	err := s.fetchErr
 	s.mu.Unlock()
 	if err != nil {
@@ -2197,6 +2370,24 @@ func (s *lifecycleSubscription) Fetch(int, ...nats.PullOpt) ([]*nats.Msg, error)
 	case <-time.After(s.fetchTimeout):
 		return nil, nats.ErrTimeout
 	}
+}
+
+func (s *lifecycleSubscription) failNext(err error) {
+	s.mu.Lock()
+	s.fetchErrs = append(s.fetchErrs, err)
+	s.mu.Unlock()
+}
+
+func (s *lifecycleSubscription) fetchCallCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fetchCalls
+}
+
+func (s *lifecycleSubscription) fetchErrorCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.fetchErrors
 }
 
 func (s *lifecycleSubscription) Unsubscribe() error {

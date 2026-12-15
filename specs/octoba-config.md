@@ -161,6 +161,7 @@ It SHALL:
 The controller SHALL reject a resource when:
 
 * It holds neither a trigger nor a schedule
+* A trigger or schedule name is not a valid Kubernetes name
 * A trigger or schedule name is not unique across both lists
 * A trigger name exceeds 63 characters or a schedule name exceeds 52 characters after normalization
 * A schedule holds `subjects` or `input`, or uses input mapping
@@ -184,6 +185,13 @@ A rejected resource SHALL set `Ready=False` with a reason and leave the last goo
 - GIVEN a schedule name longer than 52 characters
 - WHEN the controller reconciles it
 - THEN it sets `Ready=False` with `reason: Invalid`
+
+#### Scenario: Invalid workflow name
+
+- GIVEN a trigger or schedule name that is not a valid Kubernetes name
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+- AND it creates no WorkflowTemplate, work ConfigMap, or CronWorkflow
 
 #### Scenario: Invalid schema document
 
@@ -269,6 +277,13 @@ The controller SHALL be the only component that updates the stream and manages c
 - THEN it sets `Ready=False` with `reason: MissingSecret`
 - AND it creates no WorkflowTemplate, work ConfigMap, or CronWorkflow
 
+#### Scenario: Transient failure is retried
+
+- GIVEN a config and a Kubernetes or internal failure during reconciliation
+- WHEN the controller reconciles
+- THEN it sets `Ready=False` with `reason: Error`
+- AND it retries on the next event or resync
+
 #### Scenario: Name conflict is reported
 
 - GIVEN a generated WorkflowTemplate, work ConfigMap, or CronWorkflow name owned by another resource
@@ -280,7 +295,7 @@ The controller SHALL be the only component that updates the stream and manages c
 
 - GIVEN a schedule whose CronWorkflow the API rejects
 - WHEN the controller reconciles
-- THEN it sets `Ready=False` with `reason: Invalid`
+- THEN it sets `Ready=False` with `reason: Error`
 - AND it retries on the next event or resync
 
 #### Scenario: Stream rejects a subject
@@ -321,6 +336,7 @@ The `Ready` condition SHALL carry a reason and a message. The reasons SHALL be:
 
 * `Reconciled`
 * `Invalid`
+* `Error`
 * `MissingSecret`
 * `StreamRejectedSubject`
 * `StreamEpochChanged`

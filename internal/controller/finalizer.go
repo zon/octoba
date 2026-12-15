@@ -58,6 +58,9 @@ func (r *Reconciler) ensureFinalizer(ctx context.Context, cfg *apply.OctobaConfi
 }
 
 func (r *Reconciler) finalize(ctx context.Context, cfg *apply.OctobaConfig) error {
+	if !apply.HasFinalizer(cfg, Finalizer) {
+		return nil
+	}
 	stream := ""
 	if r.Cluster != nil {
 		stream = r.Cluster.NATS.Stream

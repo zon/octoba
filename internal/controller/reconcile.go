@@ -7,6 +7,8 @@ import (
 	"sort"
 
 	"github.com/zon/octoba/internal/apply"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/dynamic"
 	typedcoordv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 )
@@ -115,16 +117,15 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	if err := validateSecrets(ctx, cfg, r.Secrets); err != nil {
 		return err
 	}
-	stream, err := r.reconcileStream(ctx, cfg)
-	if err != nil {
-		return err
-	}
-
 	rendered, err := RenderResources(cfg, r.Cluster)
 	if err != nil {
 		return conditionError(ReasonInvalid, "render OctobaConfig %q: %v", cfg.Name, err)
 	}
 	if err := validateResourceSizes(cfg, rendered); err != nil {
+		return err
+	}
+	stream, err := r.reconcileStream(ctx, cfg)
+	if err != nil {
 		return err
 	}
 	existing, err := r.Resources.ListExisting(ctx, []string{cfg.Namespace})
@@ -155,7 +156,10 @@ func (r *Reconciler) listCronWorkflowsForReconcile(
 ) ([]*apply.CronWorkflow, error) {
 	if len(rendered.CronWorkflows) == 0 && r.CRDs != nil {
 		if err := r.CRDs.CheckCRD(ctx, cronWorkflowCRDName); err != nil {
-			return nil, nil
+			if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+				return nil, nil
+			}
+			return nil, fmt.Errorf("check CronWorkflow CRD %q: %w", cronWorkflowCRDName, err)
 		}
 	}
 	return r.Resources.ListCronWorkflows(ctx, []string{namespace})

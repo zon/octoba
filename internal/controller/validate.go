@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
@@ -24,6 +25,7 @@ import (
 const (
 	ReasonReconciled          = "Reconciled"
 	ReasonInvalid             = "Invalid"
+	ReasonError               = "Error"
 	ReasonMissingSecret       = "MissingSecret"
 	ReasonStreamEpochChanged  = "StreamEpochChanged"
 	ReasonNameConflict        = "NameConflict"
@@ -84,7 +86,7 @@ func readyError(err error) (string, string) {
 	if errors.As(err, &conflict) {
 		return ReasonNameConflict, conflict.Error()
 	}
-	return ReasonInvalid, err.Error()
+	return ReasonError, err.Error()
 }
 
 // SecretReader reads Secrets for the controller's validation.
@@ -122,6 +124,9 @@ func (r *KubernetesSecretReader) GetSecret(
 	namespace string,
 	name string,
 ) (*corev1.Secret, error) {
+	if r == nil || r.Client == nil {
+		return nil, fmt.Errorf("get Secret %q in namespace %q: kubernetes client is nil", name, namespace)
+	}
 	return r.Client.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
 }
 
@@ -265,13 +270,23 @@ func validateWorkflowName(field, name string, limit int) error {
 			limit,
 		)
 	}
+	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
+		return conditionError(
+			ReasonInvalid,
+			"%s.name: %q is not a valid workflow name: %s",
+			field,
+			name,
+			strings.Join(errs, ", "),
+		)
+	}
 	return nil
 }
 
 func recordWorkflowName(names map[string]string, field, name string) error {
-	previous, ok := names[name]
+	key := strings.TrimSpace(name)
+	previous, ok := names[key]
 	if !ok {
-		names[name] = field
+		names[key] = field
 		return nil
 	}
 	return conditionError(
@@ -386,7 +401,7 @@ func validateCronWorkflowCRD(ctx context.Context, cfg *apply.OctobaConfig, check
 
 func validateSecrets(ctx context.Context, cfg *apply.OctobaConfig, reader SecretReader) error {
 	if reader == nil {
-		return nil
+		return fmt.Errorf("validate Secrets: Secret reader is nil")
 	}
 	if _, err := requiredSecret(ctx, reader, cfg.Namespace, apply.NATSSecretName, "NATS"); err != nil {
 		return err

@@ -137,7 +137,7 @@ It acknowledges the message once every matching trigger resolves.
 
 A Workflow that already exists counts as created. A consumer replacement resets the delivery count. See [Consumers](consumers.md#replace).
 
-If the dead-letter publish fails, the controller does not acknowledge the message. The stream delivers it again. At the dispatch deadline, it acknowledges the message and increments `octoba_dead_letter_failed_total` with the workflow name. The stream keeps the source message.
+If the dead-letter publish fails, the controller does not acknowledge the message. The stream delivers it again. At the dispatch deadline, it acknowledges the message, records a dead-letter failure, and increments `octoba_dead_letter_failed_total` with the workflow name. The workflow does not resolve, and the controller logs the publish error. The stream keeps the source message.
 
 ## Work
 

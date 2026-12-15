@@ -160,12 +160,13 @@ status:
 | `registeredSubjects` | Subjects the controller added to the stream |
 | `patterns` | Activation sequence for each trigger pattern |
 
-The controller sets `Ready=True` only after it registers the subjects, renders the resources, and reconciles the consumer. The rendered resources include CronWorkflows. The controller sets `Ready=False` with `Invalid` when the `CronWorkflow` CRD is missing or the API rejects a CronWorkflow.
+The controller sets `Ready=True` only after it registers the subjects, renders the resources, and reconciles the consumer. The rendered resources include CronWorkflows. The controller sets `Ready=False` with `Invalid` when the `CronWorkflow` CRD is missing.
 
 | Reason | Meaning |
 |---|---|
 | `Reconciled` | The config is ready |
 | `Invalid` | The spec failed validation or a rendered resource was rejected |
+| `Error` | A Kubernetes or internal failure stopped reconciliation; the controller retries |
 | `MissingSecret` | A required Secret or key is missing |
 | `StreamRejectedSubject` | The stream rejected a subject or pattern |
 | `StreamEpochChanged` | The stream is new, so the controller is rebuilding the consumer |
@@ -208,7 +209,7 @@ Apply checks:
 The controller checks:
 
 * The workflow namespace is one the chart grants access to
-* Workflow names are unique across triggers and schedules
+* Workflow names are valid Kubernetes names and are unique across triggers and schedules
 * Trigger names are at most 63 characters and schedule names at most 52
 * Cron grammar for every schedule
 * That a schedule sets no `subjects` or `input` and uses no input mapping

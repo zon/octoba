@@ -13,6 +13,9 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/bootstrap"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestGatewayLogsNATSDisconnectAndReconnect(t *testing.T) {
@@ -129,6 +132,35 @@ func TestGatewayClientReportsConnectionState(t *testing.T) {
 	waitForClientConnection(t, client.conn, true)
 	if !client.Connected() {
 		t.Error("Connected() = false, want true after the connection returns")
+	}
+}
+
+func TestKubernetesClientRejectsMismatchedNamespace(t *testing.T) {
+	client := fake.NewSimpleClientset(&corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "state", Namespace: "bound"},
+	})
+	kube := NewKubernetesClient(client.CoreV1().ConfigMaps("bound"), "bound")
+	ctx := context.Background()
+
+	if _, err := kube.GetConfigMap(ctx, "other", "state"); err == nil || !strings.Contains(err.Error(), "does not match client namespace") {
+		t.Errorf("GetConfigMap() error = %v, want namespace mismatch", err)
+	}
+	if err := kube.DeleteConfigMap(ctx, "other", "state"); err == nil || !strings.Contains(err.Error(), "does not match client namespace") {
+		t.Errorf("DeleteConfigMap() error = %v, want namespace mismatch", err)
+	}
+
+	configMap, err := kube.GetConfigMap(ctx, "bound", "state")
+	if err != nil {
+		t.Fatalf("GetConfigMap() error = %v", err)
+	}
+	if configMap.Name != "state" {
+		t.Errorf("GetConfigMap() name = %q, want %q", configMap.Name, "state")
+	}
+	if err := kube.DeleteConfigMap(ctx, "bound", "state"); err != nil {
+		t.Fatalf("DeleteConfigMap() error = %v", err)
+	}
+	if _, err := client.CoreV1().ConfigMaps("bound").Get(ctx, "state", metav1.GetOptions{}); !apierrors.IsNotFound(err) {
+		t.Errorf("state ConfigMap after delete error = %v, want not found", err)
 	}
 }
 

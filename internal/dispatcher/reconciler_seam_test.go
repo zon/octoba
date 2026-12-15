@@ -146,6 +146,155 @@ workflows:
 	}
 }
 
+func TestPlanExecutorReplacementRecreatesMismatchedConsumer(t *testing.T) {
+	stream := newFakeJetStream("octoba")
+	name := "octoba-orders"
+	stream.consumers[name] = &nats.ConsumerInfo{
+		Name: name,
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			Name:           name,
+			Description:    "repository/orders",
+			DeliverPolicy:  nats.DeliverByStartSequencePolicy,
+			OptStartSeq:    1,
+			AckPolicy:      nats.AckExplicitPolicy,
+			AckWait:        time.Hour,
+			MaxDeliver:     -1,
+			MaxAckPending:  1,
+			FilterSubjects: []string{"orders.old"},
+		},
+	}
+	executor := &PlanExecutor{JetStream: stream, Stream: "octoba", AckWait: time.Hour}
+	plan := &Plan{Operations: []Operation{{
+		Action:    ActionEnsureConsumer,
+		ConfigMap: "octoba/orders",
+		Consumer: ConsumerSpec{
+			Name:          name,
+			Description:   "repository/orders",
+			Filters:       []string{"orders.created"},
+			StartSequence: 42,
+		},
+		Replace: true,
+	}}}
+
+	failures := executor.Execute(context.Background(), plan)
+	if len(failures) != 0 {
+		t.Fatalf("Execute() failures = %v, want none", failures)
+	}
+	if stream.deleted(name) != 1 {
+		t.Errorf("consumer was deleted %d times, want 1", stream.deleted(name))
+	}
+	if stream.added(name) != 1 {
+		t.Errorf("consumer was added %d times, want 1", stream.added(name))
+	}
+	config := stream.config(name)
+	if config == nil {
+		t.Fatalf("consumer %q was not recreated", name)
+	}
+	if config.OptStartSeq != 42 {
+		t.Errorf("start sequence = %d, want 42", config.OptStartSeq)
+	}
+	if len(config.FilterSubjects) != 1 || config.FilterSubjects[0] != "orders.created" {
+		t.Errorf("filters = %v, want [orders.created]", config.FilterSubjects)
+	}
+}
+
+func TestPlanExecutorReplacementKeepsMatchingConsumer(t *testing.T) {
+	stream := newFakeJetStream("octoba")
+	name := "octoba-orders"
+	executor := &PlanExecutor{JetStream: stream, Stream: "octoba", AckWait: time.Hour}
+	spec := ConsumerSpec{
+		Name:          name,
+		Description:   "repository/orders",
+		Filters:       []string{"orders.created"},
+		StartSequence: 42,
+	}
+	stream.consumers[name] = &nats.ConsumerInfo{Name: name, Config: *executor.consumerConfig(spec)}
+	plan := &Plan{Operations: []Operation{{
+		Action:    ActionEnsureConsumer,
+		ConfigMap: "octoba/orders",
+		Consumer:  spec,
+		Replace:   true,
+	}}}
+
+	failures := executor.Execute(context.Background(), plan)
+	if len(failures) != 0 {
+		t.Fatalf("Execute() failures = %v, want none", failures)
+	}
+	if stream.deleted(name) != 0 || stream.added(name) != 0 {
+		t.Errorf("consumer was deleted %d times and added %d times, want none", stream.deleted(name), stream.added(name))
+	}
+}
+
+func TestPlanExecutorReplacementReportsConsumerConflict(t *testing.T) {
+	stream := newFakeJetStream("octoba")
+	name := "octoba-orders"
+	stream.addErrors[name] = nats.ErrConsumerNameAlreadyInUse
+	executor := &PlanExecutor{JetStream: stream, Stream: "octoba", AckWait: time.Hour}
+	plan := &Plan{Operations: []Operation{{
+		Action:    ActionEnsureConsumer,
+		ConfigMap: "octoba/orders",
+		Consumer: ConsumerSpec{
+			Name:          name,
+			Description:   "repository/orders",
+			Filters:       []string{"orders.created"},
+			StartSequence: 42,
+		},
+		Replace: true,
+	}}}
+
+	failures := executor.Execute(context.Background(), plan)
+	if len(failures) != 1 {
+		t.Fatalf("Execute() has %d failures, want 1: %v", len(failures), failures)
+	}
+	if !errors.Is(failures[0].Err, nats.ErrConsumerNameAlreadyInUse) {
+		t.Errorf("failure = %v, want consumer name in use", failures[0].Err)
+	}
+}
+
+func TestPlanExecutorCancelledContextSkipsValidation(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders-created:
+    patterns:
+      orders.created: 42
+`)
+	configMap.Labels[partOfLabel] = "repository"
+	configMap.Labels[instanceLabel] = "orders"
+
+	stream := newFakeJetStream("octoba")
+	executor := &PlanExecutor{JetStream: stream, Stream: "octoba", AckWait: time.Hour}
+	name := ConsumerNameMust(t, configMap)
+	plan := &Plan{
+		Operations: []Operation{{
+			Action:    ActionEnsureConsumer,
+			ConfigMap: "octoba/orders-dispatcher",
+			Consumer: ConsumerSpec{
+				Name:          name,
+				Filters:       []string{"orders.created"},
+				StartSequence: 1,
+			},
+			Replace: true,
+		}},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	failures := executor.Execute(ctx, plan)
+	if len(failures) != 1 {
+		t.Fatalf("Execute() failures = %v, want one context cancellation failure", failures)
+	}
+	if !errors.Is(failures[0].Err, context.Canceled) {
+		t.Errorf("failure = %v, want context.Canceled", failures[0].Err)
+	}
+	if got := stream.streamInfoCalls(); got != 0 {
+		t.Errorf("StreamInfo was called %d times after cancellation, want 0", got)
+	}
+	if stream.has(name) {
+		t.Error("consumer was created after cancellation")
+	}
+}
+
 func TestReconcileRecordsOneConfigFailureAndReconcilesTheOther(t *testing.T) {
 	bad := testConfigMap("octoba", "bad-dispatcher", "[")
 	bad.Labels[partOfLabel] = "repository"
@@ -202,6 +351,49 @@ func TestReconcileReturnsInitialConnectionFailure(t *testing.T) {
 	err := reconciler.Reconcile(context.Background())
 	if err == nil || !errors.Is(err, kubernetes.listErr) {
 		t.Fatalf("Reconcile() error = %v, want %v", err, kubernetes.listErr)
+	}
+}
+
+func TestRunRetriesAfterInitialReconcileFailure(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders:
+    patterns:
+      orders.created: 1
+`)
+	configMap.Labels[partOfLabel] = "repository"
+	configMap.Labels[instanceLabel] = "orders"
+
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.listErr = errors.New("connection refused")
+	kubernetes.watchErr = errors.New("watch unavailable")
+	stream := newFakeJetStream("octoba")
+	reconciler := &Reconciler{
+		Kubernetes:     kubernetes,
+		Stream:         stream,
+		Namespace:      "octoba",
+		StreamName:     "octoba",
+		ResyncPeriod:   time.Hour,
+		ReconnectDelay: time.Millisecond,
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- reconciler.Run(ctx) }()
+
+	waitFor(t, func() bool { return kubernetes.listCount() >= 1 })
+	kubernetes.setListErr(nil)
+	waitFor(t, func() bool { return stream.has(ConsumerNameMust(t, configMap)) })
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run() error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run() did not stop after cancellation")
 	}
 }
 
@@ -346,6 +538,7 @@ type fakeJetStream struct {
 	consumerErrors map[string]error
 	addCounts      map[string]int
 	deleteCounts   map[string]int
+	streamInfos    int
 	events         *eventLog
 }
 
@@ -362,11 +555,20 @@ func newFakeJetStream(stream string) *fakeJetStream {
 }
 
 func (f *fakeJetStream) StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streamInfos++
 	subjects := f.subjects
 	if len(subjects) == 0 {
 		subjects = []string{">"}
 	}
 	return &nats.StreamInfo{Config: nats.StreamConfig{Name: name, Subjects: subjects}, Created: f.created}, nil
+}
+
+func (f *fakeJetStream) streamInfoCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.streamInfos
 }
 
 func (f *fakeJetStream) ConsumerNames(stream string, options ...nats.JSOpt) <-chan string {
@@ -567,6 +769,12 @@ func (f *fakeKubernetes) setConfigMaps(configMaps []*corev1.ConfigMap) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.configMaps = configMaps
+}
+
+func (f *fakeKubernetes) setListErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.listErr = err
 }
 
 func (f *fakeKubernetes) listCount() int {
