@@ -138,10 +138,12 @@ func configPatterns(config Config) []string {
 
 func earliestSequence(config Config) uint64 {
 	var earliest uint64
+	seen := false
 	for _, workflow := range config.Workflows {
 		for _, sequence := range workflow.Patterns {
-			if earliest == 0 || sequence < earliest {
+			if !seen || sequence < earliest {
 				earliest = sequence
+				seen = true
 			}
 		}
 	}

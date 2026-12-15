@@ -158,6 +158,59 @@ func TestValidateFilters(t *testing.T) {
 	}
 }
 
+func TestEarliestSequence(t *testing.T) {
+	tests := []struct {
+		name      string
+		workflows map[string]WorkflowConfig
+		want      uint64
+	}{
+		{
+			name: "no patterns",
+			want: 1,
+		},
+		{
+			name: "single activation",
+			workflows: map[string]WorkflowConfig{
+				"orders": {Patterns: map[string]uint64{"orders.created": 40}},
+			},
+			want: 40,
+		},
+		{
+			name: "zero activation clamps to one",
+			workflows: map[string]WorkflowConfig{
+				"orders": {Patterns: map[string]uint64{"orders.created": 0}},
+			},
+			want: 1,
+		},
+		{
+			name: "zero activation with a larger one clamps to one",
+			workflows: map[string]WorkflowConfig{
+				"orders": {Patterns: map[string]uint64{"orders.created": 0, "orders.shipped": 5}},
+			},
+			want: 1,
+		},
+		{
+			name: "lowest across workflows",
+			workflows: map[string]WorkflowConfig{
+				"orders":  {Patterns: map[string]uint64{"orders.created": 40}},
+				"billing": {Patterns: map[string]uint64{"billing.created": 12}},
+			},
+			want: 12,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := Config{Workflows: tt.workflows}
+			for range 100 {
+				if got := earliestSequence(config); got != tt.want {
+					t.Fatalf("earliestSequence() = %d, want %d", got, tt.want)
+				}
+			}
+		})
+	}
+}
+
 func TestConsumerName(t *testing.T) {
 	first := testConfigMap("orders", "config-a", "")
 	second := testConfigMap("orders", "config-b", "")
