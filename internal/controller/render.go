@@ -4,6 +4,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -131,6 +132,9 @@ func renderWorkflowTemplate(
 	ttl, err := workflowTTL(workflow, cluster)
 	if err != nil {
 		return nil, err
+	}
+	if ttl < time.Second || ttl/time.Second > math.MaxInt32 {
+		return nil, fmt.Errorf("ttl: duration %s is out of range", ttl)
 	}
 	ttlSeconds := int32(ttl / time.Second)
 	secrets := workflowSecrets(cfg, workflow)
