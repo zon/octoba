@@ -1,6 +1,6 @@
 # OctobaConfig Design
 
-The `OctobaConfig` custom resource holds one repository config. [`.octoba/config.yaml`](config.md) is the authoring schema. [`octoba apply`](commands.md#octoba-apply) validates it and converts it to this resource.
+The `OctobaConfig` custom resource holds one repository config. [`.octoba/config.yaml`](config.md) is the schema for that config. [`octoba apply`](commands.md#octoba-apply) validates it and converts it to this resource.
 
 ## Alpha
 
@@ -83,7 +83,7 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 | Field | Required | Use |
 |---|---|---|
 | `octobaNamespace` | yes | Namespace holding the cluster config and the stream lease |
-| `image` | no | Default workflow image |
+| `image` | no | Default work image |
 | `publishImage` | no | Image for [`octoba publish`](commands.md#octoba-publish-subject-file) Workflows |
 | `model` | no | Default OpenCode model |
 | `schemas` | no | Named JSON Schema documents |
@@ -123,7 +123,7 @@ A trigger holds:
 | `model` | no | Overrides the root model |
 | `deadLetter` | no | Overrides the root dead letter. `null` disables it |
 | `ttl` | no | Overrides the cluster workflow TTL |
-| `mutex` | no | Serializes workflows that share the name |
+| `mutex` | no | Runs workflows that share the name one at a time |
 | `out` | no | Outputs |
 | `secrets` | no | Adds to or overrides the root mounts |
 
@@ -138,7 +138,7 @@ A schedule holds the same fields, with `cron` instead of `subjects`:
 | `args` | no | Command arguments |
 | `image`, `model`, `deadLetter`, `ttl`, `mutex`, `out`, `secrets` | no | As for a trigger |
 
-`out` entries hold `subject`, `env`, `file`, `default`, `schema`, and `fanout`. `schema` names a document in `spec.schemas`. `fanout` publishes one message for each item of an array output. A schema on a fanout output must allow arrays. See [Schema](schema.md#output).
+`out` entries hold `subject`, `env`, `file`, `default`, `schema`, and `fanout`. `schema` names a document in `spec.schemas`. `fanout` publishes one message for each item of an array output. See [Schema](schema.md#output) for the array schema rule.
 
 A workflow sets exactly one of `prompt` and `command`. `prompt` and `args` are mutually exclusive. A schedule cannot use input mapping. It must not set `subjects` or `input`.
 
@@ -172,7 +172,7 @@ status:
 |---|---|
 | `observedGeneration` | The `metadata.generation` the status reflects |
 | `conditions` | `Ready` and its reason |
-| `epoch` | Stream creation time the consumer was built against |
+| `epoch` | Stream creation time the consumer uses |
 | `consumer` | Durable consumer name on the stream |
 | `resume` | Next stream sequence for a missing consumer |
 | `registeredSubjects` | Subjects the controller added to the stream |
@@ -183,8 +183,8 @@ The controller sets `Ready=True` only after it registers the subjects, renders t
 | Reason | Meaning |
 |---|---|
 | `Reconciled` | The config is ready |
-| `Invalid` | The spec failed validation or a rendered resource was rejected |
-| `Error` | A Kubernetes or internal failure stopped reconciliation; the controller retries |
+| `Invalid` | The spec failed validation or the API rejected a rendered resource |
+| `Error` | A Kubernetes or internal failure stopped reconciliation. The controller retries |
 | `MissingSecret` | A required Secret or key is missing |
 | `StreamRejectedSubject` | The stream rejected a subject or pattern |
 | `StreamEpochChanged` | The stream is new, so the controller is rebuilding the consumer |
@@ -206,7 +206,7 @@ A finalizer stops dispatch and deletes the consumer before the resource leaves t
 
 ## Validation
 
-[`octoba apply`](commands.md#octoba-apply) validates the authoring config before it writes the CR. The controller validates the CR again, because the CR can change without apply.
+[`octoba apply`](commands.md#octoba-apply) validates the repository config before it writes the CR. The controller validates the CR again, because the CR can change without apply.
 
 Apply checks:
 
@@ -236,11 +236,11 @@ The controller checks:
 * That every schema document compiles and every input or output names an existing schema
 * That a fanout output schema allows arrays
 * The `CronWorkflow` CRD exists when the spec has a schedule
-* A generated resource name is not owned by another config
+* Another config does not own a generated resource name
 * The `octoba-nats` Secret exists in the workflow namespace
 * The `octoba-git` Secret has the keys the repos need
 * The mounted Secrets exist and hold the named keys
-* The OpenCode Secret exists when `openCodeSecret` is set
+* The OpenCode Secret exists when `openCodeSecret` names a Secret
 * The stream accepts every subject and pattern
 * The API accepts every CronWorkflow
 
@@ -248,4 +248,4 @@ The controller sets `Ready=False` with a reason when a check fails. Apply prints
 
 ## Size
 
-The CR must fit the Kubernetes object size limit. Apply errors before it writes an oversized CR. The controller reports `Invalid` when rendered resources exceed their limits. The size check covers `schemas` and the resources for triggers and schedules.
+The CR must fit the Kubernetes object size limit. Apply errors before it writes an oversized CR. The controller reports `Invalid` when rendered resources are larger than their limits. The size check covers `schemas` and the resources for triggers and schedules.

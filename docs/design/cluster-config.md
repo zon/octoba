@@ -45,7 +45,7 @@ The NATS server must be 2.10 or later. See [Consumers](consumers.md#filters).
 
 A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
 
-The [controller](controller.md) adds missing trigger subject patterns, trigger output subjects, trigger dead-letter subjects, schedule output subjects, schedule dead-letter subjects, and configured webhook subjects to the stream. It does not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. The controller sets `Ready=False` on the config when the stream rejects a subject or pattern, including when another stream already captures it. The shared credential must allow stream updates.
+The [controller](controller.md) adds missing trigger patterns, trigger outputs, trigger dead letters, schedule outputs, and schedule dead letters to the stream. It also adds configured webhook subjects. It does not remove subjects. Another repository config may use the same subject or pattern, and the stream may hold subjects that Octoba does not manage. The controller sets `Ready=False` on the config when the stream rejects a subject or pattern, including when another stream already captures it. The shared credential must allow stream updates.
 
 The controller holds a Kubernetes Lease for the stream in the Octoba namespace while it updates it. Its name is `octoba-stream-<hash>`, where the hash uses the stream name. It reads the stream config under the lease, adds its subjects, writes the config, and releases the lease.
 
@@ -59,7 +59,7 @@ Octoba uses the stream creation time as the stream epoch. A recreated stream has
 
 `max_age` must cover `limits.dispatchTimeout`, the longest Workflow start delay, the Workflow retries, and the longest consumer replay. `max_bytes` can remove messages before `max_age`. Size it for the dispatch deadline and the Workflow queue. `octoba bootstrap` checks the retention setting.
 
-Set `duplicate_window` to cover the dispatch deadline, Workflow retries, and webhook retries. `octoba bootstrap` checks that it covers `dispatchTimeout` and does not exceed `max_age`. `octoba work` and the webhook gateway set `Nats-Msg-Id`. The gateway includes the target subject in the ID so one delivery can publish to several subjects.
+Set `duplicate_window` to cover the dispatch deadline, Workflow retries, and webhook retries. `octoba bootstrap` checks that it covers `dispatchTimeout` and stays within `max_age`. `octoba work` and the webhook gateway set `Nats-Msg-Id`. See [Work](work.md#output) and [Webhooks](webhooks.md#request).
 
 ## Limits
 
@@ -118,6 +118,6 @@ The credential can read every message in the stream with `GetMsg`. It can publis
 
 ## Components
 
-The chart copies the Secret values into each repo namespace. Other resources reference the copy by name. `octoba apply` does not write NATS secret values. It writes the `octoba-git` Secret only when it fills missing git credentials. It writes the OpenCode Secret when any trigger or schedule has an effective model. See [Repos](config.md#repos) and [OpenCode](opencode.md).
+Other resources reference the `octoba-nats` copy by name. `octoba apply` does not write NATS Secret values. It writes the `octoba-git` Secret only when it fills missing git credentials. It writes the OpenCode Secret when any trigger or schedule has an effective model. See [Helm](helm.md#secret), [Repos](config.md#repos), and [OpenCode](opencode.md).
 
 The [Helm chart](helm.md) renders the connection and limits into the controller Deployment. When `webhooks.enabled` is true, it renders the connection into the webhook gateway Deployment. The [controller](controller.md) renders the connection and limits into the work step environment and the WorkflowTemplate. It watches the cluster config and re-renders when it changes. Rerun `octoba apply` after changing a repository config.

@@ -81,7 +81,7 @@ The source Secret keeps its name, default `nats`, in the Octoba namespace. The c
 
 The chart refreshes the copy on install and upgrade. Run `helm upgrade` after rotating the source Secret.
 
-When the chart cannot read the source Secret, it omits the `octoba-nats` Secrets instead of rendering empty data. This keeps a render without a cluster client, such as `helm template`, from overwriting existing copies. In a cluster, a missing source Secret fails the render.
+When the chart cannot read the source Secret, it leaves out the `octoba-nats` Secrets instead of rendering empty data. This keeps a render without a cluster client, such as `helm template`, from overwriting existing copies. In a cluster, a missing source Secret fails the render.
 
 The WorkflowTemplate mounts `octoba-nats`. See [Argo Workflows](argo.md#workflows).
 
@@ -91,7 +91,7 @@ The WorkflowTemplate mounts `octoba-nats`. See [Argo Workflows](argo.md#workflow
 
 The chart renders `webhooks.tls` and `webhooks.repos` into the `webhooks` ConfigMap under the `webhooks.yaml` key. It uses the `image` values for the gateway. The gateway mounts the controller-managed `webhook-routes` ConfigMap at `/etc/octoba/routes.yaml`. See [Webhooks Config](webhooks-config.md).
 
-The chart uses cert-manager for the webhook TLS Secret when it can. It creates a `Certificate` named by `webhooks.tls.secret` in the Octoba namespace and cert-manager writes and rotates that Secret. The `Certificate` uses `webhooks.tls.dnsNames` and `certManager.issuerRef`.
+The chart uses cert-manager for the webhook TLS Secret when it can. It creates a `Certificate` with the name from `webhooks.tls.secret` in the Octoba namespace and cert-manager writes and rotates that Secret. The `Certificate` uses `webhooks.tls.dnsNames` and `certManager.issuerRef`.
 
 `certManager.enabled` controls this:
 
@@ -99,7 +99,7 @@ The chart uses cert-manager for the webhook TLS Secret when it can. It creates a
 * `true` — require cert-manager and create the `Certificate`
 * `false` — never create a `Certificate` and expect the Secret to exist
 
-The repo Secrets must always exist in the Octoba namespace. cert-manager manages the webhook TLS Secret only. The NATS Secret stays administrator-managed because it holds auth credentials and the server consumes it.
+The repo Secrets must always exist in the Octoba namespace. cert-manager manages the webhook TLS Secret only. The administrator manages the NATS Secret because it holds auth credentials and the server consumes it.
 
 The controller writes the routes from repository configs to the `webhook-routes` ConfigMap and adds their subjects to the stream. See [Webhooks](webhooks.md#routing).
 
@@ -118,7 +118,7 @@ The chart does not create or change:
 * The `OctobaConfig` resources
 * The webhook routes and webhook subjects
 * The WorkflowTemplates, work ConfigMaps, consumers, and CronWorkflows
-* The stream update lease
+* The stream lease
 
 [`octoba apply`](commands.md#octoba-apply) creates the `OctobaConfig` in the repo namespace and the OpenCode Secret when any trigger or schedule has an effective model. It fails when a repository targets a namespace outside `repoNamespaces`.
 

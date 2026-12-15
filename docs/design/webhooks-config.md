@@ -43,7 +43,7 @@ stringData:
 
 Each `uri` must contain a host and a path. Octoba normalizes it by removing the scheme and trailing slash, removing `.git`, and lowercasing. Two repos must not normalize to the same `uri`.
 
-`webhooks.repos[].secret` names an existing Secret in the Octoba namespace. It must be a valid Kubernetes Secret name. The Secret holds the GitHub webhook secret under the `secret` key. The cluster administrator creates this Secret and the TLS Secret. See [Cluster Config](cluster-config.md#secret) for the secret handling rule.
+`webhooks.repos[].secret` names an existing Secret in the Octoba namespace. It must be a valid Kubernetes Secret name. The Secret holds the GitHub webhook secret under the `secret` key. The cluster administrator creates this Secret and the TLS Secret. See [Cluster Config](cluster-config.md#secret) for the Secret rule.
 
 ```yaml
 apiVersion: v1
