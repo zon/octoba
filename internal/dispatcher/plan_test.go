@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func TestBuildPlan(t *testing.T) {
@@ -149,6 +150,52 @@ func TestBuildPlanSkipsConfigMapWithoutPatterns(t *testing.T) {
 	}
 }
 
+func TestBuildCleanupPlanDeletesResourcesForConfigMapWithoutPatterns(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders", "workflows: {}")
+	name := ConsumerNameMust(t, configMap)
+	stateConfigMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name + stateConfigMapSuffix,
+			Namespace: "octoba",
+			Labels:    map[string]string{componentLabel: StateComponent},
+		},
+	}
+	plan := BuildCleanupPlan(CleanupInput{
+		ConfigMaps: []*corev1.ConfigMap{configMap},
+		States:     []*corev1.ConfigMap{stateConfigMap},
+		Consumers:  []string{name},
+	})
+	if len(plan.Operations) != 2 {
+		t.Fatalf("BuildCleanupPlan() has %d operations, want 2: %+v", len(plan.Operations), plan.Operations)
+	}
+	if plan.Operations[0].Action != ActionDeleteConsumer || plan.Operations[0].Consumer.Name != name {
+		t.Errorf("first operation = %+v, want delete consumer %q", plan.Operations[0], name)
+	}
+	if plan.Operations[1].Action != ActionDeleteState || plan.Operations[1].StateConfigMap != stateConfigMap {
+		t.Errorf("second operation = %+v, want delete state for %q", plan.Operations[1], name)
+	}
+}
+
+func TestBuildCleanupPlanKeepsResourcesForUnreadableConfigMap(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders", "[")
+	name := ConsumerNameMust(t, configMap)
+	stateConfigMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name + stateConfigMapSuffix,
+			Namespace: "octoba",
+			Labels:    map[string]string{componentLabel: StateComponent},
+		},
+	}
+	plan := BuildCleanupPlan(CleanupInput{
+		ConfigMaps: []*corev1.ConfigMap{configMap},
+		States:     []*corev1.ConfigMap{stateConfigMap},
+		Consumers:  []string{name},
+	})
+	if len(plan.Operations) != 0 {
+		t.Fatalf("BuildCleanupPlan() has %d operations, want none: %+v", len(plan.Operations), plan.Operations)
+	}
+}
+
 func TestBuildPlanClampsStartSequenceToOne(t *testing.T) {
 	configMap := testConfigMap("octoba", "orders", `
 workflows:
@@ -165,5 +212,27 @@ workflows:
 	}
 	if plan.Operations[0].Consumer.StartSequence != 1 {
 		t.Errorf("start sequence = %d, want 1", plan.Operations[0].Consumer.StartSequence)
+	}
+}
+
+func TestSameStrings(t *testing.T) {
+	tests := []struct {
+		name  string
+		left  []string
+		right []string
+		want  bool
+	}{
+		{name: "equal order", left: []string{"a", "b"}, right: []string{"a", "b"}, want: true},
+		{name: "different order", left: []string{"a", "b"}, right: []string{"b", "a"}, want: true},
+		{name: "different duplicates", left: []string{"a", "b"}, right: []string{"a", "a"}, want: false},
+		{name: "different length", left: []string{"a"}, right: []string{"a", "a"}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sameStrings(tt.left, tt.right); got != tt.want {
+				t.Errorf("sameStrings(%v, %v) = %v, want %v", tt.left, tt.right, got, tt.want)
+			}
+		})
 	}
 }

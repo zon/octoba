@@ -79,6 +79,9 @@ func validSubject(subject string) bool {
 		if token == "" || strings.IndexFunc(token, unicode.IsSpace) >= 0 {
 			return false
 		}
+		if strings.ContainsAny(token, "*>") {
+			return false
+		}
 	}
 	return true
 }

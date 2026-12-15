@@ -48,7 +48,13 @@ func ServeReady(ctx context.Context, listener net.Listener, ready func() bool) e
 		return errors.New("gateway readiness: listener is nil")
 	}
 
-	server := &http.Server{Handler: NewReadyHandler(ready)}
+	server := &http.Server{
+		Handler:           NewReadyHandler(ready),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+	}
 	served := make(chan error, 1)
 	go func() {
 		served <- server.Serve(listener)

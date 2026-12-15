@@ -17,6 +17,8 @@ const (
 	WorkflowKind = "Workflow"
 	// WorkflowGenerateName prefixes each publish Workflow name.
 	WorkflowGenerateName = "octoba-publish-"
+	// SubjectEnv carries the literal NATS subject in the publish container.
+	SubjectEnv = "OCTOBA_PUBLISH_SUBJECT"
 	// PayloadEnv carries the base64-encoded message payload in the publish container.
 	PayloadEnv = "OCTOBA_PUBLISH_PAYLOAD"
 
@@ -68,8 +70,7 @@ func renderWorkflow(
 					"name":    "main",
 					"image":   image,
 					"command": []any{"octoba", "publish-message"},
-					"args":    []any{args.Subject},
-					"env":     publishEnvironment(cluster, data),
+					"env":     publishEnvironment(args.Subject, cluster, data),
 					"volumeMounts": []any{
 						map[string]any{
 							"name":      "nats",

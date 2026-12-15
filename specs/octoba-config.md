@@ -161,6 +161,7 @@ It SHALL:
 The controller SHALL reject a resource when:
 
 * It holds neither a trigger nor a schedule
+* A trigger or schedule name is not a valid Kubernetes name
 * A trigger or schedule name is not unique across both lists
 * A trigger name exceeds 63 characters or a schedule name exceeds 52 characters after normalization
 * A schedule holds `subjects` or `input`, or uses input mapping
@@ -184,6 +185,13 @@ A rejected resource SHALL set `Ready=False` with a reason and leave the last goo
 - GIVEN a schedule name longer than 52 characters
 - WHEN the controller reconciles it
 - THEN it sets `Ready=False` with `reason: Invalid`
+
+#### Scenario: Invalid workflow name
+
+- GIVEN a trigger or schedule name that is not a valid Kubernetes name
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+- AND it creates no WorkflowTemplate, work ConfigMap, or CronWorkflow
 
 #### Scenario: Invalid schema document
 

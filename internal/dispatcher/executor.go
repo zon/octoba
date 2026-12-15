@@ -105,7 +105,7 @@ func (e *PlanExecutor) streamSubjects(ctx context.Context) ([]string, error) {
 func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {
 	switch operation.Action {
 	case ActionEnsureConsumer:
-		return e.ensureConsumer(ctx, operation.Consumer)
+		return e.ensureConsumer(ctx, operation.Consumer, operation.Replace)
 	case ActionDeleteConsumer:
 		return e.deleteConsumer(ctx, operation.Consumer.Name)
 	case ActionWriteState:
@@ -117,20 +117,36 @@ func (e *PlanExecutor) execute(ctx context.Context, operation Operation) error {
 	}
 }
 
-func (e *PlanExecutor) ensureConsumer(ctx context.Context, spec ConsumerSpec) error {
+func (e *PlanExecutor) ensureConsumer(ctx context.Context, spec ConsumerSpec, replace bool) error {
 	if e.JetStream == nil {
 		return fmt.Errorf("ensure consumer %q: JetStream client is nil", spec.Name)
 	}
 
+	config := e.consumerConfig(spec)
 	info, err := e.JetStream.ConsumerInfo(e.Stream, spec.Name, nats.Context(ctx))
 	if err == nil && info != nil {
-		return nil
-	}
-	if err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {
+		if !replace || consumerConfigMatches(info.Config, config) {
+			return nil
+		}
+		if err := e.deleteConsumer(ctx, spec.Name); err != nil {
+			return err
+		}
+	} else if err != nil && !errors.Is(err, nats.ErrConsumerNotFound) {
 		return fmt.Errorf("inspect consumer %q on stream %q: %w", spec.Name, e.Stream, err)
 	}
 
-	_, err = e.JetStream.AddConsumer(e.Stream, &nats.ConsumerConfig{
+	_, err = e.JetStream.AddConsumer(e.Stream, config, nats.Context(ctx))
+	if consumerAlreadyExists(err) && !replace {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("create consumer %q on stream %q: %w", spec.Name, e.Stream, err)
+	}
+	return nil
+}
+
+func (e *PlanExecutor) consumerConfig(spec ConsumerSpec) *nats.ConsumerConfig {
+	return &nats.ConsumerConfig{
 		Durable:        spec.Name,
 		Name:           spec.Name,
 		Description:    spec.Description,
@@ -141,18 +157,26 @@ func (e *PlanExecutor) ensureConsumer(ctx context.Context, spec ConsumerSpec) er
 		MaxDeliver:     -1,
 		MaxAckPending:  1,
 		FilterSubjects: append([]string(nil), spec.Filters...),
-	}, nats.Context(ctx))
+	}
+}
+
+func consumerConfigMatches(existing nats.ConsumerConfig, wanted *nats.ConsumerConfig) bool {
+	return existing.Description == wanted.Description &&
+		existing.DeliverPolicy == wanted.DeliverPolicy &&
+		existing.OptStartSeq == wanted.OptStartSeq &&
+		existing.AckPolicy == wanted.AckPolicy &&
+		existing.AckWait == wanted.AckWait &&
+		existing.MaxDeliver == wanted.MaxDeliver &&
+		existing.MaxAckPending == wanted.MaxAckPending &&
+		sameStrings(existing.FilterSubjects, wanted.FilterSubjects)
+}
+
+func consumerAlreadyExists(err error) bool {
 	if errors.Is(err, nats.ErrConsumerNameAlreadyInUse) {
-		return nil
+		return true
 	}
 	var apiError *nats.APIError
-	if errors.As(err, &apiError) && apiError.ErrorCode == nats.JSErrCodeConsumerAlreadyExists {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("create consumer %q on stream %q: %w", spec.Name, e.Stream, err)
-	}
-	return nil
+	return errors.As(err, &apiError) && apiError.ErrorCode == nats.JSErrCodeConsumerAlreadyExists
 }
 
 func (e *PlanExecutor) deleteConsumer(ctx context.Context, name string) error {

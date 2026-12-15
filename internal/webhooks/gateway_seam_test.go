@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nats-io/nats.go"
 )
 
 const gatewayTestConfig = `tls:
@@ -144,6 +146,90 @@ func TestGatewayReloadsOnInterval(t *testing.T) {
 	if status := postWebhook(t, gatewayHTTPClient(), url, "old-secret", body, "push"); status != http.StatusUnauthorized {
 		t.Errorf("old secret status = %d, want %d", status, http.StatusUnauthorized)
 	}
+}
+
+func TestGatewayClosesServerWhenShutdownTimesOut(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, ConfigFilename)
+	if err := os.WriteFile(configPath, []byte(gatewayTestConfig), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	secretDir := filepath.Join(dir, "repos")
+	writeRepoSecret(t, secretDir, "octoba-webhooks", testSecret)
+	tlsDir := filepath.Join(dir, "tls")
+	writeGatewayCertificate(t, tlsDir, 1)
+
+	release := make(chan struct{})
+	defer close(release)
+	publisher := &blockingHandlerPublisher{
+		started: make(chan struct{}),
+		release: release,
+	}
+	gateway, err := NewGateway(configPath, tlsDir, secretDir, publisher, 0)
+	if err != nil {
+		t.Fatalf("NewGateway() error = %v", err)
+	}
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- gateway.Serve(ctx, listener)
+	}()
+
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	request, err := http.NewRequest(http.MethodPost, "https://"+listener.Addr().String(), strings.NewReader(body))
+	if err != nil {
+		t.Fatalf("create request: %v", err)
+	}
+	request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+	request.Header.Set("X-GitHub-Event", "push")
+
+	client := gatewayHTTPClient()
+	client.Timeout = shutdownTimeout + 5*time.Second
+	requestDone := make(chan error, 1)
+	go func() {
+		response, err := client.Do(request)
+		if err == nil {
+			response.Body.Close()
+		}
+		requestDone <- err
+	}()
+
+	<-publisher.started
+	cancel()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("Serve() error = nil, want shutdown error")
+		}
+	case <-time.After(shutdownTimeout + 2*time.Second):
+		t.Fatal("Serve() did not return after the shutdown timeout")
+	}
+
+	select {
+	case err := <-requestDone:
+		if err == nil {
+			t.Error("in-flight request succeeded, want a closed connection")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("in-flight request remained open after shutdown failed")
+	}
+}
+
+type blockingHandlerPublisher struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *blockingHandlerPublisher) PublishMsg(*nats.Msg, ...nats.PubOpt) (*nats.PubAck, error) {
+	close(p.started)
+	<-p.release
+	return &nats.PubAck{}, nil
 }
 
 func startGateway(t *testing.T, gateway *Gateway) string {

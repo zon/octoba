@@ -71,6 +71,9 @@ func TestMatch(t *testing.T) {
 		{name: "wildcard then rest needs a trailing token", pattern: "orders.*.>", subject: "orders.created"},
 		{name: "empty pattern does not match", pattern: "", subject: "orders.created"},
 		{name: "empty subject token does not match", pattern: "orders.>", subject: "orders."},
+		{name: "single wildcard subject does not match", pattern: "orders.*", subject: "orders.*"},
+		{name: "rest wildcard subject does not match", pattern: "orders.>", subject: "orders.>"},
+		{name: "embedded wildcard subject does not match", pattern: "orders.>", subject: "orders.a*b"},
 	}
 
 	for _, tt := range tests {

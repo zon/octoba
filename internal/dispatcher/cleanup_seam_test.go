@@ -62,6 +62,42 @@ workflows:
 	}
 }
 
+func TestReconcileDeletesConsumerAndStateWhenConfigHasNoPatterns(t *testing.T) {
+	configMap := startupConfigMap(`
+epoch: "2026-12-02T12:00:00Z"
+workflows: {}
+`)
+	stateConfigMap := startupStateConfigMap(t, configMap, State{
+		Epoch:     "2026-12-02T12:00:00Z",
+		Resume:    42,
+		Workflows: map[string]map[string]uint64{"orders-created": {"orders.created": 40}},
+	})
+	name := ConsumerNameMust(t, configMap)
+
+	stream := newFakeJetStream("octoba")
+	stream.consumers[name] = &nats.ConsumerInfo{
+		Name: name,
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			FilterSubjects: []string{"orders.created"},
+		},
+	}
+	kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+	kubernetes.setState(stateConfigMap)
+
+	reconciler := startupReconciler(kubernetes, stream)
+	if err := reconciler.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	if stream.has(name) {
+		t.Errorf("consumer %q still exists for a config with no patterns", name)
+	}
+	if kubernetes.state(stateConfigMap.Name) != nil {
+		t.Errorf("state ConfigMap %q still exists for a config with no patterns", stateConfigMap.Name)
+	}
+}
+
 func TestReconcileStartupRemovesOrphansAndKeepsOtherResources(t *testing.T) {
 	configMap := startupConfigMap(`
 epoch: "2026-12-02T12:00:00Z"
