@@ -123,14 +123,7 @@ func ReadStream(
 	}
 
 	return withStreamLease(ctx, leases, namespace, stream, options, func() (*nats.StreamInfo, error) {
-		info, err := client.StreamInfo(stream)
-		if err != nil {
-			return nil, fmt.Errorf("stream %q: %w", stream, err)
-		}
-		if info == nil {
-			return nil, fmt.Errorf("stream %q: not found", stream)
-		}
-		return info, nil
+		return readStreamInfo(client, stream)
 	})
 }
 
@@ -328,7 +321,7 @@ func durationSeconds(duration time.Duration) *int32 {
 	return &seconds
 }
 
-func updateStreamSubjects(client StreamClient, stream string, required []string) (*nats.StreamInfo, error) {
+func readStreamInfo(client StreamClient, stream string) (*nats.StreamInfo, error) {
 	info, err := client.StreamInfo(stream)
 	if err != nil {
 		return nil, fmt.Errorf("stream %q: %w", stream, err)
@@ -336,7 +329,22 @@ func updateStreamSubjects(client StreamClient, stream string, required []string)
 	if info == nil {
 		return nil, fmt.Errorf("stream %q: not found", stream)
 	}
+	return info, nil
+}
 
+func updateStreamSubjects(client StreamClient, stream string, required []string) (*nats.StreamInfo, error) {
+	info, err := readStreamInfo(client, stream)
+	if err != nil {
+		return nil, err
+	}
+	if len(missingSubjects(info.Config.Subjects, required)) == 0 {
+		return info, nil
+	}
+
+	info, err = readStreamInfo(client, stream)
+	if err != nil {
+		return nil, err
+	}
 	config := info.Config
 	config.Name = stream
 	missing := missingSubjects(config.Subjects, required)
@@ -344,7 +352,7 @@ func updateStreamSubjects(client StreamClient, stream string, required []string)
 		return info, nil
 	}
 
-	config.Subjects = append(config.Subjects, missing...)
+	config.Subjects = append(append([]string(nil), config.Subjects...), missing...)
 	updated, err := client.UpdateStream(&config)
 	if err != nil {
 		return nil, fmt.Errorf("stream %q: add subjects %s: %w", stream, strings.Join(missing, ", "), err)
