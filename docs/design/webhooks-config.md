@@ -53,7 +53,7 @@ Each `uri` must contain a host and a path. Octoba normalizes it by removing the 
 
 `webhooks.repos[].filters` is an optional filter object. It filters events by properties in the JSON payload. An empty or omitted object matches every event. See [Filters](#filters).
 
-`webhooks.repos[].secret` names an existing Secret in the Octoba namespace. The Secret holds the GitHub webhook secret under the `secret` key. The cluster administrator creates this Secret and the TLS Secret. See [Cluster Config](cluster-config.md#secret) for the secret handling rule.
+`webhooks.repos[].secret` names an existing Secret in the Octoba namespace. It must be a valid Kubernetes Secret name. The Secret holds the GitHub webhook secret under the `secret` key. The cluster administrator creates this Secret and the TLS Secret. See [Cluster Config](cluster-config.md#secret) for the secret handling rule.
 
 ```yaml
 apiVersion: v1

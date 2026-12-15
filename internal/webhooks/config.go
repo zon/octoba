@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Config is the webhook gateway configuration.
@@ -136,6 +137,12 @@ func (c *Config) validateRepo(index int, seen map[string]int) error {
 
 	if repo.Secret == "" {
 		return c.error(field+".secret", "required")
+	}
+	if errs := validation.IsDNS1123Subdomain(repo.Secret); len(errs) > 0 {
+		return c.error(
+			field+".secret",
+			fmt.Sprintf("invalid secret name %q: %s", repo.Secret, strings.Join(errs, ", ")),
+		)
 	}
 
 	events, err := c.normalizeEvents(repo.Events, field+".events")
