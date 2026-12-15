@@ -40,7 +40,7 @@ install:
 
 # Trigger the dependency update workflow.
 update:
-    octoba publish dependencies.update
+    octoba publish octoba.update
 
 # Promote the dev release to prod by fast-forwarding main to dev. The push to main publishes the prod release.
 release:
