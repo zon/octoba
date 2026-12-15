@@ -185,9 +185,14 @@ func (s *OctobaConfigStore) writeWithoutApply(
 		)
 	}
 
-	object.SetResourceVersion(current.GetResourceVersion())
-	if status, ok := current.Object["status"]; ok {
-		object.Object["status"] = status
+	object, err = mergeRenderedObject(current, object, [][]string{{"spec"}})
+	if err != nil {
+		return nil, fmt.Errorf(
+			"apply OctobaConfig %q in namespace %q: %w",
+			name,
+			namespace,
+			err,
+		)
 	}
 	updated, err := resource.Update(ctx, object, metav1.UpdateOptions{FieldManager: OctobaConfigFieldManager})
 	if err != nil {
