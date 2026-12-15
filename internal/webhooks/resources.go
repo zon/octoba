@@ -107,6 +107,17 @@ func RenderDeployment(namespace string, config *Config, nats NATSConfig, image s
 	if strings.TrimSpace(image) == "" {
 		return nil, fmt.Errorf("render webhooks Deployment: image is required")
 	}
+	if strings.TrimSpace(nats.Secret) == "" {
+		return nil, fmt.Errorf("render webhooks Deployment: NATS secret is required")
+	}
+	if strings.TrimSpace(config.TLS.Secret) == "" {
+		return nil, fmt.Errorf("render webhooks Deployment: TLS secret is required")
+	}
+	for _, repo := range config.Repos {
+		if strings.TrimSpace(repo.Secret) == "" {
+			return nil, fmt.Errorf("render webhooks Deployment: repo secret is required")
+		}
+	}
 
 	labels := podLabels()
 	replicas := int32(1)
