@@ -44,8 +44,8 @@ type Reconciler struct {
 	Recorder       ErrorRecorder
 	Reconnect      <-chan struct{}
 
-	dispatchMu      sync.Mutex
-	dispatchCancels map[string]context.CancelFunc
+	dispatchMu    sync.Mutex
+	dispatchLoops map[string]*runningDispatch
 }
 
 // Reconcile lists every dispatcher ConfigMap and reconciles it once.
@@ -58,7 +58,11 @@ func (r *Reconciler) Reconcile(ctx context.Context) error {
 func (r *Reconciler) Run(ctx context.Context) error {
 	resourceVersion, err := r.reconcileWithDispatch(ctx, true)
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return nil
+		}
+		r.logf("dispatcher: reconcile: %v", err)
+		resourceVersion = ""
 	}
 
 	for {

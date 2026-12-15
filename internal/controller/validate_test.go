@@ -93,6 +93,24 @@ func TestReconcileReportsMissingSecrets(t *testing.T) {
 	}
 }
 
+func TestReconcileReportsNilSecretReader(t *testing.T) {
+	cfg := testConfig()
+	store := &memoryStore{}
+	status := &memoryStatus{}
+	reconciler := testReconciler(store, testSecrets(cfg), status)
+	reconciler.Secrets = nil
+
+	err := reconciler.Reconcile(context.Background(), cfg)
+	if err == nil {
+		t.Fatal("Reconcile() error = nil, want a nil Secret reader error")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "Secret reader is nil")
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
 func TestReconcileReportsInvalidWorkflowNames(t *testing.T) {
 	cfg := testConfig()
 	cfg.Spec.Triggers[1].Name = cfg.Spec.Triggers[0].Name
@@ -106,6 +124,20 @@ func TestReconcileReportsInvalidWorkflowNames(t *testing.T) {
 	assertReady(t, status.last, "False", ReasonInvalid)
 	if len(store.creates) != 0 {
 		t.Errorf("creates = %d, want 0", len(store.creates))
+	}
+}
+
+func TestRecordWorkflowNameRejectsTrimmedDuplicate(t *testing.T) {
+	names := map[string]string{}
+	if err := recordWorkflowName(names, "spec.triggers[0]", "orders-created"); err != nil {
+		t.Fatalf("recordWorkflowName() error = %v", err)
+	}
+	err := recordWorkflowName(names, "spec.schedule[0]", "orders-created ")
+	if err == nil {
+		t.Fatal("recordWorkflowName() error = nil, want a duplicate name")
+	}
+	if !strings.Contains(err.Error(), "already used by spec.triggers[0]") {
+		t.Errorf("recordWorkflowName() error = %q, want the previous field", err)
 	}
 }
 
@@ -134,6 +166,33 @@ func TestReconcileRejectsInvalidWorkflowNames(t *testing.T) {
 			contains: []string{"spec.triggers[0].name", "63"},
 		},
 		{
+			name: "uppercase trigger name",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = "Orders-Created"
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].name", "not a valid workflow name"},
+		},
+		{
+			name: "underscore trigger name",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = "orders_created"
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].name", "not a valid workflow name"},
+		},
+		{
+			name: "trailing space trigger name",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = "orders-created "
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].name", "not a valid workflow name"},
+		},
+		{
 			name: "empty schedule name",
 			config: func() *apply.OctobaConfig {
 				return testScheduleConfig("", "0 9 * * 1-5")
@@ -146,6 +205,13 @@ func TestReconcileRejectsInvalidWorkflowNames(t *testing.T) {
 				return testScheduleConfig(strings.Repeat("a", config.MaxScheduleNameLength+1), "0 9 * * 1-5")
 			},
 			contains: []string{"spec.schedule[0].name", "52"},
+		},
+		{
+			name: "invalid schedule name",
+			config: func() *apply.OctobaConfig {
+				return testScheduleConfig("Weekday Report", "0 9 * * 1-5")
+			},
+			contains: []string{"spec.schedule[0].name", "not a valid workflow name"},
 		},
 	}
 
@@ -317,6 +383,57 @@ func TestReconcileAcceptsWorkflowNamesAtTheLimit(t *testing.T) {
 				t.Fatalf("Reconcile() error = %v", err)
 			}
 			assertReady(t, status.last, "True", ReasonReconciled)
+		})
+	}
+}
+
+func TestReconcileReportsErrorForTransientFailure(t *testing.T) {
+	apiErr := errors.New("api timeout")
+	tests := []struct {
+		name     string
+		config   func() *apply.OctobaConfig
+		prepare  func(*Reconciler)
+		contains string
+	}{
+		{
+			name:   "Secret read failure",
+			config: testConfig,
+			prepare: func(reconciler *Reconciler) {
+				reconciler.Secrets = &memorySecretReader{err: apiErr}
+			},
+			contains: apiErr.Error(),
+		},
+		{
+			name:   "CRD check failure",
+			config: func() *apply.OctobaConfig { return testScheduleConfig("weekday-report", "0 9 * * 1-5") },
+			prepare: func(reconciler *Reconciler) {
+				reconciler.CRDs = &errorCRDChecker{err: apiErr}
+			},
+			contains: apiErr.Error(),
+		},
+		{
+			name:   "nil CRD checker",
+			config: func() *apply.OctobaConfig { return testScheduleConfig("weekday-report", "0 9 * * 1-5") },
+			prepare: func(reconciler *Reconciler) {
+				reconciler.CRDs = nil
+			},
+			contains: "CRD checker is nil",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := tt.config()
+			status := &memoryStatus{}
+			reconciler := testReconciler(&memoryStore{}, testSecrets(cfg), status)
+			tt.prepare(reconciler)
+
+			err := reconciler.Reconcile(context.Background(), cfg)
+			if err == nil {
+				t.Fatal("Reconcile() error = nil, want a transient failure")
+			}
+			assertReady(t, status.last, "False", ReasonError)
+			assertMessage(t, status.last, tt.contains)
 		})
 	}
 }
@@ -711,6 +828,27 @@ func TestReconcileWritesReadyStatus(t *testing.T) {
 	}
 }
 
+func TestKubernetesSecretReaderRejectsNilClient(t *testing.T) {
+	tests := []struct {
+		name   string
+		reader SecretReader
+	}{
+		{name: "nil reader", reader: (*KubernetesSecretReader)(nil)},
+		{name: "nil client", reader: &KubernetesSecretReader{}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.reader.GetSecret(context.Background(), "orders", "nats")
+			if err == nil {
+				t.Fatal("GetSecret() error = nil, want a nil client error")
+			}
+			if !strings.Contains(err.Error(), "client is nil") {
+				t.Errorf("GetSecret() error = %q, want a nil client error", err)
+			}
+		})
+	}
+}
+
 func testReconciler(store apply.ResourceStore, secrets map[string]*corev1.Secret, status *memoryStatus) *Reconciler {
 	return &Reconciler{
 		Resources: store,
@@ -785,6 +923,7 @@ func testSecrets(cfg *apply.OctobaConfig) map[string]*corev1.Secret {
 
 type memorySecretReader struct {
 	secrets map[string]*corev1.Secret
+	err     error
 }
 
 func (r *memorySecretReader) GetSecret(
@@ -792,11 +931,22 @@ func (r *memorySecretReader) GetSecret(
 	namespace string,
 	name string,
 ) (*corev1.Secret, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
 	secret, ok := r.secrets[namespace+"/"+name]
 	if !ok {
 		return nil, apierrors.NewNotFound(corev1.Resource("secrets"), name)
 	}
 	return secret.DeepCopy(), nil
+}
+
+type errorCRDChecker struct {
+	err error
+}
+
+func (c *errorCRDChecker) CheckCRD(context.Context, string) error {
+	return c.err
 }
 
 type memoryStatus struct {

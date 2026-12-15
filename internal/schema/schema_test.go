@@ -1,8 +1,11 @@
 package schema
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 func TestCompileValidDocument(t *testing.T) {
@@ -118,6 +121,37 @@ func TestCompileRejectsDocumentThatDoesNotCompile(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tt.path) {
 				t.Errorf("error = %q, want it to name the failing path %q", err, tt.path)
+			}
+		})
+	}
+}
+
+func TestCompileErrorKeepsCause(t *testing.T) {
+	tests := []struct {
+		name     string
+		document map[string]any
+		target   any
+	}{
+		{
+			name:     "invalid schema",
+			document: map[string]any{"type": "banana"},
+			target:   new(*jsonschema.SchemaValidationError),
+		},
+		{
+			name:     "unresolved reference",
+			document: map[string]any{"$ref": "https://example.com/order.json"},
+			target:   new(*jsonschema.LoadURLError),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Compile("order", tt.document)
+			if err == nil {
+				t.Fatal("Compile() error = nil, want a compile failure")
+			}
+			if !errors.As(err, tt.target) {
+				t.Errorf("Compile() error = %v, want cause %T", err, tt.target)
 			}
 		})
 	}

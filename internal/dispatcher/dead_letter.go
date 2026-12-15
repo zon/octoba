@@ -17,8 +17,9 @@ const (
 	// DeadLetterPhaseDispatch is the dead-letter phase for dispatch failures.
 	DeadLetterPhaseDispatch = "dispatch"
 
-	deadLetterHeaderPrefix = "Octoba-"
-	deadLetterBodyMissing  = "Octoba-Body-Missing"
+	deadLetterHeaderPrefix     = "Octoba-"
+	deadLetterBodyMissing      = "Octoba-Body-Missing"
+	deadLetterErrorHeaderLimit = 1024
 )
 
 // DeadLetterFailure holds the failed attempt values.
@@ -103,8 +104,12 @@ func RenderDispatchDeadLetter(deadLetter DispatchDeadLetter, payloadLimit int64)
 		data = nil
 	}
 
+	reservedPrefix := strings.ToLower(deadLetterHeaderPrefix)
 	messageHeaders := nats.Header{}
 	for key, values := range headers {
+		if strings.HasPrefix(strings.ToLower(key), reservedPrefix) {
+			continue
+		}
 		messageHeaders[key] = append([]string(nil), values...)
 	}
 	setDeadLetterHeaders(messageHeaders, failure, source)
@@ -136,12 +141,20 @@ func setDeadLetterHeaders(headers nats.Header, failure DeadLetterFailure, source
 	headers.Set(deadLetterHeaderPrefix+"Workflow", failure.Workflow)
 	headers.Set(deadLetterHeaderPrefix+"Namespace", failure.Namespace)
 	headers.Set(deadLetterHeaderPrefix+"Attempt", strconv.Itoa(failure.Attempt))
-	headers.Set(deadLetterHeaderPrefix+"Error", failure.Error)
+	headers.Set(deadLetterHeaderPrefix+"Error", deadLetterHeaderValue(failure.Error))
 	headers.Set(deadLetterHeaderPrefix+"Time", failure.Time)
 	headers.Set(deadLetterHeaderPrefix+"Stream", source.Stream)
 	headers.Set(deadLetterHeaderPrefix+"Epoch", source.Epoch)
 	headers.Set(deadLetterHeaderPrefix+"Sequence", strconv.FormatUint(source.Sequence, 10))
 	headers.Set(deadLetterHeaderPrefix+"Subject", source.Subject)
+}
+
+func deadLetterHeaderValue(value string) string {
+	value = strings.NewReplacer("\r", " ", "\n", " ").Replace(value)
+	if len(value) > deadLetterErrorHeaderLimit {
+		value = value[:deadLetterErrorHeaderLimit]
+	}
+	return value
 }
 
 func dispatchDeadLetterID(deadLetter DispatchDeadLetter) string {

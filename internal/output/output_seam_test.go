@@ -212,6 +212,22 @@ func TestRunReportsMissingWorkConfig(t *testing.T) {
 	}
 }
 
+func TestOSFilesystemWriteFileCreatesParentDirectories(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "reviews", "review.json")
+
+	if err := (OSFilesystem{}).WriteFile(path, []byte(`{"review":"created"}`), 0o644); err != nil {
+		t.Fatalf("WriteFile(%q) error = %v", path, err)
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile(%q) error = %v", path, err)
+	}
+	if string(got) != `{"review":"created"}` {
+		t.Errorf("output file = %q, want the file content", got)
+	}
+}
+
 func TestRunReportsWriteFailure(t *testing.T) {
 	configPath := writePublishConfig(t, publishWorkConfig)
 	files := newFakeFilesystem()

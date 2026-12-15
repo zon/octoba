@@ -166,14 +166,15 @@ func (j jetStream) PullSubscribe(subject, durable string, options ...nats.SubOpt
 	return j.context.PullSubscribe(subject, durable, options...)
 }
 
-// KubernetesClient reads dispatcher ConfigMaps through a typed client.
+// KubernetesClient reads dispatcher ConfigMaps through a typed client bound to one namespace.
 type KubernetesClient struct {
 	ConfigMaps typedcorev1.ConfigMapInterface
+	Namespace  string
 }
 
 // NewKubernetesClient returns a Kubernetes client for one namespace.
-func NewKubernetesClient(configMaps typedcorev1.ConfigMapInterface) *KubernetesClient {
-	return &KubernetesClient{ConfigMaps: configMaps}
+func NewKubernetesClient(configMaps typedcorev1.ConfigMapInterface, namespace string) *KubernetesClient {
+	return &KubernetesClient{ConfigMaps: configMaps, Namespace: namespace}
 }
 
 // ListConfigMaps lists dispatcher ConfigMaps.
@@ -196,6 +197,9 @@ func (c *KubernetesClient) WatchConfigMaps(ctx context.Context, options metav1.L
 func (c *KubernetesClient) GetConfigMap(ctx context.Context, namespace, name string) (*corev1.ConfigMap, error) {
 	if c == nil || c.ConfigMaps == nil {
 		return nil, fmt.Errorf("get ConfigMap: Kubernetes client is nil")
+	}
+	if namespace != c.Namespace {
+		return nil, fmt.Errorf("get ConfigMap %q: namespace %q does not match client namespace %q", name, namespace, c.Namespace)
 	}
 	return c.ConfigMaps.Get(ctx, name, metav1.GetOptions{})
 }
@@ -220,6 +224,9 @@ func (c *KubernetesClient) UpdateConfigMap(ctx context.Context, configMap *corev
 func (c *KubernetesClient) DeleteConfigMap(ctx context.Context, namespace, name string) error {
 	if c == nil || c.ConfigMaps == nil {
 		return fmt.Errorf("delete ConfigMap: Kubernetes client is nil")
+	}
+	if namespace != c.Namespace {
+		return fmt.Errorf("delete ConfigMap %q: namespace %q does not match client namespace %q", name, namespace, c.Namespace)
 	}
 	return c.ConfigMaps.Delete(ctx, name, metav1.DeleteOptions{})
 }

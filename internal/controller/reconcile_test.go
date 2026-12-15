@@ -7,7 +7,9 @@ import (
 
 	"github.com/zon/octoba/internal/apply"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 func TestBuildPlanCreatesUpdatesAndPrunesGeneratedResources(t *testing.T) {
@@ -324,7 +326,7 @@ func TestReconcileReportsCronWorkflowNameConflict(t *testing.T) {
 	}
 }
 
-func TestReconcileReportsInvalidWhenCronWorkflowWriteFails(t *testing.T) {
+func TestReconcileReportsErrorWhenCronWorkflowWriteFails(t *testing.T) {
 	writeErr := errors.New("CronWorkflow write failed")
 	tests := []struct {
 		name    string
@@ -376,7 +378,7 @@ func TestReconcileReportsInvalidWhenCronWorkflowWriteFails(t *testing.T) {
 			if err == nil {
 				t.Fatal("Reconcile() error = nil, want the CronWorkflow write failure")
 			}
-			assertReady(t, status.last, "False", ReasonInvalid)
+			assertReady(t, status.last, "False", ReasonError)
 			assertMessage(t, status.last, writeErr.Error())
 		})
 	}
@@ -401,6 +403,52 @@ func TestReconcileRetriesCronWorkflowWriteOnNextPass(t *testing.T) {
 	if _, ok := store.cronWorkflows["weekday-report"]; !ok {
 		t.Error("CronWorkflow was not created after the next reconcile")
 	}
+}
+
+func TestReconcileReturnsCronWorkflowCRDCheckError(t *testing.T) {
+	checkErr := errors.New("forbidden")
+	cfg := testConfig()
+	store := &memoryStore{}
+	status := &memoryStatus{}
+	reconciler := testReconciler(store, testSecrets(cfg), status)
+	reconciler.CRDs = crdCheckerFunc(func(context.Context, string) error {
+		return checkErr
+	})
+
+	err := reconciler.Reconcile(context.Background(), cfg)
+	if !errors.Is(err, checkErr) {
+		t.Fatalf("Reconcile() error = %v, want %v", err, checkErr)
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf("operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+	}
+}
+
+func TestReconcileTreatsMissingCronWorkflowCRDAsAbsent(t *testing.T) {
+	cfg := testConfig()
+	status := &memoryStatus{}
+	reconciler := testReconciler(&memoryStore{}, testSecrets(cfg), status)
+	reconciler.CRDs = crdCheckerFunc(func(context.Context, string) error {
+		return apierrors.NewNotFound(
+			schema.GroupResource{
+				Group:    "apiextensions.k8s.io",
+				Resource: "customresourcedefinitions",
+			},
+			cronWorkflowCRDName,
+		)
+	})
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	assertReady(t, status.last, "True", ReasonReconciled)
+}
+
+type crdCheckerFunc func(context.Context, string) error
+
+func (f crdCheckerFunc) CheckCRD(ctx context.Context, name string) error {
+	return f(ctx, name)
 }
 
 func TestBuildPlanRejectsNameConflictBeforeChanges(t *testing.T) {
@@ -449,7 +497,11 @@ func TestReconcileExecutesPlan(t *testing.T) {
 			testOwnedWorkConfigMap(cfg, "orders-old-work"),
 		},
 	}}
-	reconciler := &Reconciler{Resources: store, Cluster: testCluster()}
+	reconciler := &Reconciler{
+		Resources: store,
+		Cluster:   testCluster(),
+		Secrets:   &memorySecretReader{secrets: testSecrets(cfg)},
+	}
 
 	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
@@ -479,7 +531,11 @@ func TestReconcileAllContinuesAfterOneConfigFails(t *testing.T) {
 	bad.Spec.Triggers[0].TTL = "not-a-duration"
 
 	store := &memoryStore{}
-	reconciler := &Reconciler{Resources: store, Cluster: testCluster()}
+	reconciler := &Reconciler{
+		Resources: store,
+		Cluster:   testCluster(),
+		Secrets:   &memorySecretReader{secrets: testSecrets(good)},
+	}
 
 	err := reconciler.ReconcileAll(context.Background(), []*apply.OctobaConfig{bad, good})
 	if err == nil {

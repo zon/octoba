@@ -181,6 +181,63 @@ func TestReconcileResetsActivationSequencesWhenStreamEpochChanges(t *testing.T) 
 	}
 }
 
+func TestReconcileDoesNotModifyStreamWhenRenderOrSizeFails(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  func() *apply.OctobaConfig
+	}{
+		{
+			name: "invalid TTL",
+			cfg: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].TTL = "not-a-duration"
+				return cfg
+			},
+		},
+		{
+			name: "oversized resource",
+			cfg: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[1].Args = []string{strings.Repeat("a", maxResourceBytes)}
+				return cfg
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := tt.cfg()
+			store := &memoryStore{}
+			status := &memoryStatus{}
+			client := fake.NewSimpleClientset()
+			leases := client.CoordinationV1().Leases("octoba")
+			stream := &controllerStream{
+				info: &nats.StreamInfo{
+					Created: fixedTime("2026-12-02T12:00:00Z"),
+					Config:  nats.StreamConfig{Name: "octoba"},
+				},
+			}
+
+			reconciler := testReconciler(store, testSecrets(cfg), status)
+			reconciler.Stream = stream
+			reconciler.Leases = leases
+			reconciler.LeaseOptions = testLeaseOptions("controller-test")
+
+			if err := reconciler.Reconcile(context.Background(), cfg); err == nil {
+				t.Fatal("Reconcile() error = nil, want validation failure")
+			}
+			if len(stream.updates) != 0 {
+				t.Errorf("stream updates = %d, want none", len(stream.updates))
+			}
+			if got := stream.info.Config.Subjects; len(got) != 0 {
+				t.Errorf("stream subjects = %v, want none", got)
+			}
+			if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+				t.Errorf("resource operations = %d, want none", len(store.creates)+len(store.updates)+len(store.deletes))
+			}
+		})
+	}
+}
+
 func TestReconcileReportsStreamRejectedSubjectBeforeResourceChanges(t *testing.T) {
 	cfg := testConfig()
 	store := &memoryStore{}
