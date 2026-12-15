@@ -104,7 +104,8 @@ func (c *Config) resolveRepos() error {
 			}
 		}
 
-		if previous, ok := owners[repo.Dir]; ok {
+		dirKey := strings.ToLower(repo.Dir)
+		if previous, ok := owners[dirKey]; ok {
 			return &Error{
 				File:  c.File,
 				Field: fmt.Sprintf("repos[%d].dir", index),
@@ -116,7 +117,7 @@ func (c *Config) resolveRepos() error {
 				),
 			}
 		}
-		owners[repo.Dir] = index
+		owners[dirKey] = index
 
 		if repo.WorkingDir {
 			if workingDirOwner >= 0 {
@@ -155,6 +156,8 @@ func validateRepoDir(repo *Repo) error {
 	switch {
 	case repo.Dir == "":
 		return fmt.Errorf("repository %q: dir is empty", repo.URI)
+	case repo.Dir != strings.TrimSpace(repo.Dir):
+		return fmt.Errorf("repository %q: dir %q has leading or trailing whitespace", repo.URI, repo.Dir)
 	case repo.Dir == "." || repo.Dir == "..":
 		return fmt.Errorf("repository %q: dir %q is not a path segment", repo.URI, repo.Dir)
 	case strings.ContainsAny(repo.Dir, `/\`):

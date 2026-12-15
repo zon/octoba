@@ -133,7 +133,7 @@ A string is short form for `{uri: <string>}`.
 
 The repository goes into the work directory under its base name. The base name is the last part of the `uri` path without `.git`. For `github.com/zon/octoba`, the default `dir` is `octoba`.
 
-`dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`. Two repositories in one config file must not use the same directory.
+`dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`, and cannot have leading or trailing whitespace. Two repositories in one config file must not use the same directory, ignoring case.
 
 `branch` checks out that branch after the clone. Without it, the clone uses the default branch.
 
