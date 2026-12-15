@@ -262,11 +262,14 @@ func (s *KubernetesResourceStore) updateWorkflowTemplate(ctx context.Context, te
 		return wrapResourceError("get", workflowTemplateResourceObject(template), err)
 	}
 
-	object, err := workflowTemplateObject(template)
+	desired, err := workflowTemplateObject(template)
 	if err != nil {
 		return err
 	}
-	object.SetResourceVersion(current.GetResourceVersion())
+	object, err := mergeRenderedObject(current, desired, workflowTemplateRenderedFields)
+	if err != nil {
+		return fmt.Errorf("update WorkflowTemplate %q: %w", template.Name, err)
+	}
 
 	_, err = s.Dynamic.Resource(workflowTemplateResource).Namespace(template.Namespace).Update(ctx, object, metav1.UpdateOptions{})
 	return wrapResourceError("update", workflowTemplateResourceObject(template), err)
@@ -307,11 +310,14 @@ func (s *KubernetesResourceStore) updateCronWorkflow(ctx context.Context, cronWo
 		return wrapResourceError("get", cronWorkflowResourceObject(cronWorkflow), err)
 	}
 
-	object, err := cronWorkflowObject(cronWorkflow)
+	desired, err := cronWorkflowObject(cronWorkflow)
 	if err != nil {
 		return err
 	}
-	object.SetResourceVersion(current.GetResourceVersion())
+	object, err := mergeRenderedObject(current, desired, cronWorkflowRenderedFields)
+	if err != nil {
+		return fmt.Errorf("update CronWorkflow %q: %w", cronWorkflow.Name, err)
+	}
 
 	_, err = s.Dynamic.Resource(cronWorkflowResource).Namespace(cronWorkflow.Namespace).Update(ctx, object, metav1.UpdateOptions{})
 	return wrapResourceError("update", cronWorkflowResourceObject(cronWorkflow), err)
@@ -336,6 +342,70 @@ func (s *KubernetesResourceStore) deleteCronWorkflow(ctx context.Context, resour
 func backgroundDeleteOptions() metav1.DeleteOptions {
 	policy := metav1.DeletePropagationBackground
 	return metav1.DeleteOptions{PropagationPolicy: &policy}
+}
+
+var (
+	workflowTemplateRenderedFields = [][]string{
+		{"spec", "arguments"},
+		{"spec", "entrypoint"},
+		{"spec", "synchronization"},
+		{"spec", "ttlStrategy"},
+		{"spec", "templates"},
+	}
+	cronWorkflowRenderedFields = [][]string{
+		{"spec", "schedules"},
+		{"spec", "timezone"},
+		{"spec", "concurrencyPolicy"},
+		{"spec", "workflowSpec", "workflowTemplateRef"},
+		{"spec", "workflowSpec", "arguments"},
+	}
+)
+
+// mergeRenderedObject applies the fields Octoba renders onto the object fetched
+// from the server, preserving unmodeled spec fields and metadata.
+func mergeRenderedObject(current, rendered *unstructured.Unstructured, fields [][]string) (*unstructured.Unstructured, error) {
+	merged := current.DeepCopy()
+	for _, keys := range [][]string{{"metadata", "labels"}, {"metadata", "annotations"}} {
+		if err := mergeStringMapField(merged, rendered, keys...); err != nil {
+			return nil, err
+		}
+	}
+	for _, field := range fields {
+		if err := replaceField(merged, rendered, field); err != nil {
+			return nil, err
+		}
+	}
+	return merged, nil
+}
+
+func mergeStringMapField(current, rendered *unstructured.Unstructured, keys ...string) error {
+	desired, found, err := unstructured.NestedStringMap(rendered.Object, keys...)
+	if err != nil || !found {
+		return err
+	}
+	existing, _, err := unstructured.NestedStringMap(current.Object, keys...)
+	if err != nil {
+		return err
+	}
+	if existing == nil {
+		existing = make(map[string]string, len(desired))
+	}
+	for key, value := range desired {
+		existing[key] = value
+	}
+	return unstructured.SetNestedStringMap(current.Object, existing, keys...)
+}
+
+func replaceField(current, rendered *unstructured.Unstructured, keys []string) error {
+	value, found, err := unstructured.NestedFieldNoCopy(rendered.Object, keys...)
+	if err != nil {
+		return err
+	}
+	if !found {
+		unstructured.RemoveNestedField(current.Object, keys...)
+		return nil
+	}
+	return unstructured.SetNestedField(current.Object, value, keys...)
 }
 
 func cronWorkflowObject(cronWorkflow *CronWorkflow) (*unstructured.Unstructured, error) {
