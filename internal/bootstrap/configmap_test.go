@@ -21,7 +21,8 @@ import (
 )
 
 type renderedClusterConfig struct {
-	NATS struct {
+	RepoNamespaces []string `yaml:"repoNamespaces"`
+	NATS           struct {
 		URL    string `yaml:"url"`
 		Secret string `yaml:"secret"`
 		Auth   string `yaml:"auth"`
@@ -40,15 +41,17 @@ func TestRenderConfigMap(t *testing.T) {
 	payload := resource.MustParse("1Mi")
 
 	tests := []struct {
-		name       string
-		namespace  string
-		connection Connection
-		stream     string
-		limits     Limits
+		name           string
+		namespace      string
+		repoNamespaces []string
+		connection     Connection
+		stream         string
+		limits         Limits
 	}{
 		{
-			name:      "basic connection",
-			namespace: "octoba",
+			name:           "basic connection",
+			namespace:      "octoba",
+			repoNamespaces: []string{"shop"},
 			connection: Connection{
 				URL:    "nats://nats.octoba.svc:4222",
 				Secret: "nats",
@@ -63,8 +66,9 @@ func TestRenderConfigMap(t *testing.T) {
 			},
 		},
 		{
-			name:      "token with TLS in another namespace",
-			namespace: "flows",
+			name:           "token with TLS in another namespace",
+			namespace:      "flows",
+			repoNamespaces: []string{"shop", "billing"},
 			connection: Connection{
 				URL:    "nats://nats.flows.svc:4222",
 				Secret: "credentials",
@@ -83,7 +87,7 @@ func TestRenderConfigMap(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			configMap, err := RenderConfigMap(tt.namespace, tt.connection, tt.stream, tt.limits)
+			configMap, err := RenderConfigMap(tt.namespace, tt.repoNamespaces, tt.connection, tt.stream, tt.limits)
 			if err != nil {
 				t.Fatalf("RenderConfigMap() error = %v", err)
 			}
@@ -115,6 +119,9 @@ func TestRenderConfigMap(t *testing.T) {
 				t.Fatalf("decode cluster.yaml: %v\n%s", err, data)
 			}
 
+			if !reflect.DeepEqual(config.RepoNamespaces, tt.repoNamespaces) {
+				t.Errorf("repoNamespaces = %v, want %v", config.RepoNamespaces, tt.repoNamespaces)
+			}
 			if config.NATS.URL != tt.connection.URL {
 				t.Errorf("nats.url = %q, want %q", config.NATS.URL, tt.connection.URL)
 			}
@@ -175,7 +182,7 @@ func TestRenderConfigMapRejectsInvalidPayload(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := RenderConfigMap("octoba", Connection{}, "octoba", Limits{NATSPayload: tt.payload})
+			_, err := RenderConfigMap("octoba", []string{"shop"}, Connection{}, "octoba", Limits{NATSPayload: tt.payload})
 			if err == nil {
 				t.Fatal("RenderConfigMap() error = nil, want an error")
 			}
@@ -269,7 +276,7 @@ func TestApplyConfigMap(t *testing.T) {
 					t.Fatalf("seed ConfigMap: %v", err)
 				}
 			}
-			desired, err := RenderConfigMap("octoba", connection, "octoba", limits)
+			desired, err := RenderConfigMap("octoba", []string{"shop"}, connection, "octoba", limits)
 			if err != nil {
 				t.Fatalf("RenderConfigMap() error = %v", err)
 			}
@@ -289,6 +296,9 @@ func TestApplyConfigMap(t *testing.T) {
 			var config renderedClusterConfig
 			if err := yaml.Unmarshal([]byte(got.Data["cluster.yaml"]), &config); err != nil {
 				t.Fatalf("decode cluster.yaml: %v", err)
+			}
+			if !reflect.DeepEqual(config.RepoNamespaces, []string{"shop"}) {
+				t.Errorf("repoNamespaces = %v, want %v", config.RepoNamespaces, []string{"shop"})
 			}
 			if config.NATS.URL != connection.URL {
 				t.Errorf("nats.url = %q, want %q", config.NATS.URL, connection.URL)
@@ -316,7 +326,7 @@ func TestApplyConfigMap(t *testing.T) {
 
 func TestApplyConfigMapSkipsUnchanged(t *testing.T) {
 	payload := resource.MustParse("1Mi")
-	desired, err := RenderConfigMap("octoba", Connection{
+	desired, err := RenderConfigMap("octoba", []string{"shop"}, Connection{
 		URL:    "nats://nats.octoba.svc:4222",
 		Secret: "nats",
 		Auth:   AuthBasic,
@@ -374,7 +384,7 @@ func TestApplyConfigMapRetries(t *testing.T) {
 			return false, nil, nil
 		})
 
-		desired, err := RenderConfigMap("octoba", connection, "octoba", limits)
+		desired, err := RenderConfigMap("octoba", []string{"shop"}, connection, "octoba", limits)
 		if err != nil {
 			t.Fatalf("RenderConfigMap() error = %v", err)
 		}
@@ -401,7 +411,7 @@ func TestApplyConfigMapRetries(t *testing.T) {
 			return false, nil, nil
 		})
 
-		desired, err := RenderConfigMap("octoba", connection, "octoba", limits)
+		desired, err := RenderConfigMap("octoba", []string{"shop"}, connection, "octoba", limits)
 		if err != nil {
 			t.Fatalf("RenderConfigMap() error = %v", err)
 		}
