@@ -28,6 +28,43 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+func TestControllerEnqueueSendsEvent(t *testing.T) {
+	cfg := testConfig()
+	events := make(chan configEvent, 1)
+	controller := &Controller{}
+
+	controller.enqueue(context.Background(), events, storedConfig(t, cfg), true)
+
+	select {
+	case event := <-events:
+		if event.config.Name != cfg.Name || !event.deleted {
+			t.Errorf("event = %+v, want deleted %q", event, cfg.Name)
+		}
+	default:
+		t.Fatal("enqueue() did not send an event")
+	}
+}
+
+func TestControllerEnqueueStopsWhenContextIsCancelled(t *testing.T) {
+	cfg := testConfig()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	events := make(chan configEvent)
+	controller := &Controller{}
+	done := make(chan struct{})
+
+	go func() {
+		controller.enqueue(ctx, events, storedConfig(t, cfg), false)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("enqueue() blocked after its context was cancelled")
+	}
+}
+
 func TestControllerReconcileListsAndReconcilesConfigs(t *testing.T) {
 	cfg := testConfig()
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cfg)

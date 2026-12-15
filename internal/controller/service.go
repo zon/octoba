@@ -115,27 +115,29 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 	events := make(chan configEvent, 128)
 	configMapEvents := make(chan *corev1.ConfigMap, 16)
+	watchCtx, cancelWatch := context.WithCancel(ctx)
+	defer cancelWatch()
 
 	factory := dynamicinformer.NewDynamicSharedInformerFactory(c.Dynamic, c.resyncPeriod())
 	informer := factory.ForResource(octobaConfigResource).Informer()
 	_, err = informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(object interface{}) {
-			c.enqueue(events, object, false)
+			c.enqueue(watchCtx, events, object, false)
 		},
 		UpdateFunc: func(_, object interface{}) {
-			c.enqueue(events, object, false)
+			c.enqueue(watchCtx, events, object, false)
 		},
 		DeleteFunc: func(object interface{}) {
-			c.enqueue(events, object, true)
+			c.enqueue(watchCtx, events, object, true)
 		},
 	})
 	if err != nil {
 		return fmt.Errorf("watch OctobaConfig resources: %w", err)
 	}
 
-	factory.Start(ctx.Done())
-	factory.WaitForCacheSync(ctx.Done())
-	if err := c.watchConfigMaps(ctx, configMapEvents); err != nil {
+	factory.Start(watchCtx.Done())
+	factory.WaitForCacheSync(watchCtx.Done())
+	if err := c.watchConfigMaps(watchCtx, configMapEvents); err != nil {
 		return err
 	}
 
@@ -458,7 +460,12 @@ func (c *Controller) listConfigs(ctx context.Context, namespaces []string) ([]*a
 	return configs, nil
 }
 
-func (c *Controller) enqueue(events chan<- configEvent, object interface{}, deleted bool) {
+func (c *Controller) enqueue(
+	ctx context.Context,
+	events chan<- configEvent,
+	object interface{},
+	deleted bool,
+) {
 	if tombstone, ok := object.(cache.DeletedFinalStateUnknown); ok {
 		object = tombstone.Obj
 	}
@@ -471,7 +478,10 @@ func (c *Controller) enqueue(events chan<- configEvent, object interface{}, dele
 		c.logf("controller: read OctobaConfig: %v", err)
 		return
 	}
-	events <- configEvent{config: cfg, deleted: deleted}
+	select {
+	case events <- configEvent{config: cfg, deleted: deleted}:
+	case <-ctx.Done():
+	}
 }
 
 func (c *Controller) logf(format string, values ...interface{}) {
