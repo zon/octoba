@@ -16,7 +16,7 @@ It SHALL fail before creating a Workflow when a matching trigger sets `input.sch
 
 It SHALL read the `cluster` ConfigMap named by the matching config's `spec.octobaNamespace` for the NATS connection, payload limit, and workflow TTL. It SHALL reject a payload larger than `limits.natsPayload`.
 
-It SHALL post one Argo Workflow in the target namespace. The Workflow SHALL publish the payload to `<subject>` as a NATS message through the workflow output path. It SHALL use the `publishImage` from the matching `OctobaConfig`. When `publishImage` is absent, it SHALL use `ghcr.io/zon/octoba` tagged with the CLI version without its leading `v`. It MUST NOT use a trigger image or the config `image`. The Workflow SHALL carry the NATS connection environment and mount the `octoba-nats` Secret.
+It SHALL post one Argo Workflow in the target namespace. The Workflow SHALL publish the payload to `<subject>` as a NATS message through the workflow output path. The Workflow environment SHALL carry the payload. Publish payloads are not intended for sensitive data. It SHALL use the `publishImage` from the matching `OctobaConfig`. When `publishImage` is absent, it SHALL use `ghcr.io/zon/octoba` tagged with the CLI version without its leading `v`. It MUST NOT use a trigger image or the config `image`. The Workflow SHALL carry the NATS connection environment and mount the `octoba-nats` Secret.
 
 The command SHALL NOT connect to NATS. It SHALL exit 0 when it creates the Workflow. It SHALL exit 1 when a check fails, the config or payload cannot be read, no trigger matches, or the API rejects the Workflow.
 
