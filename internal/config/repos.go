@@ -148,6 +148,7 @@ func validateGitHubInstallationID(repo *Repo) error {
 	if err != nil || id <= 0 {
 		return fmt.Errorf("githubInstallationId must be a positive integer, got %q", repo.GitHubInstallationID)
 	}
+	repo.GitHubInstallationID = strconv.FormatInt(id, 10)
 	return nil
 }
 
