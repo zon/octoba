@@ -403,12 +403,34 @@ func TestRenderWebhooks(t *testing.T) {
 	if deployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"] == controllerDeployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"] {
 		t.Errorf("webhooks and controller selectors both use component %q", deployment.Spec.Selector.MatchLabels["app.kubernetes.io/component"])
 	}
-	container := deployment.Spec.Template.Spec.Containers[0]
+	podSpec := deployment.Spec.Template.Spec
+	if podSpec.AutomountServiceAccountToken == nil || *podSpec.AutomountServiceAccountToken {
+		t.Errorf("automountServiceAccountToken = %v, want false", podSpec.AutomountServiceAccountToken)
+	}
+	if podSpec.SecurityContext == nil {
+		t.Fatalf("pod securityContext = nil, want a security context")
+	}
+	if podSpec.SecurityContext.RunAsNonRoot == nil || !*podSpec.SecurityContext.RunAsNonRoot {
+		t.Errorf("runAsNonRoot = %v, want true", podSpec.SecurityContext.RunAsNonRoot)
+	}
+	if podSpec.SecurityContext.SeccompProfile == nil || podSpec.SecurityContext.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Errorf("seccompProfile = %+v, want RuntimeDefault", podSpec.SecurityContext.SeccompProfile)
+	}
+	container := podSpec.Containers[0]
 	if got := container.Image; got != "ghcr.io/zon/octoba:1.2.3" {
 		t.Errorf("image = %q", got)
 	}
 	if len(container.Command) != 2 || container.Command[0] != "octoba" || container.Command[1] != "gateway" {
 		t.Errorf("command = %v, want [octoba gateway]", container.Command)
+	}
+	if container.SecurityContext == nil {
+		t.Fatalf("container securityContext = nil, want a security context")
+	}
+	if container.SecurityContext.AllowPrivilegeEscalation == nil || *container.SecurityContext.AllowPrivilegeEscalation {
+		t.Errorf("allowPrivilegeEscalation = %v, want false", container.SecurityContext.AllowPrivilegeEscalation)
+	}
+	if drop := container.SecurityContext.Capabilities; drop == nil || !reflect.DeepEqual(drop.Drop, []corev1.Capability{"ALL"}) {
+		t.Errorf("capabilities = %+v, want drop ALL", drop)
 	}
 	if len(container.Ports) != 1 || container.Ports[0].ContainerPort != 8443 {
 		t.Errorf("ports = %+v, want 8443", container.Ports)
