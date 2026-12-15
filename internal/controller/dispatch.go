@@ -131,6 +131,7 @@ func (s *DispatchService) Sync(ctx context.Context, cfg *apply.OctobaConfig) {
 	}
 	go func() {
 		defer close(loop.done)
+		defer cancel()
 		s.runLoop(loopCtx, consumer, config)
 		s.mu.Lock()
 		if s.loops[key] == loop {
