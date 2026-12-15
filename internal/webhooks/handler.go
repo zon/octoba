@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync/atomic"
 
@@ -25,6 +24,7 @@ type MessagePublisher interface {
 // Snapshot is the gateway configuration used to handle one request.
 type Snapshot struct {
 	Config  *Config
+	Routes  []Route
 	Secrets map[string]string
 }
 
@@ -105,8 +105,20 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 
+	route := findRoute(snapshot.Routes, repo.URI)
+	if route == nil {
+		response.WriteHeader(http.StatusAccepted)
+		return
+	}
+
 	event := strings.ToLower(request.Header.Get("X-GitHub-Event"))
 	if event == "" || validateEvent(event) != nil {
+		response.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	subjects := matchingSubjects(route.Webhooks, event, body)
+	if len(subjects) == 0 {
 		response.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -116,11 +128,48 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	if err := h.publish(repo, event, body, request.Header); err != nil {
+	if err := h.publish(subjects, body, request.Header); err != nil {
 		response.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	response.WriteHeader(http.StatusAccepted)
+}
+
+func findRoute(routes []Route, uri string) *Route {
+	for index := range routes {
+		normalized, err := normalizeURI(routes[index].URI)
+		if err != nil || normalized != uri {
+			continue
+		}
+		return &routes[index]
+	}
+	return nil
+}
+
+func matchingSubjects(webhooks []RouteWebhook, event string, body []byte) []string {
+	var subjects []string
+	for _, webhook := range webhooks {
+		if !matchesEvent(webhook.Events, event) {
+			continue
+		}
+		if !matchesFilters(webhook.Filters, body) {
+			continue
+		}
+		subjects = append(subjects, webhook.Subject)
+	}
+	return subjects
+}
+
+func matchesEvent(events []string, event string) bool {
+	if len(events) == 0 {
+		return true
+	}
+	for _, configured := range events {
+		if strings.EqualFold(configured, event) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Handler) readBody(response http.ResponseWriter, request *http.Request) ([]byte, bool) {
@@ -199,17 +248,9 @@ func (h *Handler) logf(format string, values ...any) {
 	logger.Printf(format, values...)
 }
 
-func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader http.Header) error {
+func (h *Handler) publish(subjects []string, body []byte, requestHeader http.Header) error {
 	if h.publisher == nil {
 		return errors.New("publish webhook: publisher is nil")
-	}
-	if err := validateEvent(event); err != nil {
-		return fmt.Errorf("publish webhook: %w", err)
-	}
-
-	_, path, found := strings.Cut(repo.URI, "/")
-	if !found || path == "" {
-		return errors.New("publish webhook: repo URI has no path")
 	}
 
 	headers := forwardHeaders(requestHeader)
@@ -217,25 +258,21 @@ func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader h
 		headers.Set(nats.MsgIdHdr, delivery)
 	}
 
-	message := &nats.Msg{
-		Subject: "github." + repoSubjectPath(repo.URI) + "." + event,
-		Header:  headers,
-		Data:    body,
-	}
-	ack, err := h.publisher.PublishMsg(message)
-	if err != nil {
-		return err
-	}
-	if ack == nil {
-		return errors.New("publish webhook: no acknowledgement")
+	for _, subject := range subjects {
+		message := &nats.Msg{
+			Subject: subject,
+			Header:  cloneHeader(headers),
+			Data:    body,
+		}
+		ack, err := h.publisher.PublishMsg(message)
+		if err != nil {
+			return err
+		}
+		if ack == nil {
+			return errors.New("publish webhook: no acknowledgement")
+		}
 	}
 	return nil
-}
-
-func repoSubjectPath(uri string) string {
-	_, path, _ := strings.Cut(uri, "/")
-	path = strings.ReplaceAll(url.PathEscape(path), "%2F", "/")
-	return strings.ReplaceAll(path, ".", "%2E")
 }
 
 var forwardedHeaders = []string{
@@ -255,6 +292,14 @@ func forwardHeaders(source http.Header) nats.Header {
 		if len(values) == 0 {
 			continue
 		}
+		headers[key] = append([]string(nil), values...)
+	}
+	return headers
+}
+
+func cloneHeader(source nats.Header) nats.Header {
+	headers := make(nats.Header, len(source))
+	for key, values := range source {
 		headers[key] = append([]string(nil), values...)
 	}
 	return headers

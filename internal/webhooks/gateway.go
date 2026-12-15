@@ -16,6 +16,8 @@ import (
 const (
 	// ConfigFilename is the webhooks config file under the config directory.
 	ConfigFilename = "webhooks.yaml"
+	// RoutesFilename is the webhook routes file under the config directory.
+	RoutesFilename = RoutesConfigMapKey
 	// CertificateFile is the TLS certificate file under the TLS directory.
 	CertificateFile = "tls.crt"
 	// KeyFile is the TLS private key file under the TLS directory.

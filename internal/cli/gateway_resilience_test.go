@@ -188,6 +188,15 @@ repos:
 	if err := os.WriteFile(filepath.Join(configDir, webhooks.ConfigFilename), []byte(config), 0o600); err != nil {
 		t.Fatalf("write webhooks config: %v", err)
 	}
+	routes := `routes:
+  - uri: github.com/zon/octoba
+    webhooks:
+      - subject: github.zon/octoba.push
+        events: [push]
+`
+	if err := os.WriteFile(filepath.Join(configDir, webhooks.RoutesConfigMapKey), []byte(routes), 0o600); err != nil {
+		t.Fatalf("write webhook routes: %v", err)
+	}
 
 	if err := os.MkdirAll(credentialDir, 0o700); err != nil {
 		t.Fatalf("create credential directory: %v", err)
