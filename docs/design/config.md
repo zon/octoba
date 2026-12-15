@@ -222,7 +222,7 @@ schedule:
     prompt: Summarize yesterday's orders
 ```
 
-The key is a standard cron expression or an `@` descriptor Argo accepts. Octoba interprets it in UTC, unless a `TZ=` or `CRON_TZ=` prefix sets the timezone. It must not be empty. A cron key holds one workflow.
+The key uses the [Argo Workflows cron schedule](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/) syntax. Octoba uses UTC unless a `TZ=` or `CRON_TZ=` prefix sets the timezone. It must not be empty. A cron key holds one workflow.
 
 The value is a workflow. A schedule must not set `subjects`. It has no source message, so it must not use input mapping in `prompt`, `command`, `args`, or an output `default`.
 

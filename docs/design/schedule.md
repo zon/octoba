@@ -15,7 +15,7 @@ schedule:
     command: [./sync.sh]
 ```
 
-The key is a standard cron expression or an `@` descriptor Argo accepts. Octoba interprets it in UTC, unless a `TZ=` or `CRON_TZ=` prefix sets the timezone. The key must not be empty.
+The key uses the [Argo Workflows cron schedule](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/) syntax. Octoba uses UTC unless a `TZ=` or `CRON_TZ=` prefix sets the timezone. The key must not be empty.
 
 The value is a workflow. A schedule's workflow:
 
@@ -65,7 +65,7 @@ The controller creates one Argo `CronWorkflow` for each schedule entry.
 
 The schedule's template passes `{{workflow.name}}` as the run name. Argo adds a timestamp suffix to the run name, so every run has a unique value.
 
-Octoba sets `spec.schedules`. The field requires Argo Workflows 3.6 or later.
+Octoba sets `spec.schedules` and `spec.timezone`. The `spec.schedules` field requires Argo Workflows 3.6 or later. See [Argo Workflows CronWorkflows](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/).
 
 `concurrencyPolicy: Forbid` skips a run when the previous run is still active. A workflow `mutex` still serializes the run with other workflows. `startingDeadlineSeconds` stays at Argo's default, so a run missed while the controller is down is not caught up.
 
@@ -75,7 +75,7 @@ The CronWorkflow carries the `OctobaConfig` ownerReference. Kubernetes garbage c
 
 ## Reconcile
 
-The controller reconciles a CronWorkflow like a WorkflowTemplate and work ConfigMap. It validates the cron grammar and the schedule fields. It checks the CronWorkflow CRD when the spec has a schedule. It creates, updates, or deletes CronWorkflows to match the spec. It sets `Ready=False` with `NameConflict` when a generated name belongs to another config.
+The controller reconciles a CronWorkflow like a WorkflowTemplate and work ConfigMap. It validates each cron expression as [Argo Workflows](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/) does and validates the schedule fields. It checks the CronWorkflow CRD when the spec has a schedule. It creates, updates, or deletes CronWorkflows to match the spec. It sets `Ready=False` with `NameConflict` when a generated name belongs to another config.
 
 When a CronWorkflow write fails, the controller sets `Ready=False` with `Invalid`. The controller retries on the next event or resync.
 
