@@ -243,6 +243,31 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
 			contains:  []string{"/run/secrets", "already"},
 		},
 		{
+			name: "top-level overlapping destination",
+			config: `secrets:
+  - name: one
+    destDir: /run/secrets
+  - name: two
+    destFile: /run/secrets/token
+`,
+			wantField: "secrets[1]",
+			contains:  []string{"/run/secrets", "/run/secrets/token", "overlaps"},
+		},
+		{
+			name: "workflow overlapping destination",
+			config: `triggers:
+  orders.created:
+    command: [run]
+    secrets:
+      - name: one
+        destFile: /run/secrets/token
+      - name: two
+        destDir: /run/secrets
+`,
+			wantField: "triggers.orders.created.secrets[1]",
+			contains:  []string{"/run/secrets", "/run/secrets/token", "overlaps"},
+		},
+		{
 			name: "duplicate destination across lists",
 			config: `secrets:
   - name: one
@@ -256,6 +281,36 @@ triggers:
 `,
 			wantField: "triggers.orders.created.secrets[0]",
 			contains:  []string{"/run/secrets", "already"},
+		},
+		{
+			name: "overlapping destination across lists",
+			config: `secrets:
+  - name: one
+    destDir: /run/secrets
+triggers:
+  orders.created:
+    command: [run]
+    secrets:
+      - name: two
+        destFile: /run/secrets/token
+`,
+			wantField: "triggers.orders.created.secrets[0]",
+			contains:  []string{"/run/secrets", "/run/secrets/token", "overlaps"},
+		},
+		{
+			name: "overlapping destination across lists reverse",
+			config: `secrets:
+  - name: one
+    destFile: /run/secrets/token
+triggers:
+  orders.created:
+    command: [run]
+    secrets:
+      - name: two
+        destDir: /run/secrets
+`,
+			wantField: "triggers.orders.created.secrets[0]",
+			contains:  []string{"/run/secrets", "/run/secrets/token", "overlaps"},
 		},
 		{
 			name: "repo destination",

@@ -121,7 +121,6 @@ func (c *Config) resolveSecretList(secrets []Secret, prefix string) ([]Secret, e
 
 	resolved := make([]Secret, len(secrets))
 	names := make(map[string]int, len(secrets))
-	destinations := make(map[string]int, len(secrets))
 
 	for index, secret := range secrets {
 		field := fmt.Sprintf("%s[%d]", prefix, index)
@@ -159,19 +158,35 @@ func (c *Config) resolveSecretList(secrets []Secret, prefix string) ([]Secret, e
 		}
 
 		destination := secret.Destination()
-		if previous, ok := destinations[destination]; ok {
+		for previous, existing := range resolved[:index] {
+			previousDestination := existing.Destination()
+			if !destinationsOverlap(destination, previousDestination) {
+				continue
+			}
+			if destination == previousDestination {
+				return nil, &Error{
+					File:  c.File,
+					Field: field,
+					Message: fmt.Sprintf(
+						"destination %q is already used by %s[%d]",
+						destination,
+						prefix,
+						previous,
+					),
+				}
+			}
 			return nil, &Error{
 				File:  c.File,
 				Field: field,
 				Message: fmt.Sprintf(
-					"destination %q is already used by %s[%d]",
+					"destination %q overlaps %s[%d] destination %q",
 					destination,
 					prefix,
 					previous,
+					previousDestination,
 				),
 			}
 		}
-		destinations[destination] = index
 
 		resolved[index] = secret
 	}
@@ -272,22 +287,43 @@ func mergeSecretLists(top, own []Secret, prefix string) ([]Secret, []string) {
 	return merged, fields
 }
 
+func destinationsOverlap(a, b string) bool {
+	if a == b || a == "/" || b == "/" {
+		return true
+	}
+	return strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")
+}
+
 func (c *Config) validateDuplicateSecretDestinations(secrets []Secret, fields []string) error {
-	owners := make(map[string]int, len(secrets))
 	for index, secret := range secrets {
 		destination := secret.Destination()
-		if previous, ok := owners[destination]; ok {
+		for previous, existing := range secrets[:index] {
+			previousDestination := existing.Destination()
+			if !destinationsOverlap(destination, previousDestination) {
+				continue
+			}
+			if destination == previousDestination {
+				return &Error{
+					File:  c.File,
+					Field: fields[index],
+					Message: fmt.Sprintf(
+						"destination %q is already used by %s",
+						destination,
+						fields[previous],
+					),
+				}
+			}
 			return &Error{
 				File:  c.File,
 				Field: fields[index],
 				Message: fmt.Sprintf(
-					"destination %q is already used by %s",
+					"destination %q overlaps %s destination %q",
 					destination,
 					fields[previous],
+					previousDestination,
 				),
 			}
 		}
-		owners[destination] = index
 	}
 	return nil
 }
