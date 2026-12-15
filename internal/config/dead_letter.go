@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -12,6 +13,17 @@ import (
 type DeadLetter struct {
 	Subject  string `yaml:"subject" json:"subject"`
 	Attempts int    `yaml:"attempts" json:"attempts"`
+}
+
+// UnmarshalJSON applies the same defaults as UnmarshalYAML.
+func (d *DeadLetter) UnmarshalJSON(data []byte) error {
+	type deadLetter DeadLetter
+	parsed := deadLetter{Attempts: 1}
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return err
+	}
+	*d = DeadLetter(parsed)
+	return nil
 }
 
 // UnmarshalYAML accepts a dead-letter subject string or a dead-letter object.
