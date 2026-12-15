@@ -68,6 +68,7 @@ func TestResolveIsStableAcrossOriginForms(t *testing.T) {
 		"github.com/zon/octoba",
 		"https://github.com/zon/octoba.git",
 		"git@github.com:zon/octoba.git",
+		"github.com:zon/octoba.git",
 	}
 
 	var want Identity

@@ -94,17 +94,22 @@ func splitURL(source string) (string, string, error) {
 }
 
 func splitSCP(source string) (string, string, bool) {
-	at := strings.Index(source, "@")
-	if at < 0 {
+	colon := strings.Index(source, ":")
+	if colon <= 0 {
+		return "", "", false
+	}
+	if slash := strings.Index(source, "/"); slash >= 0 && slash < colon {
 		return "", "", false
 	}
 
-	rest := source[at+1:]
-	colon := strings.Index(rest, ":")
-	if colon < 0 {
+	host := source[:colon]
+	if at := strings.LastIndex(host, "@"); at >= 0 {
+		host = host[at+1:]
+	}
+	if host == "" {
 		return "", "", false
 	}
-	return rest[:colon], rest[colon+1:], true
+	return host, source[colon+1:], true
 }
 
 func clean(host, path string) (string, string, error) {
