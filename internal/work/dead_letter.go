@@ -98,6 +98,11 @@ func renderWorkDeadLetter(subject string, failed DeadLetterFailure, source DeadL
 	}
 
 	headers := sourceHeaders(source.Headers)
+	for key := range headers {
+		if strings.HasPrefix(strings.ToLower(key), strings.ToLower(deadLetterHeaderPrefix)) {
+			delete(headers, key)
+		}
+	}
 	setDeadLetterHeaders(headers, failed, source)
 	if headerOnly {
 		headers.Set(deadLetterBodyMissing, "true")
