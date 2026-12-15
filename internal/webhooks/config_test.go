@@ -470,6 +470,11 @@ func TestNormalizeURI(t *testing.T) {
 			want: "github.com/zon/group/octoba",
 		},
 		{
+			name: "git suffix after slash",
+			uri:  "https://github.com/zon/octoba/.git",
+			want: "github.com/zon/octoba",
+		},
+		{
 			name:    "missing host",
 			uri:     "https:///zon/octoba",
 			wantErr: "missing host",
@@ -478,6 +483,31 @@ func TestNormalizeURI(t *testing.T) {
 			name:    "missing path",
 			uri:     "https://github.com/",
 			wantErr: "missing path",
+		},
+		{
+			name:    "malformed scheme",
+			uri:     "github.com/x://github.com/zon/octoba",
+			wantErr: "malformed scheme",
+		},
+		{
+			name:    "stray scheme separator",
+			uri:     "https://github.com/zon/octoba/url://x",
+			wantErr: "malformed scheme",
+		},
+		{
+			name:    "missing scheme slash",
+			uri:     "https:/github.com/zon/octoba",
+			wantErr: "invalid host",
+		},
+		{
+			name:    "host with trailing colon",
+			uri:     "github.com:/zon/octoba",
+			wantErr: "invalid host",
+		},
+		{
+			name:    "host with whitespace",
+			uri:     "github.com /zon/octoba",
+			wantErr: "invalid host",
 		},
 	}
 

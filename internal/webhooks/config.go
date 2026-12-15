@@ -196,16 +196,26 @@ func (c *Config) error(field, message string) *Error {
 
 func normalizeURI(raw string) (string, error) {
 	uri := strings.TrimSpace(raw)
-	if index := strings.Index(uri, "://"); index >= 0 {
-		uri = uri[index+len("://"):]
+	if scheme, rest, ok := strings.Cut(uri, "://"); ok {
+		if scheme == "" || strings.Contains(scheme, "/") {
+			return "", fmt.Errorf("invalid URI %q: malformed scheme", raw)
+		}
+		uri = rest
+	}
+	if strings.Contains(uri, "://") {
+		return "", fmt.Errorf("invalid URI %q: malformed scheme", raw)
 	}
 	uri = strings.ToLower(uri)
 	uri = strings.TrimRight(uri, "/")
 	uri = strings.TrimSuffix(uri, ".git")
+	uri = strings.TrimRight(uri, "/")
 
 	host, path, found := strings.Cut(uri, "/")
 	if host == "" {
 		return "", fmt.Errorf("invalid URI %q: missing host", raw)
+	}
+	if strings.HasSuffix(host, ":") || strings.IndexFunc(host, unicode.IsSpace) >= 0 {
+		return "", fmt.Errorf("invalid URI %q: invalid host", raw)
 	}
 	if !found || path == "" {
 		return "", fmt.Errorf("invalid URI %q: missing path", raw)
