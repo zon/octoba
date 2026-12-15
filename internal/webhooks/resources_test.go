@@ -210,20 +210,37 @@ func TestRenderResourcesRejectsMissingInputs(t *testing.T) {
 		TLS:   TLS{Secret: "tls"},
 		Repos: []Repo{{URI: "github.com/zon/octoba", Secret: "hook"}},
 	}
+	nats := NATSConfig{Secret: "nats"}
 
 	tests := []struct {
 		name   string
 		config *Config
+		nats   NATSConfig
 		image  string
 		want   string
 	}{
-		{name: "missing config", config: nil, image: "octoba:1", want: "config"},
-		{name: "missing image", config: config, image: " ", want: "image"},
+		{name: "missing config", config: nil, nats: nats, image: "octoba:1", want: "config"},
+		{name: "missing image", config: config, nats: nats, image: " ", want: "image"},
+		{name: "missing NATS secret", config: config, nats: NATSConfig{}, image: "octoba:1", want: "NATS secret"},
+		{
+			name:   "missing TLS secret",
+			config: &Config{Repos: []Repo{{URI: "github.com/zon/octoba", Secret: "hook"}}},
+			nats:   nats,
+			image:  "octoba:1",
+			want:   "TLS secret",
+		},
+		{
+			name:   "missing repo secret",
+			config: &Config{TLS: TLS{Secret: "tls"}, Repos: []Repo{{URI: "github.com/zon/octoba"}}},
+			nats:   nats,
+			image:  "octoba:1",
+			want:   "repo secret",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := RenderResources("octoba", tt.config, NATSConfig{}, tt.image)
+			_, err := RenderResources("octoba", tt.config, tt.nats, tt.image)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("RenderResources() error = %v, want it to name %q", err, tt.want)
 			}
