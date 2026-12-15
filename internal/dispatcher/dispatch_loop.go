@@ -12,12 +12,16 @@ import (
 type runningDispatch struct {
 	cancel context.CancelFunc
 	config Config
+	done   chan struct{}
 }
 
 func (r *Reconciler) restartDispatch(ctx context.Context, configMaps []*corev1.ConfigMap) {
+	r.dispatchLifecycleMu.Lock()
+	defer r.dispatchLifecycleMu.Unlock()
+
 	stream, ok := r.Stream.(MessageStream)
 	if !ok || r.Workflows == nil {
-		r.stopDispatch()
+		r.stopDispatchLocked()
 		return
 	}
 
@@ -35,26 +39,33 @@ func (r *Reconciler) restartDispatch(ctx context.Context, configMaps []*corev1.C
 	}
 
 	r.dispatchMu.Lock()
-	defer r.dispatchMu.Unlock()
 	if r.dispatchLoops == nil {
 		r.dispatchLoops = make(map[string]*runningDispatch, len(desired))
 	}
+	var stopping []*runningDispatch
 	for consumer, running := range r.dispatchLoops {
 		config, wanted := desired[consumer]
 		if wanted && reflect.DeepEqual(running.config, config) {
 			continue
 		}
-		running.cancel()
 		delete(r.dispatchLoops, consumer)
+		stopping = append(stopping, running)
 	}
+	r.dispatchMu.Unlock()
+
+	stopDispatchLoops(stopping)
+
+	r.dispatchMu.Lock()
+	defer r.dispatchMu.Unlock()
 	for consumer, config := range desired {
 		if _, running := r.dispatchLoops[consumer]; running {
 			continue
 		}
 		loopCtx, cancel := context.WithCancel(ctx)
-		entry := &runningDispatch{cancel: cancel, config: config}
+		entry := &runningDispatch{cancel: cancel, config: config, done: make(chan struct{})}
 		r.dispatchLoops[consumer] = entry
 		go func() {
+			defer close(entry.done)
 			defer entry.cancel()
 			defer r.clearDispatch(consumer, entry)
 			r.dispatchLoop(loopCtx, stream, consumer, config)
@@ -71,12 +82,30 @@ func (r *Reconciler) clearDispatch(consumer string, entry *runningDispatch) {
 }
 
 func (r *Reconciler) stopDispatch() {
+	r.dispatchLifecycleMu.Lock()
+	defer r.dispatchLifecycleMu.Unlock()
+	r.stopDispatchLocked()
+}
+
+func (r *Reconciler) stopDispatchLocked() {
 	r.dispatchMu.Lock()
-	defer r.dispatchMu.Unlock()
+	stopping := make([]*runningDispatch, 0, len(r.dispatchLoops))
 	for _, running := range r.dispatchLoops {
-		running.cancel()
+		stopping = append(stopping, running)
 	}
 	r.dispatchLoops = nil
+	r.dispatchMu.Unlock()
+
+	stopDispatchLoops(stopping)
+}
+
+func stopDispatchLoops(stopping []*runningDispatch) {
+	for _, running := range stopping {
+		running.cancel()
+	}
+	for _, running := range stopping {
+		<-running.done
+	}
 }
 
 func (r *Reconciler) dispatchLoop(

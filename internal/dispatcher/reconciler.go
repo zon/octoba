@@ -44,8 +44,9 @@ type Reconciler struct {
 	Recorder       ErrorRecorder
 	Reconnect      <-chan struct{}
 
-	dispatchMu    sync.Mutex
-	dispatchLoops map[string]*runningDispatch
+	dispatchLifecycleMu sync.Mutex
+	dispatchMu          sync.Mutex
+	dispatchLoops       map[string]*runningDispatch
 }
 
 // Reconcile lists every dispatcher ConfigMap and reconciles it once.

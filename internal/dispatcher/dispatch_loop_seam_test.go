@@ -57,6 +57,50 @@ func (s *fetchDeadlineSubscription) Unsubscribe() error {
 	return nil
 }
 
+func TestStopDispatchWaitsForLoopsToExit(t *testing.T) {
+	subscription := &delayedExitSubscription{
+		fetchStarted: make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	stream := &delayedExitStream{subscription: subscription}
+	reconciler := &Reconciler{
+		Stream:     stream,
+		Workflows:  newFakeWorkflowCreator(),
+		StreamName: "octoba",
+	}
+	configMap := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders:
+    patterns:
+      orders.created: 1
+`)
+
+	reconciler.restartDispatch(context.Background(), []*corev1.ConfigMap{configMap})
+	<-subscription.fetchStarted
+
+	stopped := make(chan struct{})
+	go func() {
+		reconciler.stopDispatch()
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+		t.Fatal("stopDispatch returned before the dispatch loop exited")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	close(subscription.release)
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("stopDispatch did not wait for the dispatch loop")
+	}
+	if !subscription.unsubscribed {
+		t.Error("subscription was not unsubscribed before stopDispatch returned")
+	}
+}
+
 func TestRestartDispatchOnlyRestartsChangedLoops(t *testing.T) {
 	configMap := testConfigMap("octoba", "orders-dispatcher", `
 workflows:
@@ -209,6 +253,32 @@ func (s *blockingSubscription) Fetch(_ int, options ...nats.PullOpt) ([]*nats.Ms
 }
 
 func (s *blockingSubscription) Unsubscribe() error {
+	return nil
+}
+
+type delayedExitStream struct {
+	JetStream
+	subscription PullSubscription
+}
+
+func (s *delayedExitStream) PullSubscribe(string, string, ...nats.SubOpt) (PullSubscription, error) {
+	return s.subscription, nil
+}
+
+type delayedExitSubscription struct {
+	fetchStarted chan struct{}
+	release      chan struct{}
+	unsubscribed bool
+}
+
+func (s *delayedExitSubscription) Fetch(int, ...nats.PullOpt) ([]*nats.Msg, error) {
+	close(s.fetchStarted)
+	<-s.release
+	return nil, context.Canceled
+}
+
+func (s *delayedExitSubscription) Unsubscribe() error {
+	s.unsubscribed = true
 	return nil
 }
 
