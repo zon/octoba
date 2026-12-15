@@ -53,6 +53,7 @@ type Config struct {
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
+	Webhooks        map[string]*Webhook  `yaml:"webhooks"`
 	Triggers        map[string]*Workflow `yaml:"triggers"`
 	Schedule        map[string]*Workflow `yaml:"schedule"`
 }
@@ -256,6 +257,9 @@ func loadFile(root string, load loadOptions) (*Config, error) {
 	if err := config.validateSubjectPatterns(); err != nil {
 		return nil, err
 	}
+	if err := config.validateWebhooks(); err != nil {
+		return nil, err
+	}
 	if err := config.resolveWorkflowNames(load.repositoryIdentifier); err != nil {
 		return nil, err
 	}
@@ -303,13 +307,13 @@ func (c *Config) validateSubjectPatterns() error {
 }
 
 func (c *Config) validateWorkflowSources() error {
-	if len(c.Triggers) > 0 || len(c.Schedule) > 0 {
+	if len(c.Triggers) > 0 || len(c.Schedule) > 0 || len(c.Webhooks) > 0 {
 		return nil
 	}
 	return &Error{
 		File:    c.File,
 		Field:   "triggers",
-		Message: "at least one trigger or schedule is required",
+		Message: "at least one trigger, schedule, or webhook is required",
 	}
 }
 

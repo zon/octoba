@@ -57,6 +57,7 @@ type OctobaConfigSpec struct {
 	OpenCodeSecret  string                    `json:"openCodeSecret,omitempty" yaml:"openCodeSecret,omitempty"`
 	Secrets         []OctobaSecret            `json:"secrets,omitempty" yaml:"secrets,omitempty"`
 	Repos           []OctobaRepo              `json:"repos,omitempty" yaml:"repos,omitempty"`
+	Webhooks        []OctobaWebhook           `json:"webhooks,omitempty" yaml:"webhooks,omitempty"`
 	Triggers        []OctobaTrigger           `json:"triggers,omitempty" yaml:"triggers,omitempty"`
 	Schedule        []OctobaSchedule          `json:"schedule,omitempty" yaml:"schedule,omitempty"`
 }
@@ -102,6 +103,13 @@ type OctobaInput = config.Input
 
 // OctobaOutput is one workflow output.
 type OctobaOutput = config.Output
+
+// OctobaWebhook is one resolved GitHub webhook route for a repository.
+type OctobaWebhook struct {
+	Subject string         `json:"subject" yaml:"subject"`
+	Events  []string       `json:"events,omitempty" yaml:"events,omitempty"`
+	Filters config.Filters `json:"filters,omitempty" yaml:"filters,omitempty"`
+}
 
 // OctobaConfigWorkflow is the resolved workflow type stored in an OctobaConfig.
 type OctobaConfigWorkflow = OctobaWorkflow
@@ -154,6 +162,7 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 			OpenCodeSecret:  secret,
 			Secrets:         convertSecrets(cfg.Secrets),
 			Repos:           convertRepos(cfg.Repos),
+			Webhooks:        convertWebhooks(cfg),
 			Triggers:        convertTriggers(cfg),
 			Schedule:        convertSchedules(cfg),
 		},
@@ -202,6 +211,59 @@ func configHasModel(cfg *config.Config) bool {
 
 func workflowHasModel(workflow *config.Workflow) bool {
 	return workflow != nil && (workflow.Model != "" || workflow.EffectiveModel != "")
+}
+
+func convertWebhooks(cfg *config.Config) []OctobaWebhook {
+	subjects := make([]string, 0, len(cfg.Webhooks))
+	for subject := range cfg.Webhooks {
+		subjects = append(subjects, subject)
+	}
+	sort.Strings(subjects)
+
+	webhooks := make([]OctobaWebhook, 0, len(subjects))
+	for _, subject := range subjects {
+		webhook := cfg.Webhooks[subject]
+		if webhook == nil {
+			webhook = &config.Webhook{}
+		}
+		webhooks = append(webhooks, OctobaWebhook{
+			Subject: subject,
+			Events:  cloneStrings(webhook.Events),
+			Filters: convertWebhookFilters(webhook.Filters),
+		})
+	}
+	return webhooks
+}
+
+func convertWebhookFilters(filters config.Filters) config.Filters {
+	converted := config.Filters{
+		Require: convertWebhookFilterEntries(filters.Require),
+		Reject:  convertWebhookFilterEntries(filters.Reject),
+	}
+	return converted
+}
+
+func convertWebhookFilterEntries(entries []config.Filter) []config.Filter {
+	if entries == nil {
+		return nil
+	}
+	converted := make([]config.Filter, len(entries))
+	for index, entry := range entries {
+		converted[index] = config.Filter{
+			Path:   entry.Path,
+			Values: cloneStrings(entry.Values),
+		}
+	}
+	return converted
+}
+
+func cloneStrings(values []string) []string {
+	if values == nil {
+		return nil
+	}
+	cloned := make([]string, len(values))
+	copy(cloned, values)
+	return cloned
 }
 
 func convertTriggers(cfg *config.Config) []OctobaTrigger {
