@@ -347,6 +347,30 @@ func TestHandlerFiltersEvents(t *testing.T) {
 			event:         "",
 			wantPublishes: 0,
 		},
+		{
+			name:          "event with dot",
+			body:          openBody,
+			event:         "issues.opened",
+			wantPublishes: 0,
+		},
+		{
+			name:          "event with star",
+			body:          openBody,
+			event:         "issues.*",
+			wantPublishes: 0,
+		},
+		{
+			name:          "event with greater than",
+			body:          openBody,
+			event:         "issues.>",
+			wantPublishes: 0,
+		},
+		{
+			name:          "event with whitespace",
+			body:          openBody,
+			event:         "issues opened",
+			wantPublishes: 0,
+		},
 	}
 
 	for _, tt := range tests {
@@ -532,6 +556,50 @@ func TestHandlerAppliesRepoFilters(t *testing.T) {
 				if got := publisher.messages[0].Subject; got != tt.wantSubject {
 					t.Errorf("subject = %q, want %q", got, tt.wantSubject)
 				}
+			}
+		})
+	}
+}
+
+func TestHandlerRejectsInvalidPublishSubject(t *testing.T) {
+	tests := []struct {
+		name  string
+		repo  *Repo
+		event string
+	}{
+		{
+			name:  "repo URI without path",
+			repo:  &Repo{URI: "github.com"},
+			event: "push",
+		},
+		{
+			name:  "event with dot",
+			repo:  &Repo{URI: "github.com/zon/octoba"},
+			event: "issues.opened",
+		},
+		{
+			name:  "event with wildcard",
+			repo:  &Repo{URI: "github.com/zon/octoba"},
+			event: "issues.*",
+		},
+		{
+			name:  "event with whitespace",
+			repo:  &Repo{URI: "github.com/zon/octoba"},
+			event: "issues opened",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := newTestHandler(publisher)
+
+			err := handler.publish(tt.repo, tt.event, []byte(`{}`), http.Header{})
+			if err == nil {
+				t.Fatal("publish() error = nil, want error")
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
 			}
 		})
 	}
