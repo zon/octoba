@@ -247,11 +247,6 @@ func TestRenderRepoResources(t *testing.T) {
 		if len(workflow.Subjects) != 1 || workflow.Subjects[0].Kind != rbacv1.ServiceAccountKind || workflow.Subjects[0].Name != "default" || workflow.Subjects[0].Namespace != namespace {
 			t.Errorf("%s workflow subjects = %+v, want default in %s", namespace, workflow.Subjects, namespace)
 		}
-
-		secret := secret(t, resources, namespace, "octoba-nats")
-		if secret.Name != "octoba-nats" {
-			t.Errorf("%s secret = %q, want octoba-nats", namespace, secret.Name)
-		}
 	}
 
 	if got := count(resources, "RoleBinding", "dispatcher"); got != 0 {
@@ -260,8 +255,8 @@ func TestRenderRepoResources(t *testing.T) {
 	if got := count(resources, "RoleBinding", "workflow"); got != 2 {
 		t.Errorf("workflow RoleBindings = %d, want 2", got)
 	}
-	if got := count(resources, "Secret", "octoba-nats"); got != 2 {
-		t.Errorf("octoba-nats Secrets = %d, want 2", got)
+	if got := count(resources, "Secret", "octoba-nats"); got != 0 {
+		t.Errorf("octoba-nats Secrets without source = %d, want 0", got)
 	}
 }
 
@@ -323,10 +318,31 @@ func TestRenderCopiedNATSSecretIsOpaque(t *testing.T) {
 	if got := secret(t, resources, "shop", "octoba-nats").Type; got != corev1.SecretTypeOpaque {
 		t.Errorf("copied secret type = %q, want Opaque", got)
 	}
+}
 
-	resources = render(t, values)
-	if got := secret(t, resources, "shop", "octoba-nats").Type; got != corev1.SecretTypeOpaque {
-		t.Errorf("secret type without lookup = %q, want Opaque", got)
+func TestRenderSkipsNATSSecretCopiesWithoutSource(t *testing.T) {
+	resources := render(t, baseValues("shop"))
+	if got := count(resources, "Secret", "octoba-nats"); got != 0 {
+		t.Errorf("octoba-nats Secrets without source = %d, want 0", got)
+	}
+}
+
+func TestRenderRequiresNATSSecret(t *testing.T) {
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+	)
+
+	_, err := renderWithProvider(baseValues("shop"), provider)
+	if err == nil {
+		t.Fatal("render succeeded with a missing NATS secret")
+	}
+	if !strings.Contains(err.Error(), "nats.secret") {
+		t.Errorf("error = %v, want it to name nats.secret", err)
+	}
+	if !strings.Contains(err.Error(), "nats") {
+		t.Errorf("error = %v, want it to name the missing secret", err)
 	}
 }
 
