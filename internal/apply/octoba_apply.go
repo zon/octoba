@@ -276,6 +276,9 @@ func applyRepositoryConfig(
 	inputs OctobaApplyInputs,
 	runtime OctobaApplyRuntime,
 ) error {
+	if err := cfg.ValidateWebhooks(); err != nil {
+		return err
+	}
 	if err := validateRepositorySecrets(ctx, runtime.Client, cfg); err != nil {
 		return err
 	}

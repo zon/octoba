@@ -28,10 +28,11 @@ type Filter struct {
 	Values []string `yaml:"values" json:"values"`
 }
 
-func (c *Config) validateWebhooks() error {
+// ValidateWebhooks validates and normalizes the config's webhook map.
+func (c *Config) ValidateWebhooks() error {
 	for _, subject := range webhookSubjects(c.Webhooks) {
 		field := "webhooks." + subject
-		if err := subjects.ValidateSubject(subject); err != nil {
+		if err := ValidateWebhookSubject(subject); err != nil {
 			return &Error{File: c.File, Field: field, Message: err.Error()}
 		}
 
@@ -40,16 +41,36 @@ func (c *Config) validateWebhooks() error {
 			webhook = &Webhook{}
 			c.Webhooks[subject] = webhook
 		}
-		events, err := c.normalizeWebhookEvents(webhook.Events, field+".events")
+		events, err := NormalizeWebhookEvents(webhook.Events, field+".events")
 		if err != nil {
-			return err
+			return c.webhookError(err)
 		}
 		webhook.Events = events
-		if err := c.validateFilters(field+".filters", webhook.Filters); err != nil {
-			return err
+		if err := ValidateWebhookFilters(webhook.Filters, field+".filters"); err != nil {
+			return c.webhookError(err)
 		}
 	}
 	return nil
+}
+
+func (c *Config) webhookError(err error) error {
+	var fieldErr *webhookFieldError
+	if errors.As(err, &fieldErr) {
+		return &Error{File: c.File, Field: fieldErr.field, Message: fieldErr.message}
+	}
+	return &Error{File: c.File, Message: err.Error()}
+}
+
+type webhookFieldError struct {
+	field   string
+	message string
+}
+
+func (e *webhookFieldError) Error() string {
+	if e.field == "" {
+		return e.message
+	}
+	return fmt.Sprintf("%s: %s", e.field, e.message)
 }
 
 func webhookSubjects(webhooks map[string]*Webhook) []string {
@@ -61,17 +82,23 @@ func webhookSubjects(webhooks map[string]*Webhook) []string {
 	return subjects
 }
 
-func (c *Config) normalizeWebhookEvents(events []string, field string) ([]string, error) {
+// ValidateWebhookSubject reports whether subject is an exact NATS subject.
+func ValidateWebhookSubject(subject string) error {
+	return subjects.ValidateSubject(subject)
+}
+
+// NormalizeWebhookEvents validates webhook event names, lowercases them, and
+// removes repeats. The field argument is the base path used in errors.
+func NormalizeWebhookEvents(events []string, field string) ([]string, error) {
 	normalized := make([]string, 0, len(events))
 	seen := make(map[string]struct{}, len(events))
 
 	for index, event := range events {
 		name := strings.ToLower(event)
 		if err := validateWebhookEvent(name); err != nil {
-			return nil, &Error{
-				File:    c.File,
-				Field:   fmt.Sprintf("%s[%d]", field, index),
-				Message: err.Error(),
+			return nil, &webhookFieldError{
+				field:   fmt.Sprintf("%s[%d]", field, index),
+				message: err.Error(),
 			}
 		}
 		if _, ok := seen[name]; ok {
@@ -96,32 +123,37 @@ func validateWebhookEvent(name string) error {
 	return nil
 }
 
-func (c *Config) validateFilters(field string, filters Filters) error {
-	if err := c.validateFilterEntries(field+".require", filters.Require); err != nil {
+// ValidateWebhookFilters validates webhook filter entries. The field argument
+// is the base path used in errors.
+func ValidateWebhookFilters(filters Filters, field string) error {
+	if err := validateFilterEntries(field+".require", filters.Require); err != nil {
 		return err
 	}
-	return c.validateFilterEntries(field+".reject", filters.Reject)
+	return validateFilterEntries(field+".reject", filters.Reject)
 }
 
-func (c *Config) validateFilterEntries(field string, entries []Filter) error {
+func validateFilterEntries(field string, entries []Filter) error {
 	for index := range entries {
-		if err := c.validateFilter(fmt.Sprintf("%s[%d]", field, index), &entries[index]); err != nil {
+		if err := validateFilter(fmt.Sprintf("%s[%d]", field, index), &entries[index]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Config) validateFilter(field string, filter *Filter) error {
+func validateFilter(field string, filter *Filter) error {
 	if err := validateFilterPath(filter.Path); err != nil {
-		return &Error{File: c.File, Field: field + ".path", Message: err.Error()}
+		return &webhookFieldError{field: field + ".path", message: err.Error()}
 	}
 	if len(filter.Values) == 0 {
-		return &Error{File: c.File, Field: field + ".values", Message: "required"}
+		return &webhookFieldError{field: field + ".values", message: "required"}
 	}
 	for index, value := range filter.Values {
 		if value == "" {
-			return &Error{File: c.File, Field: fmt.Sprintf("%s.values[%d]", field, index), Message: "value is empty"}
+			return &webhookFieldError{
+				field:   fmt.Sprintf("%s.values[%d]", field, index),
+				message: "value is empty",
+			}
 		}
 	}
 	return nil

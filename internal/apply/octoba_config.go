@@ -125,6 +125,9 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 	if cfg == nil {
 		return nil, fmt.Errorf("convert OctobaConfig: config is nil")
 	}
+	if err := cfg.ValidateWebhooks(); err != nil {
+		return nil, err
+	}
 	if err := cfg.ResolveNames(identity.Identifier); err != nil {
 		return nil, err
 	}

@@ -257,7 +257,7 @@ func loadFile(root string, load loadOptions) (*Config, error) {
 	if err := config.validateSubjectPatterns(); err != nil {
 		return nil, err
 	}
-	if err := config.validateWebhooks(); err != nil {
+	if err := config.ValidateWebhooks(); err != nil {
 		return nil, err
 	}
 	if err := config.resolveWorkflowNames(load.repositoryIdentifier); err != nil {

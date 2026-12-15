@@ -159,7 +159,12 @@ func (r *Reconciler) listCronWorkflowsForReconcile(
 			if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
 				return nil, nil
 			}
-			return nil, fmt.Errorf("check CronWorkflow CRD %q: %w", cronWorkflowCRDName, err)
+			return nil, conditionError(
+				ReasonInvalid,
+				"check CronWorkflow CRD %q: %w",
+				cronWorkflowCRDName,
+				err,
+			)
 		}
 	}
 	return r.Resources.ListCronWorkflows(ctx, []string{namespace})
