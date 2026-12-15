@@ -26,6 +26,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestControllerEnqueueSendsEvent(t *testing.T) {
@@ -42,26 +43,6 @@ func TestControllerEnqueueSendsEvent(t *testing.T) {
 		}
 	default:
 		t.Fatal("enqueue() did not send an event")
-	}
-}
-
-func TestControllerEnqueueStopsWhenContextIsCancelled(t *testing.T) {
-	cfg := testConfig()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	events := make(chan configEvent)
-	controller := &Controller{}
-	done := make(chan struct{})
-
-	go func() {
-		controller.enqueue(ctx, events, storedConfig(t, cfg), false)
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatal("enqueue() blocked after its context was cancelled")
 	}
 }
 
@@ -182,6 +163,124 @@ func TestControllerReconcileContinuesAfterOneConfigFails(t *testing.T) {
 	}
 	if len(configMaps.Items) != 2 {
 		t.Errorf("work ConfigMaps = %d, want the 2 from the valid config", len(configMaps.Items))
+	}
+}
+
+func TestControllerListConfigsContinuesAfterOneNamespaceFails(t *testing.T) {
+	cfg := testConfig()
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{octobaConfigResource: "OctobaConfigList"},
+		storedConfig(t, cfg),
+	)
+	goneErr := errors.New("namespace is gone")
+	unavailableErr := errors.New("namespace is unavailable")
+	dynamicClient.PrependReactor("list", "octobaconfigs", func(action ktesting.Action) (bool, runtime.Object, error) {
+		switch action.GetNamespace() {
+		case "gone":
+			return true, nil, goneErr
+		case "unavailable":
+			return true, nil, unavailableErr
+		default:
+			return false, nil, nil
+		}
+	})
+	controller := &Controller{Dynamic: dynamicClient}
+
+	configs, err := controller.listConfigs(
+		context.Background(),
+		[]string{"gone", cfg.Namespace, "unavailable"},
+	)
+	if !errors.Is(err, goneErr) || !errors.Is(err, unavailableErr) {
+		t.Fatalf("listConfigs() error = %v, want both namespace errors", err)
+	}
+	if len(configs) != 1 || configs[0].Name != cfg.Name {
+		t.Fatalf("listConfigs() configs = %+v, want only %q", configs, cfg.Name)
+	}
+}
+
+func TestControllerReconcileContinuesAfterOneNamespaceListFails(t *testing.T) {
+	cfg := testConfig()
+	kubernetesClient := fake.NewSimpleClientset(
+		append([]runtime.Object{testClusterConfigMapFor(t, "gone", cfg.Namespace)}, testControllerSecrets()...)...,
+	)
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{
+			octobaConfigResource: "OctobaConfigList",
+			{Group: "argoproj.io", Version: "v1alpha1", Resource: "workflowtemplates"}: "WorkflowTemplateList",
+		},
+		storedConfig(t, cfg),
+	)
+	listErr := errors.New("namespace is gone")
+	dynamicClient.PrependReactor("list", "octobaconfigs", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() == "gone" {
+			return true, nil, listErr
+		}
+		return false, nil, nil
+	})
+	controller := &Controller{
+		Kubernetes: kubernetesClient,
+		Dynamic:    dynamicClient,
+		Namespace:  "octoba",
+		Stream: &controllerStream{info: &nats.StreamInfo{
+			Created: fixedTime("2026-12-02T12:00:00Z"),
+			State:   nats.StreamState{LastSeq: 100},
+			Config:  nats.StreamConfig{Name: "octoba"},
+		}},
+	}
+
+	err := controller.Reconcile(context.Background())
+	if !errors.Is(err, listErr) {
+		t.Fatalf("Reconcile() error = %v, want the namespace list error", err)
+	}
+
+	reconciled, err := apply.NewOctobaConfigStore(dynamicClient).Get(context.Background(), cfg.Namespace, cfg.Name)
+	if err != nil {
+		t.Fatalf("get reconciled OctobaConfig: %v", err)
+	}
+	condition, ok := ReadyCondition(reconciled)
+	if !ok || condition.Status != "True" || condition.Reason != ReasonReconciled {
+		t.Errorf("Ready condition = %+v, want True Reconciled", condition)
+	}
+}
+
+func TestControllerStopRemovedNamespacesContinuesAfterOneNamespaceListFails(t *testing.T) {
+	cfg := testConfig()
+	kubernetesClient := fake.NewSimpleClientset()
+	dynamicClient := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{octobaConfigResource: "OctobaConfigList"},
+		storedConfig(t, cfg),
+	)
+	listErr := errors.New("namespace is gone")
+	dynamicClient.PrependReactor("list", "octobaconfigs", func(action ktesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() == "gone" {
+			return true, nil, listErr
+		}
+		return false, nil, nil
+	})
+	controller := &Controller{
+		Kubernetes: kubernetesClient,
+		Dynamic:    dynamicClient,
+		Namespace:  "octoba",
+	}
+
+	controller.stopRemovedNamespaces(
+		context.Background(),
+		[]string{"gone", cfg.Namespace},
+		[]string{"other"},
+		controller.newReconciler(testCluster()),
+		&DispatchService{},
+	)
+
+	reconciled, err := apply.NewOctobaConfigStore(dynamicClient).Get(context.Background(), cfg.Namespace, cfg.Name)
+	if err != nil {
+		t.Fatalf("get OctobaConfig: %v", err)
+	}
+	condition, ok := ReadyCondition(reconciled)
+	if !ok || condition.Status != "False" || condition.Reason != ReasonNamespaceNotAllowed {
+		t.Errorf("Ready condition = %+v, want False NamespaceNotAllowed", condition)
 	}
 }
 
@@ -1327,6 +1426,29 @@ func TestControllerReconcileWritesMissingSecretStatus(t *testing.T) {
 	}
 	if len(configMaps.Items) != 0 {
 		t.Errorf("work ConfigMaps = %d, want 0", len(configMaps.Items))
+	}
+}
+
+func TestControllerEnqueueStopsWhenContextIsDone(t *testing.T) {
+	cfg := testConfig()
+	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cfg)
+	if err != nil {
+		t.Fatalf("encode OctobaConfig: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	events := make(chan configEvent)
+	controller := &Controller{}
+	done := make(chan struct{})
+	go func() {
+		controller.enqueue(ctx, events, &unstructured.Unstructured{Object: object}, false)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("enqueue() did not stop after its context was cancelled")
 	}
 }
 

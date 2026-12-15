@@ -94,10 +94,10 @@ func (c *Controller) watchConfigMaps(ctx context.Context, events chan<- *corev1.
 	informer := factory.Core().V1().ConfigMaps().Informer()
 	_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(object interface{}) {
-			enqueueConfigMap(events, object)
+			enqueueConfigMap(ctx, events, object)
 		},
 		UpdateFunc: func(_, object interface{}) {
-			enqueueConfigMap(events, object)
+			enqueueConfigMap(ctx, events, object)
 		},
 	})
 	if err != nil {
@@ -105,17 +105,25 @@ func (c *Controller) watchConfigMaps(ctx context.Context, events chan<- *corev1.
 	}
 
 	factory.Start(ctx.Done())
-	factory.WaitForCacheSync(ctx.Done())
+	if !cache.WaitForCacheSync(ctx.Done(), informer.HasSynced) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fmt.Errorf("sync ConfigMap informer in namespace %q", c.Namespace)
+	}
 	return nil
 }
 
-func enqueueConfigMap(events chan<- *corev1.ConfigMap, object interface{}) {
+func enqueueConfigMap(ctx context.Context, events chan<- *corev1.ConfigMap, object interface{}) {
 	configMap, ok := object.(*corev1.ConfigMap)
 	if !ok {
 		return
 	}
 	switch configMap.Name {
 	case bootstrap.ConfigMapName, webhooks.ConfigMapName:
-		events <- configMap
+		select {
+		case events <- configMap:
+		case <-ctx.Done():
+		}
 	}
 }
