@@ -386,6 +386,7 @@ type fakeJetStream struct {
 	configs        map[string]*nats.ConsumerConfig
 	subjects       []string
 	addErrors      map[string]error
+	deleteErrors   map[string]error
 	consumerErrors map[string]error
 	addCounts      map[string]int
 	deleteCounts   map[string]int
@@ -399,6 +400,7 @@ func newFakeJetStream(stream string) *fakeJetStream {
 		consumers:      make(map[string]*nats.ConsumerInfo),
 		configs:        make(map[string]*nats.ConsumerConfig),
 		addErrors:      make(map[string]error),
+		deleteErrors:   make(map[string]error),
 		consumerErrors: make(map[string]error),
 		addCounts:      make(map[string]int),
 		deleteCounts:   make(map[string]int),
@@ -466,10 +468,19 @@ func (f *fakeJetStream) DeleteConsumer(stream, consumer string, options ...nats.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.deleteCounts[consumer]++
+	if err := f.deleteErrors[consumer]; err != nil {
+		return err
+	}
 	delete(f.consumers, consumer)
 	delete(f.configs, consumer)
 	f.events.record("delete:" + consumer)
 	return nil
+}
+
+func (f *fakeJetStream) clearDeleteError(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.deleteErrors, name)
 }
 
 func (f *fakeJetStream) has(name string) bool {

@@ -291,7 +291,7 @@ func replaceOperations(
 	if err != nil {
 		return nil, err
 	}
-	operations := []Operation{operation}
+	operations := make([]Operation, 0, 3)
 	if input.Consumer != nil {
 		operations = append(operations, Operation{
 			Action:    ActionDeleteConsumer,
@@ -299,7 +299,10 @@ func replaceOperations(
 			Consumer:  ConsumerSpec{Name: spec.Name},
 		})
 	}
-	operations = append(operations, Operation{Action: ActionEnsureConsumer, ConfigMap: key, Consumer: spec, Replace: true})
+	operations = append(operations,
+		Operation{Action: ActionEnsureConsumer, ConfigMap: key, Consumer: spec, Replace: true},
+		operation,
+	)
 	return operations, nil
 }
 
