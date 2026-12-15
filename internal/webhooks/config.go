@@ -204,6 +204,12 @@ func (c *Config) error(field, message string) *Error {
 	return &Error{File: c.File, Field: field, Message: message}
 }
 
+// NormalizeURI removes the scheme, trailing slash, and .git suffix and
+// lowercases a repository URI.
+func NormalizeURI(raw string) (string, error) {
+	return normalizeURI(raw)
+}
+
 func normalizeURI(raw string) (string, error) {
 	uri := strings.TrimSpace(raw)
 	if scheme, rest, ok := strings.Cut(uri, "://"); ok {

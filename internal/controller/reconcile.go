@@ -10,6 +10,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
 	typedcoordv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 )
 
@@ -53,6 +54,8 @@ func (e *NameConflictError) Error() string {
 
 // Reconciler renders OctobaConfig resources and converges the cluster on them.
 type Reconciler struct {
+	Kubernetes   kubernetes.Interface
+	Namespace    string
 	Resources    apply.ResourceStore
 	Cluster      *apply.ClusterConfig
 	Secrets      SecretReader
@@ -126,6 +129,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, cfg *apply.OctobaConfig) (re
 	}
 	stream, err := r.reconcileStream(ctx, cfg)
 	if err != nil {
+		return err
+	}
+	if err := r.reconcileRoutes(ctx, cfg); err != nil {
 		return err
 	}
 	existing, err := r.Resources.ListExisting(ctx, []string{cfg.Namespace})

@@ -330,6 +330,26 @@ func TestConfigStreamSubjectsIncludesScheduleOutputsAndDeadLetters(t *testing.T)
 	}
 }
 
+func TestConfigStreamSubjectsIncludesExactWebhookSubjects(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = nil
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{
+		{Subject: "github.zon/orders.pr-comment"},
+		{Subject: "github.zon/orders.push", Events: []string{"push"}},
+		{Subject: "github.zon/orders.pr-comment"},
+	}
+
+	got := ConfigStreamSubjects(cfg)
+	want := []string{
+		"github.zon/orders.pr-comment",
+		"github.zon/orders.push",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ConfigStreamSubjects() = %v, want %v", got, want)
+	}
+}
+
 func TestReconcileRegistersScheduleSubjectsWithoutTriggerPattern(t *testing.T) {
 	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
 	cfg.Spec.Schedule[0].Out = []apply.OctobaOutput{{Subject: "reports.done"}}
