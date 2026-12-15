@@ -767,6 +767,27 @@ func TestRenderSecretCopy(t *testing.T) {
 	}
 }
 
+func TestRenderWorkflowTemplateRejectsMissingInputs(t *testing.T) {
+	tests := []struct {
+		name     string
+		workflow *config.Workflow
+		cluster  *ClusterConfig
+		wantErr  string
+	}{
+		{name: "missing workflow", cluster: renderTestClusterConfig(), wantErr: "workflow"},
+		{name: "missing cluster config", workflow: &config.Workflow{Name: "orders-created"}, wantErr: "cluster config"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := RenderWorkflowTemplate("orders", tt.workflow, renderTestIdentity(), "orders", tt.cluster)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestRenderWorkflowResources(t *testing.T) {
 	cfg := renderTestConfig(t, "orders", `
 namespace: orders
