@@ -255,10 +255,14 @@ func (a *GitHubApp) baseURL(repo config.Repo) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("repository %q: %w", repo.URI, err)
 	}
-	if host == "github.com" {
-		return "https://api.github.com", nil
+	if host != "github.com" {
+		return "", fmt.Errorf(
+			"repository %q: host %q requires an explicit GitHub API base URL",
+			repo.URI,
+			host,
+		)
 	}
-	return "https://" + host + "/api/v3", nil
+	return "https://api.github.com", nil
 }
 
 func (a *GitHubApp) now() time.Time {
