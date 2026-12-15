@@ -2,12 +2,9 @@ package work
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -17,6 +14,7 @@ const (
 	// DeadLetterPhaseWork is the dead-letter phase for work failures.
 	DeadLetterPhaseWork = "work"
 
+	deadLetterMessageKind  = "dead-letter"
 	deadLetterHeaderPrefix = "Octoba-"
 	deadLetterBodyMissing  = "Octoba-Body-Missing"
 )
@@ -168,19 +166,18 @@ func setScheduleDeadLetterHeaders(headers nats.Header, failed DeadLetterFailure)
 
 func deadLetterMessageID(failed DeadLetterFailure, source DeadLetterSource) string {
 	if failed.Run != "" {
-		return messageID(failed.Run, failed.Namespace, failed.Workflow, failed.Phase)
+		return messageID(deadLetterMessageKind, failed.Run, failed.Namespace, failed.Workflow, failed.Phase)
 	}
 
-	value := strings.Join([]string{
+	return messageID(
+		deadLetterMessageKind,
 		source.Stream,
 		source.Epoch,
 		strconv.FormatUint(source.Sequence, 10),
 		failed.Namespace,
 		failed.Workflow,
 		failed.Phase,
-	}, "\x00")
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
+	)
 }
 
 func deadLetterSource(source Source, args Args) DeadLetterSource {
