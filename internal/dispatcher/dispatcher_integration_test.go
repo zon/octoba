@@ -255,7 +255,7 @@ func newDispatcherIntegrationEnv(t *testing.T) *dispatcherIntegrationEnv {
 }
 
 func (e *dispatcherIntegrationEnv) newReconciler() *Reconciler {
-	kube := NewKubernetesClient(dispatcherIntegrationClient.CoreV1().ConfigMaps(e.namespace))
+	kube := NewKubernetesClient(dispatcherIntegrationClient.CoreV1().ConfigMaps(e.namespace), e.namespace)
 	stream := jetStream{context: e.js}
 	return &Reconciler{
 		Kubernetes: kube,
