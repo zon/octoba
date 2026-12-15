@@ -353,7 +353,10 @@ triggers:
 		})
 	}
 
-	configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+	configMap, err := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+	if err != nil {
+		t.Fatalf("RenderWorkConfigMap() error = %v", err)
+	}
 	var work map[string]interface{}
 	if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
 		t.Fatalf("decode work ConfigMap: %v", err)
@@ -515,7 +518,10 @@ triggers:
 `)
 
 	workflow := cfg.Triggers["orders.created"]
-	configMap := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name)
+	configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name)
+	if err != nil {
+		t.Fatalf("RenderWorkConfigMap() error = %v", err)
+	}
 
 	if want := workflow.Name + "-work"; configMap.Name != want {
 		t.Errorf("Name = %q, want %q", configMap.Name, want)
@@ -658,7 +664,10 @@ image:
   repository: ghcr.io/zon/work
 `+tt.contents)
 
-			configMap := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+			configMap, err := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+			if err != nil {
+				t.Fatalf("RenderWorkConfigMap() error = %v", err)
+			}
 			var work WorkConfig
 			if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
 				t.Fatalf("decode work ConfigMap: %v", err)

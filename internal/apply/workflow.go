@@ -177,8 +177,12 @@ func RenderWorkflowResources(
 		if err != nil {
 			return nil, fmt.Errorf("%s: workflow %q: %w", cfg.File, workflow.Name, err)
 		}
+		configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, identity, cfg.Name)
+		if err != nil {
+			return nil, fmt.Errorf("%s: workflow %q: %w", cfg.File, workflow.Name, err)
+		}
 		resources.WorkflowTemplates = append(resources.WorkflowTemplates, template)
-		resources.WorkConfigMaps = append(resources.WorkConfigMaps, RenderWorkConfigMap(cfg.Namespace, workflow, identity, cfg.Name))
+		resources.WorkConfigMaps = append(resources.WorkConfigMaps, configMap)
 	}
 
 	return resources, nil
@@ -252,7 +256,7 @@ func RenderWorkflowTemplate(
 }
 
 // RenderWorkConfigMap renders the work ConfigMap for one workflow.
-func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity repository.Identity, configName string) *corev1.ConfigMap {
+func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity repository.Identity, configName string) (*corev1.ConfigMap, error) {
 	labels := ResourceLabels(identity, configName)
 	labels[ComponentLabel] = WorkComponent
 
@@ -261,7 +265,7 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 		attempts = workflow.DeadLetter.Attempts
 	}
 	command, args := workCommand(workflow)
-	data, _ := yaml.Marshal(WorkConfig{
+	data, err := yaml.Marshal(WorkConfig{
 		Command:    command,
 		Args:       args,
 		Repos:      workflow.Repos,
@@ -269,6 +273,9 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 		DeadLetter: workflow.DeadLetter,
 		Attempts:   attempts,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal work config: %w", err)
+	}
 
 	return &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{
@@ -278,7 +285,7 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 			Annotations: ResourceAnnotations(identity),
 		},
 		Data: map[string]string{WorkConfigMapKey: string(data)},
-	}
+	}, nil
 }
 
 func workCommand(workflow *config.Workflow) ([]string, []string) {
