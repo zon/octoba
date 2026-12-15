@@ -188,15 +188,32 @@ func dispatchSettingsChanged(previous, current *apply.ClusterConfig) bool {
 		previous.Limits.DispatchTimeout != current.Limits.DispatchTimeout
 }
 
+const defaultDispatchTimeout = time.Hour
+
 func (s *DispatchService) configure(cluster *apply.ClusterConfig) {
 	if cluster == nil {
 		return
 	}
 	s.StreamName = cluster.NATS.Stream
 	s.Attempts = cluster.Limits.DispatchAttempts
-	s.Timeout, _ = time.ParseDuration(cluster.Limits.DispatchTimeout)
+	s.configureTimeout(cluster.Limits.DispatchTimeout)
 	if publisher, ok := s.DeadLetters.(*dispatcher.NATSDeadLetterPublisher); ok {
 		publisher.PayloadLimit = dispatchPayloadLimit(cluster, s.Messages)
+	}
+}
+
+func (s *DispatchService) configureTimeout(value string) {
+	timeout, err := time.ParseDuration(value)
+	if err == nil && timeout > 0 {
+		s.Timeout = timeout
+		return
+	}
+	if err == nil {
+		err = fmt.Errorf("duration must be positive")
+	}
+	s.logf("controller: invalid limits.dispatchTimeout %q: %v", value, err)
+	if s.Timeout <= 0 {
+		s.Timeout = defaultDispatchTimeout
 	}
 }
 

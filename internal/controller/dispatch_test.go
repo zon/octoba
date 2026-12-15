@@ -1650,6 +1650,40 @@ func TestDispatchServiceReloadUpdatesLimits(t *testing.T) {
 	}
 }
 
+func TestDispatchServiceReloadLogsInvalidDispatchTimeout(t *testing.T) {
+	tests := []struct {
+		name    string
+		value   string
+		initial time.Duration
+		want    time.Duration
+	}{
+		{name: "malformed keeps previous", value: "soon", initial: time.Hour, want: time.Hour},
+		{name: "zero keeps previous", value: "0s", initial: 30 * time.Minute, want: 30 * time.Minute},
+		{name: "missing without previous uses default", value: "", initial: 0, want: time.Hour},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logs := &logRecorder{}
+			service := &DispatchService{
+				Timeout: tt.initial,
+				Logger:  log.New(logs, "", 0),
+			}
+			cluster := testCluster()
+			cluster.Limits.DispatchTimeout = tt.value
+
+			service.Reload(cluster)
+
+			if service.Timeout != tt.want {
+				t.Errorf("dispatch timeout = %s, want %s", service.Timeout, tt.want)
+			}
+			if count := logs.count("invalid limits.dispatchTimeout"); count != 1 {
+				t.Errorf("invalid dispatch timeout log count = %d, want 1", count)
+			}
+		})
+	}
+}
+
 func TestDispatchServiceRestartsWhenConsumerChanges(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status.Consumer = "octoba-first"
