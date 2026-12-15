@@ -349,6 +349,39 @@ func TestGitHubAppRedactsTokenInErrors(t *testing.T) {
 	}
 }
 
+func TestGitHubAppDefaultClientTimesOut(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		_, _ = fmt.Fprint(w, `{"token":"late-token"}`)
+	}))
+	defer server.Close()
+
+	original := githubHTTPClient
+	if original.Timeout <= 0 {
+		t.Fatalf("default GitHub client timeout = %s, want a positive timeout", original.Timeout)
+	}
+	githubHTTPClient = &http.Client{Timeout: 20 * time.Millisecond}
+	defer func() { githubHTTPClient = original }()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	_, err := app.Token(context.Background(), config.Repo{
+		URI:                  "https://github.com/zon/octoba",
+		Transport:            config.HTTPSTransport,
+		GitHubInstallationID: "7890",
+	})
+	if err == nil || !strings.Contains(err.Error(), "mint installation token") {
+		t.Fatalf("Token() error = %v, want a timeout error", err)
+	}
+}
+
 func TestGitHubAppBaseURLUsesGitHubHost(t *testing.T) {
 	key := testGitHubAppKey(t)
 	app := &GitHubApp{Credentials: testGitHubAppCredentials(t, "123456", key)}
