@@ -174,6 +174,10 @@ func expectedResources(configMaps []*corev1.ConfigMap) (map[string]struct{}, map
 		if err != nil {
 			continue
 		}
+		config, err := readConfig(configMap)
+		if err == nil && len(ReduceFilters(configPatterns(config))) == 0 {
+			continue
+		}
 		consumers[name] = struct{}{}
 		stateName := name + stateConfigMapSuffix
 		if configMap.Namespace != "" {
