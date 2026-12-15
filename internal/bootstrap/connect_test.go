@@ -59,6 +59,79 @@ func TestConnectWithRetryRetriesUntilConnected(t *testing.T) {
 	}
 }
 
+func TestConnectWithRetryRedactsURLCredentials(t *testing.T) {
+	attempts := 0
+	var logs []string
+	connect := func(url string, _ ...nats.Option) (*nats.Conn, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, fmt.Errorf("connect %q: %w", url, nats.ErrNoServers)
+		}
+		return &nats.Conn{}, nil
+	}
+
+	_, err := connectWithRetry(
+		context.Background(),
+		"nats://user:password@nats.octoba.svc:4222",
+		nil,
+		time.Millisecond,
+		func(format string, values ...any) {
+			logs = append(logs, fmt.Sprintf(format, values...))
+		},
+		connect,
+	)
+	if err != nil {
+		t.Fatalf("connectWithRetry() error = %v", err)
+	}
+	if len(logs) != 1 {
+		t.Fatalf("wait logs = %v, want one for the retry", logs)
+	}
+	if strings.Contains(logs[0], "user:password") {
+		t.Errorf("wait log %q exposes URL credentials", logs[0])
+	}
+	if !strings.Contains(logs[0], "nats://nats.octoba.svc:4222") {
+		t.Errorf("wait log %q does not name the redacted NATS URL", logs[0])
+	}
+}
+
+func TestConnectJetStreamRedactsURLCredentialsInError(t *testing.T) {
+	_, _, err := ConnectJetStream(
+		Connection{URL: "nats://user:password@%", Secret: "nats"},
+		&corev1.Secret{},
+		"octoba-controller",
+	)
+	if err == nil {
+		t.Fatal("ConnectJetStream() error = nil, want an invalid URL error")
+	}
+	if strings.Contains(err.Error(), "user:password") {
+		t.Errorf("ConnectJetStream() error = %v, exposes URL credentials", err)
+	}
+	if !strings.Contains(err.Error(), `connect to NATS "***"`) {
+		t.Errorf("ConnectJetStream() error = %v, want the redacted NATS URL", err)
+	}
+}
+
+func TestRedactURL(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "without userinfo", raw: "nats://nats.octoba.svc:4222", want: "nats://nats.octoba.svc:4222"},
+		{name: "user and password", raw: "nats://user:password@nats.octoba.svc:4222", want: "nats://nats.octoba.svc:4222"},
+		{name: "token", raw: "nats://token@nats.octoba.svc:4222", want: "nats://nats.octoba.svc:4222"},
+		{name: "invalid", raw: "nats://user:password@%", want: "***"},
+	}
+
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := redactURL(testCase.raw); got != testCase.want {
+				t.Errorf("redactURL(%q) = %q, want %q", testCase.raw, got, testCase.want)
+			}
+		})
+	}
+}
+
 func TestConnectWithRetryStopsWhenContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	attempts := 0
