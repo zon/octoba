@@ -88,6 +88,16 @@ func (c *Config) validateOutputs(prefix string, workflow *Workflow, triggers []s
 		if output.Subject == "" {
 			return &Error{File: c.File, Field: subjectField, Message: "required"}
 		}
+		if err := subjects.ValidatePattern(output.Subject); err != nil {
+			return &Error{File: c.File, Field: subjectField, Message: err.Error()}
+		}
+		if strings.ContainsAny(output.Subject, "*>") {
+			return &Error{
+				File:    c.File,
+				Field:   subjectField,
+				Message: fmt.Sprintf("output subject %q must be a literal subject", output.Subject),
+			}
+		}
 		if err := c.validateSchemaReference(field(index, "schema"), output.Schema); err != nil {
 			return err
 		}
