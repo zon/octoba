@@ -96,6 +96,15 @@ func (r *Reconciler) reconcileConsumer(
 	filters := ConfigFilters(cfg)
 	streamName := r.Cluster.NATS.Stream
 
+	if previous.consumer != "" && previous.consumer != name {
+		if err := validateConsumerFilters(filters, stream); err != nil {
+			return err
+		}
+		if err := r.deleteConsumer(streamName, previous.consumer); err != nil {
+			return err
+		}
+	}
+
 	if len(filters) == 0 {
 		cfg.Status.Consumer = ""
 		r.stopDispatch(cfg)
