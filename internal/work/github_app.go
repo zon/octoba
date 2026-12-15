@@ -25,9 +25,12 @@ const (
 	// GitHubAppPrivateKeyFile is the GitHub App private key file in GitDir.
 	GitHubAppPrivateKeyFile = "github-app-private-key"
 
-	githubAPIVersion = "2026-03-10"
-	githubJWTExpiry  = 9 * time.Minute
+	githubAPIVersion  = "2026-03-10"
+	githubJWTExpiry   = 9 * time.Minute
+	githubHTTPTimeout = 30 * time.Second
 )
+
+var githubHTTPClient = &http.Client{Timeout: githubHTTPTimeout}
 
 // GitHubAppCredentials are the mounted GitHub App credentials.
 type GitHubAppCredentials struct {
@@ -200,7 +203,7 @@ func (a *GitHubApp) request(ctx context.Context, method, endpoint, token string,
 
 	client := a.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = githubHTTPClient
 	}
 	response, err := client.Do(request)
 	if err != nil {
