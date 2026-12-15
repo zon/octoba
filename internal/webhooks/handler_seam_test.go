@@ -101,6 +101,39 @@ func TestHandlerAcceptsBodyAtPayloadLimit(t *testing.T) {
 	}
 }
 
+func TestHandlerRejectsOversizedBodyWithNonPositiveLimit(t *testing.T) {
+	body := strings.Repeat("a", int(defaultPayloadLimit)+1)
+	tests := []struct {
+		name          string
+		payloadLimit  int64
+		contentLength int64
+	}{
+		{name: "zero limit with known length", payloadLimit: 0, contentLength: int64(len(body))},
+		{name: "zero limit with unknown length", payloadLimit: 0, contentLength: -1},
+		{name: "negative limit with known length", payloadLimit: -1, contentLength: int64(len(body))},
+		{name: "negative limit with unknown length", payloadLimit: -1, contentLength: -1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := NewHandler(testSnapshot(), publisher, tt.payloadLimit)
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			request.ContentLength = tt.contentLength
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if response.Code != http.StatusRequestEntityTooLarge {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusRequestEntityTooLarge)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+		})
+	}
+}
+
 func TestHandlerMatchesNormalizedRepo(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -222,7 +255,8 @@ func TestHandlerReturnsInternalServerErrorWhenBodyReadFails(t *testing.T) {
 		name         string
 		payloadLimit int64
 	}{
-		{name: "without limit", payloadLimit: 0},
+		{name: "default limit", payloadLimit: 0},
+		{name: "negative limit", payloadLimit: -1},
 		{name: "with limit", payloadLimit: 1024},
 	}
 
