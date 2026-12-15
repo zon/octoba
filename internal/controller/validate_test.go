@@ -109,6 +109,20 @@ func TestReconcileReportsInvalidWorkflowNames(t *testing.T) {
 	}
 }
 
+func TestRecordWorkflowNameRejectsTrimmedDuplicate(t *testing.T) {
+	names := map[string]string{}
+	if err := recordWorkflowName(names, "spec.triggers[0]", "orders-created"); err != nil {
+		t.Fatalf("recordWorkflowName() error = %v", err)
+	}
+	err := recordWorkflowName(names, "spec.schedule[0]", "orders-created ")
+	if err == nil {
+		t.Fatal("recordWorkflowName() error = nil, want a duplicate name")
+	}
+	if !strings.Contains(err.Error(), "already used by spec.triggers[0]") {
+		t.Errorf("recordWorkflowName() error = %q, want the previous field", err)
+	}
+}
+
 func TestReconcileRejectsInvalidWorkflowNames(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -134,6 +148,33 @@ func TestReconcileRejectsInvalidWorkflowNames(t *testing.T) {
 			contains: []string{"spec.triggers[0].name", "63"},
 		},
 		{
+			name: "uppercase trigger name",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = "Orders-Created"
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].name", "not a valid workflow name"},
+		},
+		{
+			name: "underscore trigger name",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = "orders_created"
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].name", "not a valid workflow name"},
+		},
+		{
+			name: "trailing space trigger name",
+			config: func() *apply.OctobaConfig {
+				cfg := testConfig()
+				cfg.Spec.Triggers[0].Name = "orders-created "
+				return cfg
+			},
+			contains: []string{"spec.triggers[0].name", "not a valid workflow name"},
+		},
+		{
 			name: "empty schedule name",
 			config: func() *apply.OctobaConfig {
 				return testScheduleConfig("", "0 9 * * 1-5")
@@ -146,6 +187,13 @@ func TestReconcileRejectsInvalidWorkflowNames(t *testing.T) {
 				return testScheduleConfig(strings.Repeat("a", config.MaxScheduleNameLength+1), "0 9 * * 1-5")
 			},
 			contains: []string{"spec.schedule[0].name", "52"},
+		},
+		{
+			name: "invalid schedule name",
+			config: func() *apply.OctobaConfig {
+				return testScheduleConfig("Weekday Report", "0 9 * * 1-5")
+			},
+			contains: []string{"spec.schedule[0].name", "not a valid workflow name"},
 		},
 	}
 

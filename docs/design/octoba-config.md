@@ -208,7 +208,7 @@ Apply checks:
 The controller checks:
 
 * The workflow namespace is one the chart grants access to
-* Workflow names are unique across triggers and schedules
+* Workflow names are valid Kubernetes names and are unique across triggers and schedules
 * Trigger names are at most 63 characters and schedule names at most 52
 * Cron grammar for every schedule
 * That a schedule sets no `subjects` or `input` and uses no input mapping
