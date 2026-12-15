@@ -805,6 +805,44 @@ func TestControllerRunExitsWhenNATSConnectionCloses(t *testing.T) {
 	}
 }
 
+func TestConnectionNotifierSerializesNotifications(t *testing.T) {
+	events := make(chan connectionEvent, 2)
+	notifier := newConnectionNotifier(events, func() bool { return true })
+	notifier.mu.Lock()
+
+	started := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		close(started)
+		notifier.notify()
+		close(done)
+	}()
+	<-started
+
+	select {
+	case <-done:
+		notifier.mu.Unlock()
+		t.Fatal("notify returned without the lock")
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	notifier.mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("notify did not return after the lock was released")
+	}
+
+	select {
+	case event := <-events:
+		if !event.connected {
+			t.Fatalf("connection event connected = %t, want true", event.connected)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("notify did not send a connection event")
+	}
+}
+
 func TestControllerRunKeepsLastGoodClusterConfigOnMalformedConfigMap(t *testing.T) {
 	cfg := testConfig()
 	outside := testConfig()
