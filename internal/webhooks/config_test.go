@@ -280,6 +280,33 @@ repos:
 			contains:  []string{"whitespace"},
 		},
 		{
+			name: "unknown repo field",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+    event: [push]
+`,
+			wantField: "",
+			contains:  []string{"parse config", "field event not found"},
+		},
+		{
+			name: "unknown filter field",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+    filters:
+      requrie:
+        - path: ref
+          values: [refs/heads/main]
+`,
+			wantField: "",
+			contains:  []string{"parse config", "field requrie not found"},
+		},
+		{
 			name: "invalid YAML",
 			contents: `tls: [unclosed
 `,
