@@ -88,6 +88,7 @@ func recordActivation(cfg *apply.OctobaConfig, info *nats.StreamInfo, registered
 	previous := cfg.Status.Patterns
 	if !apply.SameStreamEpoch(cfg.Status.Epoch, info.Created) {
 		previous = nil
+		cfg.Status.Resume = 0
 	}
 
 	workflows := make(map[string][]string, len(cfg.Spec.Triggers))
