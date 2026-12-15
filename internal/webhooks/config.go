@@ -2,6 +2,7 @@
 package webhooks
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -85,7 +86,9 @@ func LoadConfigMap(configMap *corev1.ConfigMap) (*Config, error) {
 
 func loadConfig(source string, data []byte) (*Config, error) {
 	var config Config
-	if err := yaml.Unmarshal(data, &config); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&config); err != nil {
 		return nil, &Error{File: source, Message: fmt.Sprintf("parse config: %v", err)}
 	}
 	config.File = source
