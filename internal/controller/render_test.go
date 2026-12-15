@@ -291,6 +291,50 @@ func TestRenderResourcesRejectsInvalidTTL(t *testing.T) {
 	}
 }
 
+func TestRenderResourcesRejectsOutOfRangeTTL(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup func(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig)
+	}{
+		{
+			name: "workflow TTL below one second",
+			setup: func(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) {
+				cfg.Spec.Triggers[0].TTL = "500ms"
+			},
+		},
+		{
+			name: "workflow TTL above int32 seconds",
+			setup: func(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) {
+				cfg.Spec.Triggers[0].TTL = "600000h"
+			},
+		},
+		{
+			name: "cluster TTL below one second",
+			setup: func(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) {
+				cluster.Limits.WorkflowTTL = "500ms"
+			},
+		},
+		{
+			name: "cluster TTL above int32 seconds",
+			setup: func(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) {
+				cluster.Limits.WorkflowTTL = "600000h"
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cluster := testCluster()
+			tt.setup(cfg, cluster)
+
+			if _, err := RenderResources(cfg, cluster); err == nil {
+				t.Fatal("RenderResources() error = nil, want out-of-range TTL")
+			}
+		})
+	}
+}
+
 func TestRenderResourcesRequiresWorkflowName(t *testing.T) {
 	cfg := testConfig()
 	cfg.Spec.Triggers[0].Name = ""
