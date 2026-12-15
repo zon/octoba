@@ -243,6 +243,7 @@ func workflowSchemas(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) ma
 func renderCronWorkflow(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) *apply.CronWorkflow {
 	labels := ResourceLabels(cfg)
 	labels[apply.ComponentLabel] = apply.ScheduleComponent
+	schedule, timezone := scheduleWithTimezone(workflow.Cron)
 
 	return &apply.CronWorkflow{
 		TypeMeta: metav1.TypeMeta{
@@ -257,8 +258,8 @@ func renderCronWorkflow(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow)
 			OwnerReferences: []metav1.OwnerReference{ownerReference(cfg)},
 		},
 		Spec: apply.CronWorkflowSpec{
-			Schedules:         []string{workflow.Cron},
-			Timezone:          apply.CronWorkflowTimezone,
+			Schedules:         []string{schedule},
+			Timezone:          timezone,
 			ConcurrencyPolicy: apply.CronWorkflowConcurrencyPolicy,
 			WorkflowSpec: apply.CronWorkflowWorkflowSpec{
 				WorkflowTemplateRef: &apply.WorkflowTemplateRef{Name: workflow.Name},
@@ -269,6 +270,21 @@ func renderCronWorkflow(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow)
 			},
 		},
 	}
+}
+
+func scheduleWithTimezone(cron string) (string, string) {
+	for _, prefix := range []string{"TZ=", "CRON_TZ="} {
+		if !strings.HasPrefix(cron, prefix) {
+			continue
+		}
+		rest := cron[len(prefix):]
+		index := strings.IndexByte(rest, ' ')
+		if index == -1 {
+			return cron, apply.CronWorkflowTimezone
+		}
+		return strings.TrimSpace(rest[index+1:]), rest[:index]
+	}
+	return cron, apply.CronWorkflowTimezone
 }
 
 func workCommand(workflow *apply.OctobaWorkflow, model string) ([]string, []string) {

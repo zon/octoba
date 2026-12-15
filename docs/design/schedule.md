@@ -15,7 +15,7 @@ schedule:
     command: [./sync.sh]
 ```
 
-The key is a standard cron expression or an `@` descriptor Argo accepts. Octoba interprets it in UTC. The key must not be empty.
+The key is a standard cron expression or an `@` descriptor Argo accepts. Octoba interprets it in UTC, unless a `TZ=` or `CRON_TZ=` prefix sets the timezone. The key must not be empty.
 
 The value is a workflow. A schedule's workflow:
 
@@ -55,8 +55,8 @@ The controller creates one Argo `CronWorkflow` for each schedule entry.
 | `metadata.labels` | The standard Octoba labels, including `app.kubernetes.io/component: schedule` |
 | `metadata.annotations` | The repository annotation |
 | `metadata.ownerReferences` | The `OctobaConfig` |
-| `spec.schedules` | The cron expression |
-| `spec.timezone` | `UTC` |
+| `spec.schedules` | The cron expression without a timezone prefix |
+| `spec.timezone` | The key timezone, or `UTC` |
 | `spec.concurrencyPolicy` | `Forbid` |
 | `spec.workflowSpec.workflowTemplateRef.name` | The workflow name |
 | `spec.workflowSpec.arguments.parameters` | `namespace` and `name` |
@@ -103,7 +103,6 @@ The controller adds the schedule's dead-letter subject to the stream. See [Contr
 
 ## Non-Goals
 
-* A timezone per schedule
 * Manual runs or backfill
 * Suspending a schedule without removing it
 * More than one workflow per cron key
