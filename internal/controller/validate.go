@@ -16,6 +16,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 )
@@ -269,13 +270,23 @@ func validateWorkflowName(field, name string, limit int) error {
 			limit,
 		)
 	}
+	if errs := validation.IsDNS1123Subdomain(name); len(errs) > 0 {
+		return conditionError(
+			ReasonInvalid,
+			"%s.name: %q is not a valid workflow name: %s",
+			field,
+			name,
+			strings.Join(errs, ", "),
+		)
+	}
 	return nil
 }
 
 func recordWorkflowName(names map[string]string, field, name string) error {
-	previous, ok := names[name]
+	key := strings.TrimSpace(name)
+	previous, ok := names[key]
 	if !ok {
-		names[name] = field
+		names[key] = field
 		return nil
 	}
 	return conditionError(
