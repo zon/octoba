@@ -1,9 +1,11 @@
 package publish
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -428,16 +430,89 @@ func TestRunRejectsPayloadAboveLimit(t *testing.T) {
 	}
 }
 
+func TestRunRejectsOversizedStdinWithoutReadingAllInput(t *testing.T) {
+	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	client, dynamicClient := newPublishClients(t, cfg)
+	reader := &publishCountingReader{remaining: 4 * 1024 * 1024}
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created", File: "-"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+		Stdin:   reader,
+	})
+	if err == nil || !strings.Contains(err.Error(), "payload limit") {
+		t.Fatalf("Run() error = %v, want a payload limit failure", err)
+	}
+	if reader.read > 1_000_001 {
+		t.Errorf("read %d bytes, want at most the payload limit plus one", reader.read)
+	}
+	if workflows := createdWorkflows(t, dynamicClient); len(workflows) != 0 {
+		t.Errorf("created workflows = %d, want none", len(workflows))
+	}
+}
+
+func TestRunRejectsOversizedFileWithoutReadingAllInput(t *testing.T) {
+	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	client, dynamicClient := newPublishClients(t, cfg)
+	reader := &publishCountingReader{remaining: 4 * 1024 * 1024}
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created", File: "message.json"}, Runtime{
+		Client:     client,
+		Dynamic:    dynamicClient,
+		Filesystem: publishOpenFilesystem{reader: reader},
+	})
+	if err == nil || !strings.Contains(err.Error(), "payload limit") {
+		t.Fatalf("Run() error = %v, want a payload limit failure", err)
+	}
+	if reader.read > 1_000_001 {
+		t.Errorf("read %d bytes, want at most the payload limit plus one", reader.read)
+	}
+	if workflows := createdWorkflows(t, dynamicClient); len(workflows) != 0 {
+		t.Errorf("created workflows = %d, want none", len(workflows))
+	}
+}
+
+type publishCountingReader struct {
+	remaining int
+	read      int
+}
+
+func (r *publishCountingReader) Read(p []byte) (int, error) {
+	if r.remaining == 0 {
+		return 0, io.EOF
+	}
+	if len(p) > r.remaining {
+		p = p[:r.remaining]
+	}
+	for index := range p {
+		p[index] = 'x'
+	}
+	r.remaining -= len(p)
+	r.read += len(p)
+	return len(p), nil
+}
+
+type publishOpenFilesystem struct {
+	reader io.Reader
+}
+
+func (f publishOpenFilesystem) Open(name string) (io.ReadCloser, error) {
+	if name != "message.json" {
+		return nil, &publishTestFileError{name: name}
+	}
+	return io.NopCloser(f.reader), nil
+}
+
 type publishTestFilesystem struct {
 	files map[string][]byte
 }
 
-func (f publishTestFilesystem) ReadFile(name string) ([]byte, error) {
+func (f publishTestFilesystem) Open(name string) (io.ReadCloser, error) {
 	data, ok := f.files[name]
 	if !ok {
 		return nil, &publishTestFileError{name: name}
 	}
-	return data, nil
+	return io.NopCloser(bytes.NewReader(data)), nil
 }
 
 type publishTestFileError struct{ name string }

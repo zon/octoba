@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sort"
 	"strings"
@@ -30,17 +31,17 @@ type Args struct {
 	File      string
 }
 
-// Filesystem reads a publish input file.
+// Filesystem opens a publish input file.
 type Filesystem interface {
-	ReadFile(name string) ([]byte, error)
+	Open(name string) (io.ReadCloser, error)
 }
 
-// OSFilesystem reads files on the local filesystem.
+// OSFilesystem opens files on the local filesystem.
 type OSFilesystem struct{}
 
-// ReadFile reads one local file.
-func (OSFilesystem) ReadFile(name string) ([]byte, error) {
-	return os.ReadFile(name)
+// Open opens one local file.
+func (OSFilesystem) Open(name string) (io.ReadCloser, error) {
+	return os.Open(name)
 }
 
 // Runtime holds the dependencies a publish loads or replaces.
@@ -102,14 +103,6 @@ func RunContext(ctx context.Context, args Args, runtime Runtime) error {
 		return err
 	}
 
-	data, source, err := readInput(args, runtime)
-	if err != nil {
-		return err
-	}
-	if err := checkInputPayload(args.Subject, matches, data); err != nil {
-		return err
-	}
-
 	first := matches[0]
 	cluster, err := apply.LoadClusterConfig(
 		ctx,
@@ -119,7 +112,19 @@ func RunContext(ctx context.Context, args Args, runtime Runtime) error {
 	if err != nil {
 		return err
 	}
-	if err := checkPayloadLimit(args.Subject, source, data, cluster); err != nil {
+	limit, err := payloadLimit(cluster)
+	if err != nil {
+		return err
+	}
+
+	data, source, err := readInput(args, runtime, limit)
+	if err != nil {
+		return err
+	}
+	if err := checkInputPayload(args.Subject, matches, data); err != nil {
+		return err
+	}
+	if err := checkPayloadLimit(args.Subject, source, data, limit); err != nil {
 		return err
 	}
 
@@ -208,46 +213,65 @@ func checkInputPayload(subject string, matches []matchedTrigger, data []byte) er
 	return nil
 }
 
-func checkPayloadLimit(subject string, source string, data []byte, cluster *apply.ClusterConfig) error {
+func payloadLimit(cluster *apply.ClusterConfig) (int64, error) {
 	if cluster == nil || strings.TrimSpace(cluster.Limits.NATSPayload) == "" {
-		return nil
+		return 0, nil
 	}
 	limit, err := resource.ParseQuantity(cluster.Limits.NATSPayload)
 	if err != nil || limit.Sign() <= 0 {
-		return fmt.Errorf(
+		return 0, fmt.Errorf(
 			"cluster config limits.natsPayload: invalid quantity %q",
 			cluster.Limits.NATSPayload,
 		)
 	}
-	if int64(len(data)) > limit.Value() {
+	return limit.Value(), nil
+}
+
+func checkPayloadLimit(subject string, source string, data []byte, limit int64) error {
+	if limit <= 0 {
+		return nil
+	}
+	if int64(len(data)) > limit {
 		return fmt.Errorf(
 			"publish %s for subject %q: %d bytes exceeds the NATS payload limit of %d bytes",
 			source,
 			subject,
 			len(data),
-			limit.Value(),
+			limit,
 		)
 	}
 	return nil
 }
 
-func readInput(args Args, runtime Runtime) ([]byte, string, error) {
+func readInput(args Args, runtime Runtime, limit int64) ([]byte, string, error) {
 	switch args.File {
 	case "":
 		return nil, "empty payload", nil
 	case "-":
-		data, err := io.ReadAll(runtime.Stdin)
+		data, err := readLimited(runtime.Stdin, limit)
 		if err != nil {
 			return nil, standardInput, fmt.Errorf("read %s: %w", standardInput, err)
 		}
 		return data, standardInput, nil
 	default:
-		data, err := runtime.Filesystem.ReadFile(args.File)
+		file, err := runtime.Filesystem.Open(args.File)
+		if err != nil {
+			return nil, args.File, fmt.Errorf("read file %q: %w", args.File, err)
+		}
+		defer file.Close()
+		data, err := readLimited(file, limit)
 		if err != nil {
 			return nil, args.File, fmt.Errorf("read file %q: %w", args.File, err)
 		}
 		return data, fmt.Sprintf("file %q", args.File), nil
 	}
+}
+
+func readLimited(reader io.Reader, limit int64) ([]byte, error) {
+	if limit > 0 && limit < math.MaxInt64 {
+		reader = io.LimitReader(reader, limit+1)
+	}
+	return io.ReadAll(reader)
 }
 
 func workflowImage(subject string, match matchedTrigger) (string, error) {
