@@ -19,15 +19,15 @@ The CronWorkflow SHALL hold:
 | `metadata.labels` | The standard Octoba labels, including `app.kubernetes.io/component: schedule` |
 | `metadata.annotations` | The repository annotation |
 | `metadata.ownerReferences` | The `OctobaConfig` |
-| `spec.schedules` | The cron expression |
-| `spec.timezone` | `UTC` |
+| `spec.schedules` | The cron expression without its timezone prefix |
+| `spec.timezone` | The timezone prefix, or `UTC` |
 | `spec.concurrencyPolicy` | `Forbid` |
 | `spec.workflowSpec.workflowTemplateRef.name` | The schedule workflow name |
 | `spec.workflowSpec.arguments.parameters` | `namespace` and `name` |
 
 `namespace` SHALL hold the config namespace. `name` SHALL hold the schedule workflow name.
 
-Octoba SHALL set `spec.schedules`. The field SHALL require Argo Workflows 3.6 or later.
+Octoba SHALL set `spec.schedules` and `spec.timezone`. The `spec.schedules` field SHALL require Argo Workflows 3.6 or later. See [Argo Workflows CronWorkflows](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/).
 
 `concurrencyPolicy: Forbid` SHALL skip a run while the previous run is active. A workflow `mutex` SHALL still serialize the run against other workflows. `startingDeadlineSeconds` SHALL stay at Argo's default, so a run missed while the controller is down is not caught up.
 
@@ -42,6 +42,13 @@ The schedule's WorkflowTemplate SHALL pass `{{workflow.name}}` as the run name. 
 - THEN the CronWorkflow uses that name, cron, and `UTC` timezone
 - AND it references the `weekday-report` WorkflowTemplate
 - AND it passes the config namespace and `weekday-report`
+
+#### Scenario: CronWorkflow uses the schedule timezone
+
+- GIVEN a schedule with cron `TZ=America/New_York 0 9 * * *`
+- WHEN the controller reconciles the config
+- THEN `spec.timezone` is `America/New_York`
+- AND `spec.schedules` holds `0 9 * * *`
 
 #### Scenario: Active run forbids overlap
 
@@ -69,7 +76,7 @@ The schedule's WorkflowTemplate SHALL pass `{{workflow.name}}` as the run name. 
 
 ### Requirement: Schedule Reconcile
 
-The controller SHALL validate the schedule cron grammar and schedule fields. It SHALL check that the `CronWorkflow` CRD exists when the spec holds a schedule.
+The controller SHALL validate each schedule cron expression as [Argo Workflows](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/) does and validate the schedule fields. It SHALL check that the `CronWorkflow` CRD exists when the spec holds a schedule.
 
 The controller SHALL create, update, or delete CronWorkflows to match the spec. It SHALL set `Ready=False` with `reason: NameConflict` when a generated name belongs to another config.
 

@@ -116,6 +116,8 @@ func TestLoadAcceptsScheduleCronExpressions(t *testing.T) {
 		"@hourly",
 		"@daily",
 		"@every 15m",
+		"TZ=America/New_York 0 9 * * *",
+		"CRON_TZ=America/New_York 0 9 * * *",
 	}
 
 	for _, expression := range expressions {
@@ -146,6 +148,7 @@ func TestLoadRejectsInvalidScheduleCron(t *testing.T) {
 		{name: "not a cron expression", cron: "not a cron"},
 		{name: "too many fields", cron: "0 0 9 * * *"},
 		{name: "unknown descriptor", cron: "@sometimes"},
+		{name: "unknown timezone", cron: "TZ=Not/AZone 0 9 * * *"},
 	}
 
 	for _, tt := range tests {
