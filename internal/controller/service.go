@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -396,16 +397,17 @@ func (c *Controller) watchConnection(
 	events chan connectionEvent,
 	closed chan error,
 ) {
+	notifier := newConnectionNotifier(events, conn.IsConnected)
 	bootstrap.LogConnectionEvents(
 		conn,
 		func(format string, values ...any) {
 			c.logf("controller: "+format, values...)
 		},
 		func(error) {
-			notifyConnection(events, connectionEvent{})
+			notifier.notify()
 		},
 		func() {
-			notifyConnection(events, connectionEvent{connected: true})
+			notifier.notify()
 		},
 		func(err error) {
 			if closed == nil {
@@ -419,20 +421,33 @@ func (c *Controller) watchConnection(
 	)
 }
 
-func notifyConnection(events chan connectionEvent, event connectionEvent) {
+type connectionNotifier struct {
+	mu        sync.Mutex
+	events    chan connectionEvent
+	connected func() bool
+}
+
+func newConnectionNotifier(events chan connectionEvent, connected func() bool) *connectionNotifier {
+	return &connectionNotifier{events: events, connected: connected}
+}
+
+func (n *connectionNotifier) notify() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	event := connectionEvent{connected: n.connected()}
 	// Keep only the latest state so a reconnect cannot be handled before its
 	// disconnect when the controller is busy.
 	select {
-	case events <- event:
+	case n.events <- event:
 		return
 	default:
 	}
 	select {
-	case <-events:
+	case <-n.events:
 	default:
 	}
 	select {
-	case events <- event:
+	case n.events <- event:
 	default:
 	}
 }
