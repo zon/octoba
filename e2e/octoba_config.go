@@ -177,7 +177,7 @@ func touchOctobaConfig(t *testing.T, ctx context.Context, namespace, name string
 		if annotations == nil {
 			annotations = make(map[string]string)
 		}
-		annotations["octoba.io/replay"] = "trigger"
+		annotations["octoba.io/replay"] = time.Now().UTC().Format(time.RFC3339Nano)
 		config.SetAnnotations(annotations)
 		_, err = resource.Update(ctx, config, metav1.UpdateOptions{})
 		return err
