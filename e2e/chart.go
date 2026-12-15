@@ -3,12 +3,13 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -360,10 +361,27 @@ func assertChartRepoResources(t *testing.T, ctx context.Context, options chartOp
 			t.Fatalf("get NATS Secret copy in namespace %q: %v", namespace, err)
 		}
 		assertLabels(t, secret.Labels)
-		if !reflect.DeepEqual(secret.Data, source.Data) {
-			t.Errorf("%s %s data = %v, want %v", namespace, apply.NATSSecretName, secret.Data, source.Data)
+		if keys := differingSecretKeys(secret.Data, source.Data); len(keys) > 0 {
+			t.Errorf("%s %s data keys differ: %v", namespace, apply.NATSSecretName, keys)
 		}
 	}
+}
+
+func differingSecretKeys(got, want map[string][]byte) []string {
+	var keys []string
+	for key, gotValue := range got {
+		wantValue, ok := want[key]
+		if !ok || !bytes.Equal(gotValue, wantValue) {
+			keys = append(keys, key)
+		}
+	}
+	for key := range want {
+		if _, ok := got[key]; !ok {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 func getRoleBinding(t *testing.T, ctx context.Context, namespace, name string) *rbacv1.RoleBinding {
