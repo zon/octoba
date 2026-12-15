@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/zon/octoba/internal/apply"
@@ -373,6 +374,49 @@ func TestRenderResourcesIncludesScheduleOutputSchema(t *testing.T) {
 	}
 	if _, ok := work.Schemas["unused"]; ok {
 		t.Error("work schemas include an unused schema")
+	}
+}
+
+func TestRenderResourcesReturnsWorkConfigMarshalError(t *testing.T) {
+	tests := []struct {
+		name      string
+		configure func(*apply.OctobaConfig)
+	}{
+		{
+			name: "trigger",
+			configure: func(cfg *apply.OctobaConfig) {
+				cfg.Spec.Triggers[0].Out = []config.Output{{Subject: "orders.done", Schema: "broken"}}
+			},
+		},
+		{
+			name: "schedule",
+			configure: func(cfg *apply.OctobaConfig) {
+				cfg.Spec.Triggers = nil
+				cfg.Spec.Schedule = []apply.OctobaWorkflow{{
+					Name:    "scheduled",
+					Cron:    "0 9 * * *",
+					Command: []string{"run"},
+					Out:     []config.Output{{Subject: "orders.done", Schema: "broken"}},
+				}}
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			tt.configure(cfg)
+			cfg.Spec.Schemas = map[string]map[string]any{
+				"broken": {"value": func() {}},
+			}
+
+			_, err := RenderResources(cfg, testCluster())
+			if err == nil {
+				t.Fatal("RenderResources() error = nil, want marshal error")
+			}
+			if !strings.Contains(err.Error(), "marshal work config") {
+				t.Errorf("RenderResources() error = %v, want marshal work config", err)
+			}
+		})
 	}
 }
 
