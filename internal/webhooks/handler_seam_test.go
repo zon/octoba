@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -154,45 +155,102 @@ func TestHandlerIgnoresUnknownRepo(t *testing.T) {
 	}
 }
 
-func TestHandlerIgnoresBodyWithoutRepository(t *testing.T) {
+func TestHandlerRejectsInvalidJSON(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
 	}{
-		{name: "empty object", body: `{}`},
-		{name: "empty repository", body: `{"repository":{}}`},
-		{name: "null repository", body: `{"repository":null}`},
+		{name: "truncated", body: `{"repository":`},
 		{name: "empty body", body: ``},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			publisher := &fakeHandlerPublisher{}
+			logs := &handlerLogRecorder{}
 			handler := newTestHandler(publisher)
+			handler.Logger = log.New(logs, "", 0)
 
 			response := serve(handler, http.MethodPost, tt.body, "push")
 
-			if response.Code != http.StatusAccepted {
-				t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+			if response.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusBadRequest)
 			}
 			if publisher.publishes != 0 {
 				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+			if !strings.Contains(logs.String(), "parse payload") {
+				t.Errorf("logs = %q, want a parse failure", logs.String())
 			}
 		})
 	}
 }
 
-func TestHandlerIgnoresInvalidJSON(t *testing.T) {
-	publisher := &fakeHandlerPublisher{}
-	handler := newTestHandler(publisher)
-
-	response := serve(handler, http.MethodPost, `{"repository":`, "push")
-
-	if response.Code != http.StatusAccepted {
-		t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+func TestHandlerRejectsInvalidRepositoryURI(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "missing repository", body: `{}`},
+		{name: "empty repository", body: `{"repository":{}}`},
+		{name: "null repository", body: `{"repository":null}`},
+		{name: "missing path", body: `{"repository":{"html_url":"https://github.com"}}`},
 	}
-	if publisher.publishes != 0 {
-		t.Errorf("publish calls = %d, want none", publisher.publishes)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			logs := &handlerLogRecorder{}
+			handler := newTestHandler(publisher)
+			handler.Logger = log.New(logs, "", 0)
+
+			response := serve(handler, http.MethodPost, tt.body, "push")
+
+			if response.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusBadRequest)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+			if !strings.Contains(logs.String(), "normalize repository URI") {
+				t.Errorf("logs = %q, want a normalize failure", logs.String())
+			}
+		})
+	}
+}
+
+func TestHandlerReturnsInternalServerErrorWhenBodyReadFails(t *testing.T) {
+	tests := []struct {
+		name         string
+		payloadLimit int64
+	}{
+		{name: "without limit", payloadLimit: 0},
+		{name: "with limit", payloadLimit: 1024},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			logs := &handlerLogRecorder{}
+			handler := NewHandler(testSnapshot(), publisher, tt.payloadLimit)
+			handler.Logger = log.New(logs, "", 0)
+			request := httptest.NewRequest(http.MethodPost, "/", failingBodyReader{})
+			request.Header.Set("X-GitHub-Event", "push")
+			request.Header.Set("X-Hub-Signature-256", sign(testSecret, ""))
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if response.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusInternalServerError)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+			if !strings.Contains(logs.String(), "read webhook body") {
+				t.Errorf("logs = %q, want a read failure", logs.String())
+			}
+		})
 	}
 }
 
@@ -830,6 +888,29 @@ func sign(secret, body string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(body))
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+type handlerLogRecorder struct {
+	mu      sync.Mutex
+	builder strings.Builder
+}
+
+func (r *handlerLogRecorder) Write(data []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.builder.Write(data)
+}
+
+func (r *handlerLogRecorder) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.builder.String()
+}
+
+type failingBodyReader struct{}
+
+func (failingBodyReader) Read([]byte) (int, error) {
+	return 0, errors.New("read failed")
 }
 
 type fakeHandlerPublisher struct {

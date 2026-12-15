@@ -167,9 +167,9 @@ The gateway SHALL serve TLS 1.2 or later on port 8443. It SHALL read `tls.crt` a
 
 The gateway SHALL accept `POST` only and MUST return 405 for another method.
 
-It MUST reject a body larger than `limits.natsPayload` with a 413 response before it parses the body. It MUST NOT publish the request.
+It MUST reject a body larger than `limits.natsPayload` with a 413 response before it parses the body. It MUST NOT publish the request. A body read failure SHALL return 500 and MUST NOT publish.
 
-It SHALL read `repository.html_url` from the JSON body and normalize it by removing the scheme, removing a trailing slash, removing `.git`, and lowercasing it. It SHALL match the normalized value against each normalized repo `uri`. A request with no repository, an invalid body, or no matching repo SHALL return 202 and MUST NOT publish. Only the matched repo entry and its Secret SHALL apply.
+It SHALL read `repository.html_url` from the JSON body and normalize it by removing the scheme, removing a trailing slash, removing `.git`, and lowercasing it. It SHALL match the normalized value against each normalized repo `uri`. An invalid JSON body or invalid `repository.html_url` SHALL return 400, log the failure, and MUST NOT publish. A request with no matching repo SHALL return 202 and MUST NOT publish. Only the matched repo entry and its Secret SHALL apply.
 
 #### Scenario: Non-POST request
 
@@ -199,11 +199,20 @@ It SHALL read `repository.html_url` from the JSON body and normalize it by remov
 - THEN the gateway returns 202
 - AND it publishes nothing
 
-#### Scenario: Body has no repository
+#### Scenario: Invalid body
 
-- GIVEN a body that is not JSON or has no `repository.html_url`
+- GIVEN a body that is not JSON or has no valid `repository.html_url`
 - WHEN the request arrives
-- THEN the gateway returns 202
+- THEN the gateway returns 400
+- AND it logs the failure
+- AND it publishes nothing
+
+#### Scenario: Body read fails
+
+- GIVEN the gateway cannot read the request body
+- WHEN the request arrives
+- THEN the gateway returns 500
+- AND it logs the failure
 - AND it publishes nothing
 
 ### Requirement: Signature Verification
