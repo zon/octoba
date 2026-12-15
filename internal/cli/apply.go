@@ -71,14 +71,6 @@ func (c *ApplyCmd) options(contextName string) applyOptions {
 	}
 }
 
-func applyRepository(ctx context.Context, client kubernetes.Interface, options applyOptions) error {
-	return applyRepositoryAt(ctx, client, ".", options)
-}
-
-func applyRepositoryAt(ctx context.Context, client kubernetes.Interface, root string, options applyOptions) error {
-	return applyRepositoryAtWith(ctx, client, nil, root, options)
-}
-
 func applyRepositoryAtWith(
 	ctx context.Context,
 	client kubernetes.Interface,
@@ -91,10 +83,6 @@ func applyRepositoryAtWith(
 		return err
 	}
 	return applyConfigSetWith(ctx, client, dynamicClient, root, set, options)
-}
-
-func applyConfigSet(ctx context.Context, client kubernetes.Interface, root string, set *config.Set, options applyOptions) error {
-	return applyConfigSetWith(ctx, client, nil, root, set, options)
 }
 
 func applyConfigSetWith(

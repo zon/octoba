@@ -596,12 +596,13 @@ func TestApplyMissingClusterConfig(t *testing.T) {
 	root := t.TempDir()
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\ntriggers:\n  orders.created:\n    command: [run]\n")
 	client := fake.NewSimpleClientset()
+	dynamicClient := fakeApplyDynamicClient()
 	options := applyOptions{}
 
-	err := applyRepositoryAt(context.Background(), client, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 
 	if err == nil {
-		t.Fatal("applyRepositoryAt() error = nil, want an error")
+		t.Fatal("applyRepositoryAtWith() error = nil, want an error")
 	}
 	for _, part := range []string{"cluster config", "octoba"} {
 		if !strings.Contains(err.Error(), part) {
@@ -616,12 +617,13 @@ func TestApplyInvalidConfigChangesNothing(t *testing.T) {
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\ntriggers:\n  orders.created:\n    args: [run]\n")
 
 	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"))
+	dynamicClient := fakeApplyDynamicClient()
 	options := applyOptions{}
 
-	err := applyRepositoryAt(context.Background(), client, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 
 	if err == nil {
-		t.Fatal("applyRepositoryAt() error = nil, want an error")
+		t.Fatal("applyRepositoryAtWith() error = nil, want an error")
 	}
 	for _, part := range []string{".octoba/config.yaml", "triggers.orders.created.command"} {
 		if !strings.Contains(err.Error(), part) {
@@ -693,12 +695,13 @@ func TestApplyRejectsFormerWorkflowsMap(t *testing.T) {
 	writeApplyFile(t, root, ".octoba/config.yaml", "namespace: orders\nworkflows:\n  orders.created:\n    command: [run]\n")
 
 	client := fake.NewSimpleClientset(applyClusterConfigMap("octoba"))
+	dynamicClient := fakeApplyDynamicClient()
 	options := applyOptions{}
 
-	err := applyRepositoryAt(context.Background(), client, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 
 	if err == nil {
-		t.Fatal("applyRepositoryAt() error = nil, want an error")
+		t.Fatal("applyRepositoryAtWith() error = nil, want an error")
 	}
 	for _, part := range []string{".octoba/config.yaml", "triggers"} {
 		if !strings.Contains(err.Error(), part) {
@@ -716,12 +719,13 @@ func TestApplyInvalidClusterConfigChangesNothing(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: bootstrap.ConfigMapName, Namespace: "octoba"},
 		Data:       map[string]string{bootstrap.ConfigMapKey: "nats: [unclosed\n"},
 	})
+	dynamicClient := fakeApplyDynamicClient()
 	options := applyOptions{}
 
-	err := applyRepositoryAt(context.Background(), client, root, options)
+	err := applyRepositoryAtWith(context.Background(), client, dynamicClient, root, options)
 
 	if err == nil {
-		t.Fatal("applyRepositoryAt() error = nil, want an error")
+		t.Fatal("applyRepositoryAtWith() error = nil, want an error")
 	}
 	if !strings.Contains(err.Error(), "octoba") {
 		t.Errorf("error = %q, want it to name the namespace", err)
