@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -114,6 +115,40 @@ triggers:
 			}
 			if deadLetter.Attempts != tt.wantAttempts {
 				t.Errorf("dead-letter attempts = %d, want %d", deadLetter.Attempts, tt.wantAttempts)
+			}
+		})
+	}
+}
+
+func TestUnmarshalDeadLetterJSON(t *testing.T) {
+	tests := []struct {
+		name         string
+		data         string
+		wantSubject  string
+		wantAttempts int
+	}{
+		{
+			name:         "defaults attempts",
+			data:         `{"subject":"failures.review"}`,
+			wantSubject:  "failures.review",
+			wantAttempts: 1,
+		},
+		{
+			name:         "keeps explicit attempts",
+			data:         `{"subject":"failures.review","attempts":4}`,
+			wantSubject:  "failures.review",
+			wantAttempts: 4,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var deadLetter DeadLetter
+			if err := json.Unmarshal([]byte(tt.data), &deadLetter); err != nil {
+				t.Fatalf("json.Unmarshal() error = %v", err)
+			}
+			if deadLetter.Subject != tt.wantSubject || deadLetter.Attempts != tt.wantAttempts {
+				t.Errorf("dead letter = %#v, want subject %q with %d attempts", deadLetter, tt.wantSubject, tt.wantAttempts)
 			}
 		})
 	}
