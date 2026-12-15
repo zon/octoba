@@ -15,6 +15,7 @@ import (
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/subjects"
 	"github.com/zon/octoba/internal/validate"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/dynamic"
@@ -123,18 +124,34 @@ func RunContext(ctx context.Context, args Args, runtime Runtime) error {
 		return err
 	}
 
-	workflow, err := renderWorkflow(args, first, cluster, data)
+	secret, err := createPayloadSecret(ctx, runtime.Client, args.Namespace, data)
 	if err != nil {
 		return err
 	}
-	if _, err := runtime.Dynamic.Resource(workflowResource).
+	workflow, err := renderWorkflow(args, first, cluster, secret.Name)
+	if err != nil {
+		deletePayloadSecret(ctx, runtime.Client, secret)
+		return err
+	}
+	created, err := runtime.Dynamic.Resource(workflowResource).
 		Namespace(args.Namespace).
-		Create(ctx, workflow, metav1.CreateOptions{}); err != nil {
+		Create(ctx, workflow, metav1.CreateOptions{})
+	if err != nil {
+		deletePayloadSecret(ctx, runtime.Client, secret)
 		return fmt.Errorf(
 			"create publish Workflow in namespace %q: %w",
 			args.Namespace,
 			err,
 		)
+	}
+	if err := ownPayloadSecret(ctx, runtime.Client, secret, created); err != nil {
+		deletePayloadSecret(ctx, runtime.Client, secret)
+		if created.GetName() != "" {
+			_ = runtime.Dynamic.Resource(workflowResource).
+				Namespace(args.Namespace).
+				Delete(ctx, created.GetName(), metav1.DeleteOptions{})
+		}
+		return err
 	}
 	return nil
 }
@@ -209,23 +226,31 @@ func checkInputPayload(subject string, matches []matchedTrigger, data []byte) er
 }
 
 func checkPayloadLimit(subject string, source string, data []byte, cluster *apply.ClusterConfig) error {
-	if cluster == nil || strings.TrimSpace(cluster.Limits.NATSPayload) == "" {
-		return nil
+	if cluster != nil && strings.TrimSpace(cluster.Limits.NATSPayload) != "" {
+		limit, err := resource.ParseQuantity(cluster.Limits.NATSPayload)
+		if err != nil || limit.Sign() <= 0 {
+			return fmt.Errorf(
+				"cluster config limits.natsPayload: invalid quantity %q",
+				cluster.Limits.NATSPayload,
+			)
+		}
+		if int64(len(data)) > limit.Value() {
+			return fmt.Errorf(
+				"publish %s for subject %q: %d bytes exceeds the NATS payload limit of %d bytes",
+				source,
+				subject,
+				len(data),
+				limit.Value(),
+			)
+		}
 	}
-	limit, err := resource.ParseQuantity(cluster.Limits.NATSPayload)
-	if err != nil || limit.Sign() <= 0 {
+	if int64(len(data)) > corev1.MaxSecretSize {
 		return fmt.Errorf(
-			"cluster config limits.natsPayload: invalid quantity %q",
-			cluster.Limits.NATSPayload,
-		)
-	}
-	if int64(len(data)) > limit.Value() {
-		return fmt.Errorf(
-			"publish %s for subject %q: %d bytes exceeds the NATS payload limit of %d bytes",
+			"publish %s for subject %q: %d bytes exceeds the Kubernetes Secret payload limit of %d bytes",
 			source,
 			subject,
 			len(data),
-			limit.Value(),
+			corev1.MaxSecretSize,
 		)
 	}
 	return nil
@@ -268,7 +293,7 @@ func workflowImage(subject string, match matchedTrigger) (string, error) {
 	return image.Repository + ":" + image.Tag, nil
 }
 
-func publishEnvironment(cluster *apply.ClusterConfig, payload []byte) []any {
+func publishEnvironment(cluster *apply.ClusterConfig) []any {
 	return []any{
 		envVar(bootstrap.EnvNATSURL, cluster.NATS.URL),
 		envVar(bootstrap.EnvNATSSecret, apply.NATSSecretName),
@@ -279,7 +304,7 @@ func publishEnvironment(cluster *apply.ClusterConfig, payload []byte) []any {
 		envVar(bootstrap.EnvDispatchAttempts, fmt.Sprint(cluster.Limits.DispatchAttempts)),
 		envVar(bootstrap.EnvDispatchTimeout, cluster.Limits.DispatchTimeout),
 		envVar(bootstrap.EnvWorkflowTTL, cluster.Limits.WorkflowTTL),
-		envVar(PayloadEnv, encodePayload(payload)),
+		envVar(PayloadFileEnv, PayloadFile),
 	}
 }
 

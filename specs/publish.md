@@ -14,9 +14,9 @@ It SHALL read the `OctobaConfig` resources in the target namespace. The target n
 
 It SHALL fail before creating a Workflow when a matching trigger sets `input.schema`. It SHALL fail before creating a Workflow when a matching trigger requires an input and the payload is empty. An empty payload SHALL be allowed when no matching trigger requires an input. The error SHALL name the subject and the failing trigger, schema, input, file, or subject check.
 
-It SHALL read the `cluster` ConfigMap named by the matching config's `spec.octobaNamespace` for the NATS connection, payload limit, and workflow TTL. It SHALL reject a payload larger than `limits.natsPayload`.
+It SHALL read the `cluster` ConfigMap named by the matching config's `spec.octobaNamespace` for the NATS connection, payload limit, and workflow TTL. It SHALL reject a payload larger than `limits.natsPayload` or the Kubernetes Secret size limit.
 
-It SHALL post one Argo Workflow in the target namespace. The Workflow SHALL publish the payload to `<subject>` as a NATS message through the workflow output path. It SHALL use the `publishImage` from the matching `OctobaConfig`. When `publishImage` is absent, it SHALL use `ghcr.io/zon/octoba` tagged with the CLI version without its leading `v`. It MUST NOT use a trigger image or the config `image`. The Workflow SHALL carry the NATS connection environment and mount the `octoba-nats` Secret.
+It SHALL post one Argo Workflow in the target namespace. The Workflow SHALL publish the payload to `<subject>` as a NATS message through the workflow output path. It SHALL store the payload in a Secret in the target namespace owned by the Workflow and mount it in the Workflow. It MUST NOT embed the payload in the Workflow spec. It SHALL use the `publishImage` from the matching `OctobaConfig`. When `publishImage` is absent, it SHALL use `ghcr.io/zon/octoba` tagged with the CLI version without its leading `v`. It MUST NOT use a trigger image or the config `image`. The Workflow SHALL carry the NATS connection environment and mount the `octoba-nats` Secret.
 
 The command SHALL NOT connect to NATS. It SHALL exit 0 when it creates the Workflow. It SHALL exit 1 when a check fails, the config or payload cannot be read, no trigger matches, or the API rejects the Workflow.
 
@@ -78,6 +78,22 @@ The command SHALL NOT connect to NATS. It SHALL exit 0 when it creates the Workf
 - THEN the command exits with code 1
 - AND the error names the payload limit
 - AND it creates no Workflow
+
+#### Scenario: Payload exceeds the Kubernetes Secret limit
+
+- GIVEN a payload larger than the Kubernetes Secret size limit
+- WHEN the user runs `octoba publish`
+- THEN the command exits with code 1
+- AND the error names the payload limit
+- AND it creates no Secret or Workflow
+
+#### Scenario: Payload is carried in an owned Secret
+
+- GIVEN a matching trigger and a payload
+- WHEN the user runs `octoba publish`
+- THEN the payload is in a Secret owned by the Workflow
+- AND the Workflow mounts the Secret
+- AND the Workflow spec does not hold the payload
 
 #### Scenario: Unknown subject is rejected
 

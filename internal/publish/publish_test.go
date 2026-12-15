@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -57,10 +58,15 @@ func publishTrigger(name string, subjects ...string) apply.OctobaTrigger {
 
 func newPublishClients(t *testing.T, cfgs ...*apply.OctobaConfig) (*fake.Clientset, *dynamicfake.FakeDynamicClient) {
 	t.Helper()
+	return newPublishClientsWithCluster(t, "nats:\n  url: nats://nats:4222\n  auth: token\n  tls: false\n  stream: orders\nlimits:\n  natsPayload: 1M\n  dispatchAttempts: 5\n  dispatchTimeout: 1h\n  workflowTTL: 168h\n", cfgs...)
+}
+
+func newPublishClientsWithCluster(t *testing.T, clusterYAML string, cfgs ...*apply.OctobaConfig) (*fake.Clientset, *dynamicfake.FakeDynamicClient) {
+	t.Helper()
 	cluster := &corev1.ConfigMap{
 		ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "octoba"},
 		Data: map[string]string{
-			"cluster.yaml": "nats:\n  url: nats://nats:4222\n  auth: token\n  tls: false\n  stream: orders\nlimits:\n  natsPayload: 1M\n  dispatchAttempts: 5\n  dispatchTimeout: 1h\n  workflowTTL: 168h\n",
+			"cluster.yaml": clusterYAML,
 		},
 	}
 	objects := []runtime.Object{}
@@ -79,7 +85,38 @@ func newPublishClients(t *testing.T, cfgs ...*apply.OctobaConfig) (*fake.Clients
 		},
 		objects...,
 	)
-	return fake.NewSimpleClientset(cluster), dynamicClient
+	dynamicClient.PrependReactor("create", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		create, ok := action.(ktesting.CreateAction)
+		if !ok {
+			return false, nil, nil
+		}
+		workflow, ok := create.GetObject().(*unstructured.Unstructured)
+		if !ok {
+			return false, nil, nil
+		}
+		if workflow.GetName() == "" {
+			workflow.SetName(workflow.GetGenerateName() + "abcde")
+			workflow.SetUID("workflow-uid")
+		}
+		return false, nil, nil
+	})
+	client := fake.NewSimpleClientset(cluster)
+	client.PrependReactor("create", "secrets", func(action ktesting.Action) (bool, runtime.Object, error) {
+		create, ok := action.(ktesting.CreateAction)
+		if !ok {
+			return false, nil, nil
+		}
+		secret, ok := create.GetObject().(*corev1.Secret)
+		if !ok {
+			return false, nil, nil
+		}
+		if secret.GetName() == "" {
+			secret.SetName(secret.GetGenerateName() + "abcde")
+			secret.SetUID("secret-uid")
+		}
+		return false, nil, nil
+	})
+	return client, dynamicClient
 }
 
 func publishConfigObject(t *testing.T, cfg *apply.OctobaConfig) (*unstructured.Unstructured, error) {
@@ -156,7 +193,7 @@ func stringValues(value any) []string {
 	return values
 }
 
-func workflowPayload(t *testing.T, workflow *unstructured.Unstructured) string {
+func workflowEnvValue(t *testing.T, workflow *unstructured.Unstructured, name string) string {
 	t.Helper()
 	env, ok := workflowContainer(t, workflow)["env"].([]any)
 	if !ok {
@@ -167,17 +204,61 @@ func workflowPayload(t *testing.T, workflow *unstructured.Unstructured) string {
 		if !ok {
 			continue
 		}
-		if values["name"] == PayloadEnv {
+		if values["name"] == name {
 			value, _ := values["value"].(string)
-			decoded, err := base64.StdEncoding.DecodeString(value)
-			if err != nil {
-				t.Fatalf("decode payload %q: %v", value, err)
-			}
-			return string(decoded)
+			return value
 		}
 	}
-	t.Fatalf("workflow env has no %s: %v", PayloadEnv, env)
+	t.Fatalf("workflow env has no %s: %v", name, env)
 	return ""
+}
+
+func workflowSecretName(t *testing.T, workflow *unstructured.Unstructured, volumeName string) string {
+	t.Helper()
+	volumes, ok := workflowTemplate(t, workflow)["volumes"].([]any)
+	if !ok {
+		t.Fatalf("workflow volumes = %v", workflowTemplate(t, workflow)["volumes"])
+	}
+	for _, entry := range volumes {
+		volume, ok := entry.(map[string]any)
+		if !ok || volume["name"] != volumeName {
+			continue
+		}
+		secret, ok := volume["secret"].(map[string]any)
+		if !ok {
+			t.Fatalf("workflow volume %q has no secret: %v", volumeName, volume)
+		}
+		name, _ := secret["secretName"].(string)
+		return name
+	}
+	t.Fatalf("workflow has no %q volume: %v", volumeName, volumes)
+	return ""
+}
+
+func workflowVolumeMount(t *testing.T, workflow *unstructured.Unstructured, name string) map[string]any {
+	t.Helper()
+	mounts, ok := workflowContainer(t, workflow)["volumeMounts"].([]any)
+	if !ok {
+		t.Fatalf("workflow volumeMounts = %v", workflowContainer(t, workflow)["volumeMounts"])
+	}
+	for _, entry := range mounts {
+		mount, ok := entry.(map[string]any)
+		if ok && mount["name"] == name {
+			return mount
+		}
+	}
+	t.Fatalf("workflow has no %q volumeMount: %v", name, mounts)
+	return nil
+}
+
+func workflowPayload(t *testing.T, client *fake.Clientset, workflow *unstructured.Unstructured) string {
+	t.Helper()
+	secretName := workflowSecretName(t, workflow, payloadVolumeName)
+	secret, err := client.CoreV1().Secrets(workflow.GetNamespace()).Get(context.Background(), secretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get payload Secret %q: %v", secretName, err)
+	}
+	return string(secret.Data[PayloadKey])
 }
 
 func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
@@ -204,8 +285,31 @@ func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
 	if got := workflow.GetGenerateName(); got != WorkflowGenerateName {
 		t.Errorf("workflow generateName = %q, want %q", got, WorkflowGenerateName)
 	}
-	if got := workflowPayload(t, workflow); got != `{"order":123}` {
+	if got := workflowPayload(t, client, workflow); got != `{"order":123}` {
 		t.Errorf("workflow payload = %q, want the message", got)
+	}
+	if got := workflowEnvValue(t, workflow, PayloadFileEnv); got != PayloadFile {
+		t.Errorf("%s = %q, want %q", PayloadFileEnv, got, PayloadFile)
+	}
+	payloadMount := workflowVolumeMount(t, workflow, payloadVolumeName)
+	if payloadMount["mountPath"] != payloadMountPath || payloadMount["readOnly"] != true {
+		t.Errorf("payload volumeMount = %v, want read-only mount at %s", payloadMount, payloadMountPath)
+	}
+	secretName := workflowSecretName(t, workflow, payloadVolumeName)
+	secret, err := client.CoreV1().Secrets("orders").Get(context.Background(), secretName, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get payload Secret %q: %v", secretName, err)
+	}
+	if len(secret.OwnerReferences) != 1 || secret.OwnerReferences[0].Name != WorkflowGenerateName+"abcde" || secret.OwnerReferences[0].UID != "workflow-uid" {
+		t.Errorf("payload Secret ownerReferences = %+v, want the created Workflow", secret.OwnerReferences)
+	}
+	rawWorkflow, err := json.Marshal(workflow.Object)
+	if err != nil {
+		t.Fatalf("encode workflow: %v", err)
+	}
+	encodedPayload := base64.StdEncoding.EncodeToString([]byte(`{"order":123}`))
+	if strings.Contains(string(rawWorkflow), `{"order":123}`) || strings.Contains(string(rawWorkflow), encodedPayload) {
+		t.Errorf("workflow spec embeds the payload: %s", rawWorkflow)
 	}
 	container := workflowContainer(t, workflow)
 	command := stringValues(container["command"])
@@ -221,14 +325,8 @@ func TestRunPostsWorkflowThatPublishesMessage(t *testing.T) {
 	if image, _ := container["image"].(string); image != wantReference {
 		t.Errorf("container image = %q, want %q", image, wantReference)
 	}
-	volumes, ok := workflowTemplate(t, workflow)["volumes"].([]any)
-	if !ok || len(volumes) == 0 {
-		t.Fatalf("workflow volumes = %v", workflowTemplate(t, workflow)["volumes"])
-	}
-	volume, _ := volumes[0].(map[string]any)
-	secretConfig, _ := volume["secret"].(map[string]any)
-	if secretConfig["secretName"] != apply.NATSSecretName {
-		t.Errorf("NATS secret volume = %v", volume)
+	if got := workflowSecretName(t, workflow, "nats"); got != apply.NATSSecretName {
+		t.Errorf("NATS secret volume = %q, want %q", got, apply.NATSSecretName)
 	}
 	ttl, found, err := unstructured.NestedInt64(workflow.Object, "spec", "ttlStrategy", "secondsAfterCompletion")
 	if err != nil || !found || ttl != 168*60*60 {
@@ -274,7 +372,7 @@ func TestRunOmitsPayloadWhenFileIsAbsent(t *testing.T) {
 	if len(workflows) != 1 {
 		t.Fatalf("created workflows = %d, want 1", len(workflows))
 	}
-	if got := workflowPayload(t, workflows[0]); got != "" {
+	if got := workflowPayload(t, client, workflows[0]); got != "" {
 		t.Errorf("workflow payload = %q, want empty", got)
 	}
 }
@@ -294,7 +392,7 @@ func TestRunReadsPayloadFile(t *testing.T) {
 		t.Fatalf("Run() error = %v", err)
 	}
 	workflows := createdWorkflows(t, dynamicClient)
-	if len(workflows) != 1 || workflowPayload(t, workflows[0]) != `{"order":9}` {
+	if len(workflows) != 1 || workflowPayload(t, client, workflows[0]) != `{"order":9}` {
 		t.Errorf("workflow payload missing or wrong: %v", workflows)
 	}
 }
@@ -397,6 +495,49 @@ func TestRunRejectsPayloadAboveLimit(t *testing.T) {
 	if workflows := createdWorkflows(t, dynamicClient); len(workflows) != 0 {
 		t.Errorf("created workflows = %d, want none", len(workflows))
 	}
+	if secrets, err := client.CoreV1().Secrets("orders").List(context.Background(), metav1.ListOptions{}); err != nil || len(secrets.Items) != 0 {
+		t.Errorf("created payload Secrets = %v, err %v, want none", secrets, err)
+	}
+}
+
+func TestRunRejectsPayloadAboveKubernetesSecretLimit(t *testing.T) {
+	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	client, dynamicClient := newPublishClientsWithCluster(t, "nats:\n  url: nats://nats:4222\n  auth: token\n  tls: false\n  stream: orders\nlimits:\n  natsPayload: 2Mi\n  dispatchAttempts: 5\n  dispatchTimeout: 1h\n  workflowTTL: 168h\n", cfg)
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created", File: "-"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+		Stdin:   strings.NewReader(strings.Repeat("x", corev1.MaxSecretSize+1)),
+	})
+	if err == nil || !strings.Contains(err.Error(), "Secret payload limit") {
+		t.Fatalf("Run() error = %v, want a Kubernetes Secret payload limit failure", err)
+	}
+	if workflows := createdWorkflows(t, dynamicClient); len(workflows) != 0 {
+		t.Errorf("created workflows = %d, want none", len(workflows))
+	}
+	if secrets, err := client.CoreV1().Secrets("orders").List(context.Background(), metav1.ListOptions{}); err != nil || len(secrets.Items) != 0 {
+		t.Errorf("created payload Secrets = %v, err %v, want none", secrets, err)
+	}
+}
+
+func TestRunDeletesPayloadSecretWhenWorkflowCreationFails(t *testing.T) {
+	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	client, dynamicClient := newPublishClients(t, cfg)
+	dynamicClient.PrependReactor("create", "workflows", func(action ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, fmt.Errorf("workflow creation failed")
+	})
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created", File: "-"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+		Stdin:   strings.NewReader(`{"order":1}`),
+	})
+	if err == nil || !strings.Contains(err.Error(), "workflow creation failed") {
+		t.Fatalf("Run() error = %v, want the Workflow creation failure", err)
+	}
+	if secrets, err := client.CoreV1().Secrets("orders").List(context.Background(), metav1.ListOptions{}); err != nil || len(secrets.Items) != 0 {
+		t.Errorf("payload Secrets = %v, err %v, want the failed Workflow's Secret deleted", secrets, err)
+	}
 }
 
 type publishTestFilesystem struct {
@@ -461,7 +602,7 @@ func TestSendPublishesEmptyPayload(t *testing.T) {
 	}
 }
 
-func TestRunMessageDecodesPayload(t *testing.T) {
+func TestRunMessagePublishesPayload(t *testing.T) {
 	dir := t.TempDir()
 	if err := writeCredential(t, dir, "token", "secret"); err != nil {
 		t.Fatal(err)
@@ -473,7 +614,7 @@ func TestRunMessageDecodesPayload(t *testing.T) {
 		bootstrap.EnvNATSStream: "orders",
 	}
 	fakeClient := &fakeMessageClient{}
-	err := RunMessage(context.Background(), "orders.created", encodePayload([]byte(`{"order":1}`)), MessageRuntime{
+	err := RunMessage(context.Background(), "orders.created", []byte(`{"order":1}`), MessageRuntime{
 		Getenv:        func(name string) string { return env[name] },
 		CredentialDir: dir,
 		Connect: func(work.Settings, *corev1.Secret) (MessageClient, error) {

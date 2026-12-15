@@ -55,12 +55,8 @@ func (c workClient) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats
 	return c.Client.Publisher.PublishMsg(message, options...)
 }
 
-// RunMessage decodes a payload and publishes the message to the subject.
-func RunMessage(ctx context.Context, subject, encodedPayload string, runtime MessageRuntime) error {
-	data, err := decodePayload(encodedPayload)
-	if err != nil {
-		return err
-	}
+// RunMessage publishes a payload to the subject.
+func RunMessage(ctx context.Context, subject string, data []byte, runtime MessageRuntime) error {
 	return Send(ctx, subject, data, runtime)
 }
 
