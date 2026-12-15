@@ -182,6 +182,26 @@ func TestControllerRunWatchesWebhooksConfigMap(t *testing.T) {
 	}
 }
 
+func TestEnqueueConfigMapStopsWhenContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	events := make(chan *corev1.ConfigMap, 1)
+	configMap := webhookTestConfigMap(t, "")
+	events <- configMap
+	cancel()
+
+	done := make(chan struct{})
+	go func() {
+		enqueueConfigMap(ctx, events, configMap)
+		close(done)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("enqueueConfigMap blocked after its context was cancelled")
+	}
+}
+
 func webhookTestConfigMap(t *testing.T, events string) *corev1.ConfigMap {
 	t.Helper()
 	data := "tls:\n  secret: webhook-tls\nrepos:\n  - uri: github.com/zon/octoba\n    secret: webhook\n"
