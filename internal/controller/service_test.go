@@ -29,6 +29,23 @@ import (
 	ktesting "k8s.io/client-go/testing"
 )
 
+func TestControllerEnqueueSendsEvent(t *testing.T) {
+	cfg := testConfig()
+	events := make(chan configEvent, 1)
+	controller := &Controller{}
+
+	controller.enqueue(context.Background(), events, storedConfig(t, cfg), true)
+
+	select {
+	case event := <-events:
+		if event.config.Name != cfg.Name || !event.deleted {
+			t.Errorf("event = %+v, want deleted %q", event, cfg.Name)
+		}
+	default:
+		t.Fatal("enqueue() did not send an event")
+	}
+}
+
 func TestControllerReconcileListsAndReconcilesConfigs(t *testing.T) {
 	cfg := testConfig()
 	object, err := runtime.DefaultUnstructuredConverter.ToUnstructured(cfg)
