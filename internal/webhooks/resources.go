@@ -110,7 +110,12 @@ func RenderDeployment(namespace string, config *Config, nats NATSConfig, image s
 
 	labels := podLabels()
 	replicas := int32(1)
-	volumes, mounts := gatewayVolumes(config, nats.Secret)
+	runAsNonRoot := true
+	fsGroup := int64(65532)
+	allowPrivilegeEscalation := false
+	readOnlyRootFilesystem := true
+	secretMode := int32(0o400)
+	volumes, mounts := gatewayVolumes(config, nats.Secret, &secretMode)
 
 	return &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{
@@ -125,11 +130,25 @@ func RenderDeployment(namespace string, config *Config, nats NATSConfig, image s
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
 				Spec: corev1.PodSpec{
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot: &runAsNonRoot,
+						FSGroup:      &fsGroup,
+						SeccompProfile: &corev1.SeccompProfile{
+							Type: corev1.SeccompProfileTypeRuntimeDefault,
+						},
+					},
 					Volumes: volumes,
 					Containers: []corev1.Container{{
 						Name:    ContainerName,
 						Image:   image,
 						Command: []string{"octoba", "gateway"},
+						SecurityContext: &corev1.SecurityContext{
+							AllowPrivilegeEscalation: &allowPrivilegeEscalation,
+							ReadOnlyRootFilesystem:   &readOnlyRootFilesystem,
+							Capabilities: &corev1.Capabilities{
+								Drop: []corev1.Capability{"ALL"},
+							},
+						},
 						Ports: []corev1.ContainerPort{{
 							Name:          "https",
 							ContainerPort: ContainerPort,
@@ -174,7 +193,7 @@ func RenderService(namespace string) *corev1.Service {
 	}
 }
 
-func gatewayVolumes(config *Config, natsSecret string) ([]corev1.Volume, []corev1.VolumeMount) {
+func gatewayVolumes(config *Config, natsSecret string, secretMode *int32) ([]corev1.Volume, []corev1.VolumeMount) {
 	volumes := []corev1.Volume{
 		{
 			Name: configVolumeName,
@@ -187,13 +206,13 @@ func gatewayVolumes(config *Config, natsSecret string) ([]corev1.Volume, []corev
 		{
 			Name: natsVolumeName,
 			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: natsSecret},
+				Secret: &corev1.SecretVolumeSource{SecretName: natsSecret, DefaultMode: secretMode},
 			},
 		},
 		{
 			Name: tlsVolumeName,
 			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: config.TLS.Secret},
+				Secret: &corev1.SecretVolumeSource{SecretName: config.TLS.Secret, DefaultMode: secretMode},
 			},
 		},
 	}
@@ -208,7 +227,7 @@ func gatewayVolumes(config *Config, natsSecret string) ([]corev1.Volume, []corev
 		volumes = append(volumes, corev1.Volume{
 			Name: name,
 			VolumeSource: corev1.VolumeSource{
-				Secret: &corev1.SecretVolumeSource{SecretName: secret},
+				Secret: &corev1.SecretVolumeSource{SecretName: secret, DefaultMode: secretMode},
 			},
 		})
 		mounts = append(mounts, corev1.VolumeMount{
