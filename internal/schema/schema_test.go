@@ -3,6 +3,7 @@ package schema
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -29,6 +30,81 @@ func TestCompileValidDocument(t *testing.T) {
 func TestCompileEmptyObject(t *testing.T) {
 	if _, err := Compile("anything", map[string]any{}); err != nil {
 		t.Fatalf("Compile() error = %v", err)
+	}
+}
+
+func TestCompileReusesCompiledDocument(t *testing.T) {
+	document := map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"id": map[string]any{"type": "string"},
+		},
+	}
+
+	first, err := Compile("reused", document)
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+	second, err := Compile("reused", map[string]any{
+		"properties": map[string]any{
+			"id": map[string]any{"type": "string"},
+		},
+		"type": "object",
+	})
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+	if first != second {
+		t.Fatal("Compile() returned a new schema for the same document")
+	}
+}
+
+func TestCompileRecompilesChangedDocument(t *testing.T) {
+	document := map[string]any{"type": "object"}
+
+	first, err := Compile("changed", document)
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+	document["type"] = "string"
+	second, err := Compile("changed", document)
+	if err != nil {
+		t.Fatalf("Compile() error = %v", err)
+	}
+	if first == second {
+		t.Fatal("Compile() reused a schema after the document changed")
+	}
+	if err := second.Validate("text"); err != nil {
+		t.Fatalf("Validate() error = %v, want a string to match", err)
+	}
+	if err := second.Validate(map[string]any{}); err == nil {
+		t.Fatal("Validate() error = nil, want an object to fail")
+	}
+}
+
+func TestCompileConcurrentReuse(t *testing.T) {
+	document := map[string]any{"type": "object"}
+	const calls = 8
+
+	schemas := make([]*Schema, calls)
+	errs := make([]error, calls)
+	var wait sync.WaitGroup
+	wait.Add(calls)
+	for index := range calls {
+		go func() {
+			defer wait.Done()
+			schemas[index], errs[index] = Compile("concurrent", document)
+		}()
+	}
+	wait.Wait()
+
+	for index := range calls {
+		if errs[index] != nil {
+			t.Fatalf("Compile() error = %v", errs[index])
+		}
+		if schemas[index] != schemas[0] {
+			t.Fatalf("Compile() returned a different schema for call %d", index)
+		}
 	}
 }
 
