@@ -588,7 +588,10 @@ func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 		t.Error("certManager.enabled false created a Certificate")
 	}
 
-	values["certManager"] = map[string]any{"enabled": true}
+	values["certManager"] = map[string]any{
+		"enabled":   true,
+		"issuerRef": map[string]any{"name": "letsencrypt-prod"},
+	}
 	if _, err := renderError(values); err == nil || !strings.Contains(err.Error(), "cert-manager") {
 		t.Errorf("true without the cert-manager API: error = %v, want it to name cert-manager", err)
 	}
@@ -605,9 +608,10 @@ func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 
 func TestRenderRejectsMissingValues(t *testing.T) {
 	tests := []struct {
-		name   string
-		mutate func(map[string]any)
-		want   string
+		name        string
+		mutate      func(map[string]any)
+		apiVersions []string
+		want        string
 	}{
 		{
 			name:   "missing URL",
@@ -684,6 +688,15 @@ func TestRenderRejectsMissingValues(t *testing.T) {
 				values["webhooks"].(map[string]any)["tls"].(map[string]any)["secret"] = ""
 			}),
 			want: "webhooks.tls.secret",
+		},
+		{
+			name: "missing certificate issuer name",
+			mutate: enableWebhooks(func(values map[string]any) {
+				values["certManager"].(map[string]any)["enabled"] = true
+				values["certManager"].(map[string]any)["issuerRef"].(map[string]any)["name"] = ""
+			}),
+			apiVersions: []string{"cert-manager.io/v1"},
+			want:        "certManager.issuerRef.name",
 		},
 		{
 			name: "missing webhook repo URI",
@@ -817,7 +830,7 @@ func TestRenderRejectsMissingValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			values := baseValues("shop")
 			tt.mutate(values)
-			_, err := renderError(values)
+			_, err := renderError(values, tt.apiVersions...)
 			if err == nil {
 				t.Fatal("expected an error")
 			}
