@@ -52,9 +52,11 @@ type clusterLimits struct {
 
 // RenderConfigMap builds the cluster ConfigMap from the connection and limits.
 func RenderConfigMap(namespace string, connection Connection, stream string, limits Limits) (*corev1.ConfigMap, error) {
-	payload := ""
-	if limits.NATSPayload != nil {
-		payload = limits.NATSPayload.String()
+	if limits.NATSPayload == nil {
+		return nil, fmt.Errorf("limits.natsPayload: required")
+	}
+	if limits.NATSPayload.Sign() <= 0 {
+		return nil, fmt.Errorf("limits.natsPayload: must be positive")
 	}
 
 	data, err := yaml.Marshal(clusterConfig{
@@ -66,7 +68,7 @@ func RenderConfigMap(namespace string, connection Connection, stream string, lim
 			Stream: stream,
 		},
 		Limits: clusterLimits{
-			NATSPayload:      payload,
+			NATSPayload:      limits.NATSPayload.String(),
 			DispatchAttempts: limits.DispatchAttempts,
 			DispatchTimeout:  formatDuration(limits.DispatchTimeout),
 			WorkflowTTL:      formatDuration(limits.WorkflowTTL),

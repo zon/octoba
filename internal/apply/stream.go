@@ -123,14 +123,7 @@ func ReadStream(
 	}
 
 	return withStreamLease(ctx, leases, namespace, stream, options, func() (*nats.StreamInfo, error) {
-		info, err := client.StreamInfo(stream)
-		if err != nil {
-			return nil, fmt.Errorf("stream %q: %w", stream, err)
-		}
-		if info == nil {
-			return nil, fmt.Errorf("stream %q: not found", stream)
-		}
-		return info, nil
+		return readStreamInfo(client, stream)
 	})
 }
 
@@ -142,20 +135,103 @@ func withStreamLease(
 	options StreamLeaseOptions,
 	action func() (*nats.StreamInfo, error),
 ) (*nats.StreamInfo, error) {
+	options = options.withDefaults()
 	lease, err := AcquireStreamLease(ctx, leases, namespace, StreamLeaseName(stream), options)
 	if err != nil {
 		return nil, err
 	}
 
+	renewCtx, cancelRenew := context.WithCancel(context.WithoutCancel(ctx))
+	renewDone := make(chan struct{})
+	var renewErr error
+	go func() {
+		defer close(renewDone)
+		renewErr = renewStreamLease(renewCtx, leases, lease, options)
+	}()
+	defer func() {
+		cancelRenew()
+		<-renewDone
+	}()
+
 	info, actionErr := action()
+	cancelRenew()
+	<-renewDone
 	releaseErr := ReleaseStreamLease(ctx, leases, lease)
 	if actionErr != nil {
 		return nil, actionErr
+	}
+	if renewErr != nil {
+		return nil, renewErr
 	}
 	if releaseErr != nil {
 		return nil, releaseErr
 	}
 	return info, nil
+}
+
+func renewStreamLease(
+	ctx context.Context,
+	leases typedcoordv1.LeaseInterface,
+	lease *coordv1.Lease,
+	options StreamLeaseOptions,
+) error {
+	duration := time.Duration(*durationSeconds(options.Duration)) * time.Second
+	ticker := time.NewTicker(duration / 3)
+	defer ticker.Stop()
+
+	lastRenewed := time.Now()
+	if lease.Spec.RenewTime != nil {
+		lastRenewed = lease.Spec.RenewTime.Time
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			renewed, err := tryRenewStreamLease(ctx, leases, lease.Name, options.Holder, options.Duration)
+			if err != nil {
+				if time.Since(lastRenewed) < duration {
+					continue
+				}
+				return fmt.Errorf("renew stream update lease %q: %w", lease.Name, err)
+			}
+			if !renewed {
+				return fmt.Errorf("stream update lease %q: lost holder %q", lease.Name, options.Holder)
+			}
+			lastRenewed = time.Now()
+		}
+	}
+}
+
+func tryRenewStreamLease(
+	ctx context.Context,
+	leases typedcoordv1.LeaseInterface,
+	name string,
+	holder string,
+	duration time.Duration,
+) (bool, error) {
+	current, err := leases.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get stream update lease %q: %w", name, err)
+	}
+	if current.Spec.HolderIdentity == nil || *current.Spec.HolderIdentity != holder {
+		return false, nil
+	}
+
+	now := metav1.NewMicroTime(time.Now())
+	current.Spec.LeaseDurationSeconds = durationSeconds(duration)
+	current.Spec.RenewTime = &now
+	_, err = leases.Update(ctx, current, metav1.UpdateOptions{})
+	if apierrors.IsNotFound(err) || apierrors.IsConflict(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("update stream update lease %q: %w", name, err)
+	}
+	return true, nil
 }
 
 // AcquireStreamLease creates or takes over a Lease, waiting until it is free.
@@ -214,7 +290,7 @@ func ReleaseStreamLease(ctx context.Context, leases typedcoordv1.LeaseInterface,
 	if lease.Spec.HolderIdentity == nil ||
 		current.Spec.HolderIdentity == nil ||
 		*current.Spec.HolderIdentity != *lease.Spec.HolderIdentity {
-		return nil
+		return fmt.Errorf("stream update lease %q: not held by this process", lease.Name)
 	}
 	if err := leases.Delete(ctx, lease.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("release stream update lease %q: %w", lease.Name, err)
@@ -328,7 +404,7 @@ func durationSeconds(duration time.Duration) *int32 {
 	return &seconds
 }
 
-func updateStreamSubjects(client StreamClient, stream string, required []string) (*nats.StreamInfo, error) {
+func readStreamInfo(client StreamClient, stream string) (*nats.StreamInfo, error) {
 	info, err := client.StreamInfo(stream)
 	if err != nil {
 		return nil, fmt.Errorf("stream %q: %w", stream, err)
@@ -336,7 +412,22 @@ func updateStreamSubjects(client StreamClient, stream string, required []string)
 	if info == nil {
 		return nil, fmt.Errorf("stream %q: not found", stream)
 	}
+	return info, nil
+}
 
+func updateStreamSubjects(client StreamClient, stream string, required []string) (*nats.StreamInfo, error) {
+	info, err := readStreamInfo(client, stream)
+	if err != nil {
+		return nil, err
+	}
+	if len(missingSubjects(info.Config.Subjects, required)) == 0 {
+		return info, nil
+	}
+
+	info, err = readStreamInfo(client, stream)
+	if err != nil {
+		return nil, err
+	}
 	config := info.Config
 	config.Name = stream
 	missing := missingSubjects(config.Subjects, required)
@@ -344,7 +435,7 @@ func updateStreamSubjects(client StreamClient, stream string, required []string)
 		return info, nil
 	}
 
-	config.Subjects = append(config.Subjects, missing...)
+	config.Subjects = append(append([]string(nil), config.Subjects...), missing...)
 	updated, err := client.UpdateStream(&config)
 	if err != nil {
 		return nil, fmt.Errorf("stream %q: add subjects %s: %w", stream, strings.Join(missing, ", "), err)
