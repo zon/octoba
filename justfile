@@ -77,7 +77,12 @@ release:
     git push origin main
 
 # Build the release image and check the CLI runs.
-image version=env_var_or_default("VERSION", "dev") build=replace_regex(version, "^VERSION=", "") tag=replace_regex(build, "^v", ""):
-    podman build --platform linux/amd64 --file Containerfile --build-arg VERSION={{build}} --tag ghcr.io/zon/octoba:{{tag}} --tag ghcr.io/zon/octoba:latest .
-    podman run --rm ghcr.io/zon/octoba:{{tag}} --version
-    podman run --rm ghcr.io/zon/octoba:{{tag}} --help > /dev/null
+image version=env_var_or_default("VERSION", "dev"):
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version={{quote(trim(version))}}
+    build="${version:-dev}"
+    tag="${build#v}"
+    podman build --platform linux/amd64 --file Containerfile --build-arg "VERSION=${build}" --tag "ghcr.io/zon/octoba:${tag}" --tag ghcr.io/zon/octoba:latest .
+    podman run --rm "ghcr.io/zon/octoba:${tag}" --version
+    podman run --rm "ghcr.io/zon/octoba:${tag}" --help > /dev/null
