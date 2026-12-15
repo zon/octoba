@@ -349,6 +349,41 @@ func TestGitHubAppRedactsTokenInErrors(t *testing.T) {
 	}
 }
 
+func TestRepositoryPath(t *testing.T) {
+	tests := []struct {
+		name    string
+		uri     string
+		want    string
+		wantErr bool
+	}{
+		{name: "repository", uri: "https://github.com/zon/octoba", want: "zon/octoba"},
+		{name: "git suffix", uri: "https://github.com/zon/octoba.git", want: "zon/octoba"},
+		{name: "missing repository", uri: "https://github.com/zon", wantErr: true},
+		{name: "extra segment", uri: "https://github.com/zon/octoba/extra", wantErr: true},
+		{name: "empty segment", uri: "https://github.com/zon//octoba", wantErr: true},
+		{name: "dot segment", uri: "https://github.com/zon/.", wantErr: true},
+		{name: "dot dot segment", uri: "https://github.com/zon/..", wantErr: true},
+		{name: "traversal", uri: "https://github.com/zon/../../apps/installations/1", wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := repositoryPath(config.Repo{URI: tt.uri})
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("repositoryPath() = %q, want an error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("repositoryPath() error = %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("repositoryPath() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestGitHubAppBaseURLUsesGitHubHost(t *testing.T) {
 	key := testGitHubAppKey(t)
 	app := &GitHubApp{Credentials: testGitHubAppCredentials(t, "123456", key)}

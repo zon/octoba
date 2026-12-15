@@ -249,8 +249,15 @@ func repositoryPath(repo config.Repo) (string, error) {
 		return "", fmt.Errorf("repository %q: %w", repo.URI, err)
 	}
 
-	segments := strings.Split(strings.TrimSuffix(path, ".git"), "/")
+	path = strings.TrimSuffix(path, ".git")
+	segments := strings.Split(path, "/")
+	if len(segments) != 2 {
+		return "", fmt.Errorf("repository %q: path %q must have two segments", repo.URI, path)
+	}
 	for index, segment := range segments {
+		if segment == "" || segment == "." || segment == ".." {
+			return "", fmt.Errorf("repository %q: path %q has an invalid segment", repo.URI, path)
+		}
 		segments[index] = url.PathEscape(segment)
 	}
 	return strings.Join(segments, "/"), nil
