@@ -395,6 +395,42 @@ triggers:
 			wantField: "triggers.orders.created.secrets[0]",
 			contains:  []string{"mapping"},
 		},
+		{
+			name: "destination shadows built-in mounts",
+			config: `secrets:
+  - name: shared
+    destDir: /etc/octoba
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"/etc/octoba", "reserved"},
+		},
+		{
+			name: "destination shadows default secret directory",
+			config: `secrets:
+  - name: shared
+    destDir: /etc/octoba/secrets
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"/etc/octoba/secrets", "reserved"},
+		},
+		{
+			name: "destination shadows /etc",
+			config: `secrets:
+  - name: shared
+    destDir: /etc
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"/etc", "reserved"},
+		},
+		{
+			name: "root destination",
+			config: `secrets:
+  - name: shared
+    destDir: /
+`,
+			wantField: "secrets[0]",
+			contains:  []string{`"/"`, "reserved"},
+		},
 	}
 
 	for _, destination := range builtin {
