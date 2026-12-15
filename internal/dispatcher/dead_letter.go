@@ -103,8 +103,12 @@ func RenderDispatchDeadLetter(deadLetter DispatchDeadLetter, payloadLimit int64)
 		data = nil
 	}
 
+	reservedPrefix := strings.ToLower(deadLetterHeaderPrefix)
 	messageHeaders := nats.Header{}
 	for key, values := range headers {
+		if strings.HasPrefix(strings.ToLower(key), reservedPrefix) {
+			continue
+		}
 		messageHeaders[key] = append([]string(nil), values...)
 	}
 	setDeadLetterHeaders(messageHeaders, failure, source)

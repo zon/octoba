@@ -35,9 +35,11 @@ workflows:
 		Delivery:  2,
 		Data:      []byte(`{"order":123}`),
 		Headers: nats.Header{
-			"content-type": {"application/json"},
-			"X-Trace":      {"trace-1"},
-			"Nats-Stream":  {"octoba"},
+			"content-type":        {"application/json"},
+			"X-Trace":             {"trace-1"},
+			"Nats-Stream":         {"octoba"},
+			"Octoba-Body-Missing": {"true"},
+			"octoba-phase":        {"work"},
 		},
 	}
 	deadLetter := DispatchDeadLetter{
@@ -100,8 +102,11 @@ workflows:
 	if string(envelope.Message.Body) != `{"order":123}` {
 		t.Errorf("body = %s, want the source JSON", envelope.Message.Body)
 	}
-	if len(envelope.Message.Headers) != 2 || envelope.Message.Headers.Get("content-type") != "application/json" || envelope.Message.Headers.Get("X-Trace") != "trace-1" {
+	if len(envelope.Message.Headers) != 4 || envelope.Message.Headers.Get("content-type") != "application/json" || envelope.Message.Headers.Get("X-Trace") != "trace-1" {
 		t.Errorf("source headers = %v, want content-type and X-Trace without Nats-*", envelope.Message.Headers)
+	}
+	if envelope.Message.Headers["Octoba-Body-Missing"][0] != "true" || envelope.Message.Headers["octoba-phase"][0] != "work" {
+		t.Errorf("source headers = %v, want the original Octoba-* headers", envelope.Message.Headers)
 	}
 	if published.Header.Get("Octoba-Phase") != DeadLetterPhaseDispatch {
 		t.Errorf("Octoba-Phase = %q", published.Header.Get("Octoba-Phase"))
@@ -129,6 +134,9 @@ workflows:
 	}
 	if published.Header.Get("X-Trace") != "trace-1" || published.Header.Get("Nats-Stream") != "" {
 		t.Errorf("published headers = %v, want source headers without Nats-*", published.Header)
+	}
+	if published.Header.Get("Octoba-Body-Missing") != "" {
+		t.Errorf("published headers = %v, want source Octoba-* headers removed", published.Header)
 	}
 	if got := published.Header.Get(nats.MsgIdHdr); got != dispatchDeadLetterID(deadLetter) {
 		t.Errorf("Nats-Msg-Id = %q, want the deterministic source id", got)
