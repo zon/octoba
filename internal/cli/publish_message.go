@@ -8,14 +8,12 @@ import (
 )
 
 // PublishMessageCmd publishes one message inside a publish Workflow.
-type PublishMessageCmd struct {
-	Subject string `arg:"" help:"Literal NATS subject."`
-}
+type PublishMessageCmd struct{}
 
 func (c *PublishMessageCmd) Run() error {
 	return runPublishMessage(
 		context.Background(),
-		c.Subject,
+		os.Getenv(publish.SubjectEnv),
 		os.Getenv(publish.PayloadEnv),
 		publish.MessageRuntime{},
 	)

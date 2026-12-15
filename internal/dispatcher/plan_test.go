@@ -214,3 +214,25 @@ workflows:
 		t.Errorf("start sequence = %d, want 1", plan.Operations[0].Consumer.StartSequence)
 	}
 }
+
+func TestSameStrings(t *testing.T) {
+	tests := []struct {
+		name  string
+		left  []string
+		right []string
+		want  bool
+	}{
+		{name: "equal order", left: []string{"a", "b"}, right: []string{"a", "b"}, want: true},
+		{name: "different order", left: []string{"a", "b"}, right: []string{"b", "a"}, want: true},
+		{name: "different duplicates", left: []string{"a", "b"}, right: []string{"a", "a"}, want: false},
+		{name: "different length", left: []string{"a"}, right: []string{"a", "a"}, want: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := sameStrings(tt.left, tt.right); got != tt.want {
+				t.Errorf("sameStrings(%v, %v) = %v, want %v", tt.left, tt.right, got, tt.want)
+			}
+		})
+	}
+}

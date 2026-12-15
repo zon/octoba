@@ -295,7 +295,7 @@ func replaceOperations(
 	if err != nil {
 		return nil, err
 	}
-	operations := []Operation{operation}
+	operations := make([]Operation, 0, 3)
 	if input.Consumer != nil {
 		operations = append(operations, Operation{
 			Action:    ActionDeleteConsumer,
@@ -303,7 +303,10 @@ func replaceOperations(
 			Consumer:  ConsumerSpec{Name: spec.Name},
 		})
 	}
-	operations = append(operations, Operation{Action: ActionEnsureConsumer, ConfigMap: key, Consumer: spec, Replace: true})
+	operations = append(operations,
+		Operation{Action: ActionEnsureConsumer, ConfigMap: key, Consumer: spec, Replace: true},
+		operation,
+	)
 	return operations, nil
 }
 
@@ -367,12 +370,12 @@ func sameStrings(left, right []string) bool {
 	if len(left) != len(right) {
 		return false
 	}
-	present := make(map[string]struct{}, len(left))
-	for _, value := range left {
-		present[value] = struct{}{}
-	}
-	for _, value := range right {
-		if _, ok := present[value]; !ok {
+	leftCopy := append([]string(nil), left...)
+	rightCopy := append([]string(nil), right...)
+	sort.Strings(leftCopy)
+	sort.Strings(rightCopy)
+	for i := range leftCopy {
+		if leftCopy[i] != rightCopy[i] {
 			return false
 		}
 	}

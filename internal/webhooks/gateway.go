@@ -25,7 +25,11 @@ const (
 )
 
 const (
-	shutdownTimeout = 5 * time.Second
+	shutdownTimeout   = 5 * time.Second
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = 10 * time.Second
+	idleTimeout       = 60 * time.Second
 )
 
 // Gateway serves the webhook handler over TLS and reloads its mounted files.
@@ -92,8 +96,12 @@ func (g *Gateway) Serve(ctx context.Context, listener net.Listener) error {
 	}
 
 	server := &http.Server{
-		Handler:   g.handler,
-		TLSConfig: g.TLSConfig(),
+		Handler:           g.handler,
+		TLSConfig:         g.TLSConfig(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 	served := make(chan error, 1)
 	go func() {
