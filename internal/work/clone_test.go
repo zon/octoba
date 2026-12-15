@@ -612,6 +612,33 @@ func TestCloneSpecsTokenExchangeFailure(t *testing.T) {
 	}
 }
 
+func TestGitClonerRedactsTrimmedToken(t *testing.T) {
+	const token = "installation-token-secret"
+	binDir := t.TempDir()
+	script := "#!/bin/sh\necho \"fatal: token " + token + " rejected\" >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake git: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err := (GitCloner{}).Clone(context.Background(), Clone{
+		URL:       "https://github.com/zon/octoba",
+		Directory: filepath.Join(t.TempDir(), "octoba"),
+		Transport: config.HTTPSTransport,
+		Host:      "github.com",
+		Token:     "\n  " + token + " \n",
+	})
+	if err == nil {
+		t.Fatal("Clone() error = nil, want a clone failure")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("Clone() error = %q, want the token redacted", err)
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Errorf("Clone() error = %q, want a redaction marker", err)
+	}
+}
+
 func TestRedactToken(t *testing.T) {
 	const token = "installation-token-secret"
 	got := redactToken("clone failed with "+token, token)
