@@ -141,11 +141,11 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 	if work.Cron == "" {
 		source, fetchErr := FetchSource(ctx, jetstream, args)
 		if fetchErr != nil {
-			return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, fetchErr)
+			return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, fetchErr, settings.PayloadLimit)
 		}
 		built, buildErr := BuildPlan(args, work, settings, source, runtime.InputDir)
 		if buildErr != nil {
-			return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, buildErr)
+			return finishInputFailure(ctx, publisher, runtime.Clock, work, args, source, buildErr, settings.PayloadLimit)
 		}
 		plan = built
 	} else {
@@ -171,8 +171,8 @@ func Run(ctx context.Context, args Args, runtime Runtime) error {
 	return executor.Execute(ctx, plan)
 }
 
-func finishInputFailure(ctx context.Context, publisher MessagePublisher, clock Clock, work Config, args Args, source Source, failure error) error {
-	if err := publishInputDeadLetter(ctx, publisher, clock, work, args, source, failure); err != nil {
+func finishInputFailure(ctx context.Context, publisher MessagePublisher, clock Clock, work Config, args Args, source Source, failure error, payloadLimits ...int64) error {
+	if err := publishInputDeadLetter(ctx, publisher, clock, work, args, source, failure, payloadLimits...); err != nil {
 		return errors.Join(failure, err)
 	}
 	return failure
