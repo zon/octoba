@@ -217,10 +217,8 @@ jobs:
         env:
           IMAGE_REPOSITORY: ghcr.io/zon/octoba
           IMAGE_TAG: ${{ needs.version.outputs.image-tag }}
-          CHANNEL_TAG: ${{ needs.version.outputs.channel-tag }}
         run: |
           podman push "$IMAGE_REPOSITORY:$IMAGE_TAG"
-          podman push "$IMAGE_REPOSITORY:$CHANNEL_TAG"
       - name: Push chart
         if: needs.version.outputs.publish == 'true'
         run: helm push "$OCTOBA_E2E_CHART" oci://ghcr.io/zon/charts
@@ -244,3 +242,9 @@ jobs:
             --notes "Published image: $IMAGE
           Published chart: $CHART" \
             "${args[@]}"
+      - name: Push channel tag
+        if: needs.version.outputs.publish == 'true'
+        env:
+          IMAGE_REPOSITORY: ghcr.io/zon/octoba
+          CHANNEL_TAG: ${{ needs.version.outputs.channel-tag }}
+        run: podman push "$IMAGE_REPOSITORY:$CHANNEL_TAG"

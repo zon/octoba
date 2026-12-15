@@ -82,9 +82,10 @@ A push to `dev` or `main` runs the workflow:
 * Build the image for linux/amd64
 * Run the kind suite against the built image
 * Scan the image with Trivy and stop on a high or critical vulnerability
-* Push the image to GHCR
+* Push the version image tag to GHCR
 * Package and push the Helm chart to GHCR
 * Create the Git tag and GitHub release for the commit after the push succeeds
+* Push the channel image tag last, after the release succeeds
 
 The release names the published image and chart. The workflow authenticates to GHCR with the repository `GITHUB_TOKEN`. It pins every action by commit SHA.
 
