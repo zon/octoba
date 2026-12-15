@@ -75,3 +75,28 @@ func TestOpenClientWaitsForNATSUntilTimeout(t *testing.T) {
 		t.Errorf("openClient() took %s, want it to stop at the timeout", elapsed)
 	}
 }
+
+func TestConnectStopsWhenContextEnds(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	_, err = Connect(ctx, Settings{URL: "nats://" + address, Auth: bootstrap.AuthBasic}, &corev1.Secret{
+		Data: map[string][]byte{
+			"username": []byte("octoba"),
+			"password": []byte("secret"),
+		},
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Connect() error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("Connect() took %s, want it to stop when the context ends", elapsed)
+	}
+}
