@@ -367,12 +367,12 @@ func sameStrings(left, right []string) bool {
 	if len(left) != len(right) {
 		return false
 	}
-	present := make(map[string]struct{}, len(left))
-	for _, value := range left {
-		present[value] = struct{}{}
-	}
-	for _, value := range right {
-		if _, ok := present[value]; !ok {
+	leftCopy := append([]string(nil), left...)
+	rightCopy := append([]string(nil), right...)
+	sort.Strings(leftCopy)
+	sort.Strings(rightCopy)
+	for i := range leftCopy {
+		if leftCopy[i] != rightCopy[i] {
 			return false
 		}
 	}
