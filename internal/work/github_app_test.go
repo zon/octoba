@@ -394,18 +394,42 @@ func TestGitHubAppDefaultClientTimesOut(t *testing.T) {
 
 func TestGitHubAppBaseURLUsesGitHubHost(t *testing.T) {
 	key := testGitHubAppKey(t)
-	app := &GitHubApp{Credentials: testGitHubAppCredentials(t, "123456", key)}
+	credentials := testGitHubAppCredentials(t, "123456", key)
 
 	tests := []struct {
-		uri  string
-		want string
+		name    string
+		uri     string
+		baseURL string
+		want    string
+		wantErr bool
 	}{
-		{uri: "https://github.com/zon/octoba", want: "https://api.github.com"},
-		{uri: "https://github.example.com/zon/octoba", want: "https://github.example.com/api/v3"},
+		{
+			name: "github.com",
+			uri:  "https://github.com/zon/octoba",
+			want: "https://api.github.com",
+		},
+		{
+			name:    "explicit base URL",
+			uri:     "https://github.example.com/zon/octoba",
+			baseURL: "https://github.example.com/api/v3",
+			want:    "https://github.example.com/api/v3",
+		},
+		{
+			name:    "unexpected host",
+			uri:     "https://evil.example/zon/octoba",
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.uri, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
+			app := &GitHubApp{Credentials: credentials, BaseURL: tt.baseURL}
 			got, err := app.baseURL(config.Repo{URI: tt.uri})
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "explicit GitHub API base URL") {
+					t.Fatalf("baseURL() error = %v, want an explicit base URL error", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("baseURL() error = %v", err)
 			}
@@ -413,6 +437,24 @@ func TestGitHubAppBaseURLUsesGitHubHost(t *testing.T) {
 				t.Errorf("baseURL() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestGitHubAppRejectsUnexpectedHost(t *testing.T) {
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Clock:       fixedWorkClock{now: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)},
+	}
+	_, err := app.Token(context.Background(), config.Repo{
+		URI:                  "https://evil.example/zon/octoba",
+		Transport:            config.HTTPSTransport,
+		GitHubInstallationID: "7890",
+	})
+	if err == nil || !strings.Contains(err.Error(), "explicit GitHub API base URL") {
+		t.Fatalf("Token() error = %v, want an explicit base URL error", err)
 	}
 }
 
