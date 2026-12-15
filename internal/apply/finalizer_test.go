@@ -62,3 +62,19 @@ func TestOctobaConfigStoreAddsAndRemovesFinalizer(t *testing.T) {
 		t.Errorf("in-memory finalizers = %v, want %q removed", cfg.Finalizers, OctobaConfigFinalizer)
 	}
 }
+
+func TestOctobaConfigStoreRemoveFinalizerMissingConfigIsNoop(t *testing.T) {
+	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	store := NewOctobaConfigStore(dynamicClient)
+	cfg := &OctobaConfig{ObjectMeta: metav1.ObjectMeta{
+		Name:      "zon-orders-1a2b3c4d",
+		Namespace: "orders",
+	}}
+
+	if err := store.AddFinalizer(context.Background(), cfg, OctobaConfigFinalizer); err == nil {
+		t.Fatal("AddFinalizer() error = nil, want not found")
+	}
+	if err := store.RemoveFinalizer(context.Background(), cfg, OctobaConfigFinalizer); err != nil {
+		t.Fatalf("RemoveFinalizer() error = %v, want nil", err)
+	}
+}
