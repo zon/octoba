@@ -105,13 +105,13 @@ Options:
 
 ## `octoba controller`
 
-Runs the combined controller and dispatch service. It watches `OctobaConfig` resources and the `webhooks` ConfigMap, renders resources including CronWorkflows, manages consumers, and dispatches messages. See [Controller](controller.md) and [Schedule](schedule.md).
+Runs the combined controller and dispatch service. It watches `OctobaConfig` resources and the `cluster` ConfigMap, renders resources including CronWorkflows, writes the webhook routes, manages consumers, and dispatches messages. See [Controller](controller.md) and [Schedule](schedule.md).
 
 The [Helm chart](helm.md) deploys it. Users do not normally run it by hand.
 
 ## `octoba gateway`
 
-Runs the webhook gateway. The [Helm chart](helm.md#webhooks) deploys it. See [Webhooks](webhooks.md#command) for its config, secret, and environment inputs.
+Runs the webhook gateway. The [Helm chart](helm.md#webhooks) deploys it. See [Webhooks](webhooks.md#command) for its config, routes, secret, and environment inputs.
 
 Users do not normally run it by hand.
 

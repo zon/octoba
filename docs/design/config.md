@@ -13,6 +13,8 @@ schemas: {<name>: <jsonschema | file>} # schemas that validate input and output
 deadLetter: <subject | <dead-letter>> # default for every trigger and schedule
 secrets: [<secret>]     # mounts on every trigger and schedule
 repos: [<repo>]
+webhooks:
+  <subject>: <webhook>
 triggers:
   <subject-pattern>: <workflow>
 schedule:
@@ -29,10 +31,11 @@ schedule:
 * `deadLetter` — Default settings for a workflow that fails. See [Dead Letter](#dead-letter)
 * `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
 * `<repo>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
+* `<webhooks>` — Maps a target NATS subject to a [webhook](#webhooks)
 * `<triggers>` — Maps a NATS subject pattern to a [trigger](#triggers)
 * `<schedule>` — Maps a cron expression to a [schedule](#schedule)
 
-A config sets at least one trigger or schedule.
+A config sets at least one trigger, schedule, or webhook.
 
 Each repository has one config file. The [repository identifier](commands.md#octoba-apply) names the `OctobaConfig` and prefixes the default workflow names.
 
@@ -189,6 +192,41 @@ triggers:
 
 The controller mounts the effective list. The work ConfigMap does not hold Secret data. See [Work](work.md#step).
 
+## Webhooks
+
+`webhooks` maps a target NATS subject to a webhook. A webhook publishes matching GitHub events for the config's repository to that subject.
+
+```yaml
+webhooks:
+  github.zon/octoba.pr-comment:
+    events: [issue_comment]
+    filters:
+      require:
+      - path: sender.login
+        values: [zon]
+```
+
+The map key is an exact NATS subject. It cannot contain `*` or `>`. The controller adds the subject to the stream.
+
+A webhook holds:
+
+```yaml
+events: [string]
+filters:
+  require:
+  - path: string
+    values: [string]
+  reject:
+  - path: string
+    values: [string]
+```
+
+`events` lists the GitHub event names the webhook accepts. An omitted or empty list matches every event. Each event name must be a non-empty NATS subject token with no `.`, `*`, `>`, or whitespace. Octoba lowercases event names and removes repeats.
+
+`filters` filters events by properties in the JSON body. An omitted or empty object matches every event. Each `require` entry must match and each `reject` entry must not match. A filter entry sets `path` and `values`. `path` is a dot-separated path of object keys, for example `ref`, `sender.login`, or `pull_request.base.ref`. It must not be empty or have an empty segment. A path through an array does not match. A filter reads the JSON body only. `values` is a non-empty list of non-empty strings. Comparison is exact and case-sensitive. A property matches when it is a string equal to one of the values. A missing property or a non-string property does not match.
+
+Every webhook matches independently. The gateway publishes one message to the subject of each webhook that matches the event and filters. A webhook with no matching event or a failed filter publishes nothing. See [Webhooks](webhooks.md#request).
+
 ## Triggers
 
 `triggers` maps a NATS subject pattern to a workflow. A message on a matching subject starts the workflow.
@@ -322,6 +360,7 @@ Octoba errors if two outputs produce the same environment variable or file path.
 
 * Expands every shorthand to its object form
 * Gives every trigger and schedule an explicit `name`
+* Copies each `webhooks` map key into a webhook `subject`
 * Copies the mapped subject pattern into the trigger `subjects` and removes repeats
 * Loads each schema file, then copies `schemas`, each workflow `input`, and each output `schema` into the CR
 * Moves `namespace` to `metadata.namespace`

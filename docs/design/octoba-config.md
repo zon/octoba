@@ -50,6 +50,13 @@ spec:
   - uri: github.com/zon/octoba
     dir: octoba
     workingDir: true
+  webhooks:
+  - subject: github.zon/octoba.pr-comment
+    events: [issue_comment]
+    filters:
+      require:
+      - path: sender.login
+        values: [zon]
   triggers:
   - name: zon-octoba-1a2b3c4d-orders-created
     subjects: [orders.created]
@@ -84,12 +91,23 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 | `openCodeSecret` | no | Existing OpenCode Secret to mount |
 | `secrets` | no | Default Secret mounts |
 | `repos` | no | Git repositories the work step clones |
+| `webhooks` | no | GitHub webhook filter list |
 | `triggers` | no | Subject-triggered workflow list |
 | `schedule` | no | Cron-scheduled workflow list |
 
-A config holds at least one trigger or schedule. The CRD allows either list to be empty. The controller rejects a resource with neither.
+A config holds at least one trigger, schedule, or webhook. The CRD allows each list to be empty. The controller rejects a resource with none.
 
 `image` and `publishImage` hold `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `schemas` maps a name to a JSON Schema document. [`octoba apply`](commands.md#octoba-apply) reads a schema file and stores the document, so `spec.schemas` never holds a path. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `branch`, `workingDir`, and `githubInstallationId`.
+
+A webhook holds:
+
+| Field | Required | Use |
+|---|---|---|
+| `subject` | yes | Target NATS subject |
+| `events` | no | GitHub event names. Empty matches every event |
+| `filters` | no | `require` and `reject` payload filters |
+
+A webhook subject is exact. It cannot contain `*` or `>`. The event names and filters use the rules in [Config Webhooks](config.md#webhooks). The controller adds each webhook subject to the stream and publishes the config's routes to the webhook gateway. See [Webhooks](webhooks.md#routing).
 
 A trigger holds:
 
@@ -193,7 +211,8 @@ A finalizer stops dispatch and deletes the consumer before the resource leaves t
 Apply checks:
 
 * Field values, defaults, and mutual exclusion
-* At least one trigger or schedule
+* At least one trigger, schedule, or webhook
+* Webhook subjects, event names, and filter entries
 * Workflow name uniqueness across triggers and schedules
 * Trigger names at most 63 characters and schedule names at most 52 characters
 * Cron grammar for every schedule
@@ -209,6 +228,7 @@ Apply checks:
 The controller checks:
 
 * The workflow namespace is one the chart grants access to
+* Webhook subjects are exact subjects, and event names and filter entries are valid
 * Workflow names are valid Kubernetes names and are unique across triggers and schedules
 * Trigger names are at most 63 characters and schedule names at most 52
 * Cron grammar for every schedule

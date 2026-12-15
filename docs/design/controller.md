@@ -12,7 +12,6 @@ The controller holds the shared NATS credential. It is the only component that u
 
 * `OctobaConfig` across every namespace
 * `cluster` ConfigMap in the Octoba namespace
-* `webhooks` ConfigMap in the Octoba namespace
 * NATS reconnect events. See [NATS Connection](nats-connection.md#reconnect)
 
 The controller uses one cluster-scoped `OctobaConfig` watch and keeps only the configs in `repoNamespaces`. The watch survives a change to the list.
@@ -38,10 +37,11 @@ For each `OctobaConfig`:
 3. Read the stream. Reset activation sequences when the stream creation time differs from `status.epoch`.
 4. Add missing subjects: trigger patterns, trigger outputs, trigger dead letters, schedule outputs, schedule dead letters, and webhook subjects.
 5. Render the WorkflowTemplates, work ConfigMaps, and CronWorkflows for every trigger and schedule.
-6. Create, update, or delete generated resources to match the spec. Stop and set `Ready=False` with `NameConflict` when a generated name belongs to another config. Apply WorkflowTemplates before CronWorkflows so Argo can validate each CronWorkflow when it first sees it, and delete CronWorkflows first. Argo does not retry a CronWorkflow that references a missing WorkflowTemplate until its resync.
-7. Write `status` with the epoch, activation sequences, registered subjects, consumer name, `resume`, `observedGeneration`, and conditions.
-8. Create or replace the consumer. Start or stop dispatch.
-9. Release the lease.
+6. Update the `webhook-routes` ConfigMap with the routes for valid configs.
+7. Create, update, or delete generated resources to match the spec. Stop and set `Ready=False` with `NameConflict` when a generated name belongs to another config. Apply WorkflowTemplates before CronWorkflows so Argo can validate each CronWorkflow when it first sees it, and delete CronWorkflows first. Argo does not retry a CronWorkflow that references a missing WorkflowTemplate until its resync.
+8. Write `status` with the epoch, activation sequences, registered subjects, consumer name, `resume`, `observedGeneration`, and conditions.
+9. Create or replace the consumer. Start or stop dispatch.
+10. Release the lease.
 
 A failed step sets `Ready=False` with the reason and leaves the last good resources in place. The controller retries on the next event or resync.
 
@@ -55,7 +55,9 @@ A schedule has no trigger pattern. The controller adds only its output and dead-
 
 ## Webhooks
 
-The controller reads the `webhooks` ConfigMap and adds its subjects under the same lease. It retries on a ConfigMap change and on resync. It records failures in logs and metrics.
+The controller validates the `webhooks` list in every `OctobaConfig`, adds each webhook subject under the stream lease, and writes the webhook routes to the `webhook-routes` ConfigMap in the Octoba namespace under the `routes.yaml` key. It keys the routes by the normalized repository URI from the config's `octoba.io/repo` annotation. The gateway reloads the mounted file. See [Webhooks](webhooks.md#routing).
+
+The controller removes a config's routes when the config is deleted or its webhook list changes. A failed config keeps its last good routes. The controller retries on the next event or resync. It records failures in logs and metrics.
 
 ## Dispatch
 
@@ -63,7 +65,7 @@ The controller creates one consumer per `OctobaConfig` and dispatches messages. 
 
 ## Ownership
 
-The controller owns the generated resources. It sets an ownerReference to the `OctobaConfig` on each WorkflowTemplate, work ConfigMap, CronWorkflow, and the OpenCode Secret. It adds the standard labels and the repository annotation. It adopts a resource only when the labels and annotation match.
+The controller owns the generated resources in repository namespaces and maintains the `webhook-routes` ConfigMap in the Octoba namespace. It sets an ownerReference to the `OctobaConfig` on each WorkflowTemplate, work ConfigMap, CronWorkflow, and the OpenCode Secret. It adds the standard labels and the repository annotation. It adopts a resource only when the labels and annotation match.
 
 It deletes generated resources that the spec no longer produces, including CronWorkflows. When a user deletes the `OctobaConfig`, Kubernetes garbage collection deletes them. A finalizer deletes the consumer before the resource leaves the cluster.
 
@@ -82,6 +84,7 @@ The controller ServiceAccount can:
 * create, get, list, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repository namespaces
 * create and get Workflows in repository namespaces
 * get, create, update, and delete Leases in the Octoba namespace
+* create, get, update, and delete the `webhook-routes` ConfigMap in the Octoba namespace
 * read ConfigMaps, RoleBindings, and Secrets in the Octoba namespace and repository namespaces
 
 The NATS credential needs stream read, stream info, stream update, consumer management, and dead-letter publish. See [Trust](cluster-config.md#trust).

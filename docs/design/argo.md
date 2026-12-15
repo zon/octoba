@@ -12,7 +12,7 @@ The controller creates a Workflow from a trigger's WorkflowTemplate for each mat
 
 It derives the Workflow name from the configured workflow name, the stream name, the stream epoch, and the sequence. It truncates the configured name and appends a short hash of those values, so the Workflow name is at most 63 characters. A message delivered again does not create a second Workflow. See [Work](work.md) for the step inputs and [Dead Letter](dead-letter.md#dispatch) for retry and give-up behavior.
 
-The chart creates the controller ServiceAccount in the Octoba namespace and the ClusterRole. The ServiceAccount can watch `OctobaConfig` resources, update their status, read the `cronworkflows.argoproj.io` CustomResourceDefinition, and read the cluster and webhook ConfigMaps. It can create, get, list, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repository namespaces. See [Controller](controller.md#permissions).
+The chart creates the controller ServiceAccount in the Octoba namespace and the ClusterRole. The ServiceAccount can watch `OctobaConfig` resources, update their status, read the `cronworkflows.argoproj.io` CustomResourceDefinition, read the cluster ConfigMap, and manage the `webhook-routes` ConfigMap. It can create, get, list, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repository namespaces. See [Controller](controller.md#permissions).
 
 The chart also creates the `workflow` ClusterRole. It lets Argo's executor create and patch `workflowtaskresults`. A RoleBinding in each namespace from `repoNamespaces` binds it to the namespace's `default` ServiceAccount. See [Argo Workflows RBAC](https://argo-workflows.readthedocs.io/en/latest/workflow-rbac/).
 
