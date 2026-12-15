@@ -127,7 +127,7 @@ repos:
 
 A string is short form for `{uri: <string>}`.
 
-`uri` is the repository host and path. A bare host and path or a `git@<host>:<path>` value uses SSH. An `https://` value uses HTTPS. Octoba rejects `http://`. See [Git Auth](git-auth.md) for the transports.
+`uri` is the repository host and path. A bare host and path or a `git@<host>:<path>` value uses SSH. An `https://` value uses HTTPS. Octoba rejects `http://`. It also rejects embedded credentials, query strings, and fragments. See [Git Auth](git-auth.md) for the transports.
 
 `githubInstallationId` pins the GitHub App installation for an HTTPS repo. It must hold a positive integer. Setting it on an SSH repo fails validation. Without it, the work step resolves the installation from the repository. See [Git Auth](git-auth.md#installation).
 
