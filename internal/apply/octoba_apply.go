@@ -505,7 +505,7 @@ func configFinal(cfg *OctobaConfig, generation int64) (OctobaCondition, bool) {
 	if !ok || condition.Status != "False" {
 		return OctobaCondition{}, false
 	}
-	if observed := cfg.Status.ObservedGeneration; observed != 0 && observed < generation {
+	if cfg.Status.ObservedGeneration < generation {
 		return OctobaCondition{}, false
 	}
 	if observed := condition.ObservedGeneration; observed != 0 && observed < generation {

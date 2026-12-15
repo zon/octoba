@@ -298,6 +298,44 @@ triggers:
 	}
 }
 
+func TestApplyOctobaConfigIgnoresFinalConditionWithZeroObservedGeneration(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+triggers:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	stale := octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", "MissingSecret")
+	stale.Status.ObservedGeneration = 0
+	stale.Status.Conditions[0].ObservedGeneration = 0
+	store := &octobaApplyRecordingStore{
+		client:          client,
+		applyGeneration: 2,
+		statuses: []*OctobaConfig{
+			stale,
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 2, "True", "Reconciled"),
+		},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:       client,
+		Configs:      store,
+		Timeout:      time.Second,
+		PollInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+	if store.gets != 2 {
+		t.Errorf("Get calls = %d, want 2", store.gets)
+	}
+}
+
 func TestApplyOctobaConfigReusesExistingOpenCodeKey(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders
