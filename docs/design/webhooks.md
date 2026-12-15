@@ -26,9 +26,11 @@ The [controller](controller.md) watches the `webhooks` ConfigMap and adds each r
 
 The gateway accepts `POST` only. It returns 405 for another method.
 
-The gateway rejects a body larger than `limits.natsPayload` with a 413 response before it parses it.
+The gateway rejects a body larger than `limits.natsPayload` with a 413 response before it parses it. It returns 500 and logs the failure when reading the body fails otherwise.
 
-It matches the payload's `repository.html_url` against each repo `uri`. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. The match selects only the repo entry and its HMAC secret. It returns 202 for a request with no repository or no matching entry. It does not publish the request.
+It parses the body as JSON and reads `repository.html_url`. It returns 400 and logs the failure when the body is not JSON or the URL is invalid.
+
+It matches the payload's `repository.html_url` against each repo `uri`. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. The match selects only the repo entry and its HMAC secret. It returns 202 for a request with no matching entry. It does not publish the request.
 
 It verifies the `X-Hub-Signature-256` header with HMAC-SHA256 over the raw request body. It compares signatures in constant time. It reloads the repo secrets when the mounted files change. It returns 401 for a missing or invalid signature and does not publish the request.
 

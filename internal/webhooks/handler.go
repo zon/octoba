@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -28,6 +29,7 @@ type Snapshot struct {
 
 // Handler serves GitHub webhook requests.
 type Handler struct {
+	Logger       *log.Logger
 	snapshot     atomic.Pointer[Snapshot]
 	publisher    MessagePublisher
 	payloadLimit int64
@@ -80,7 +82,12 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	repo, snapshot := h.matchRepo(body)
+	repo, snapshot, err := h.matchRepo(body)
+	if err != nil {
+		h.logf("gateway: match webhook repository: %v", err)
+		response.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	if repo == nil {
 		response.WriteHeader(http.StatusAccepted)
 		return
@@ -131,7 +138,8 @@ func (h *Handler) readBody(response http.ResponseWriter, request *http.Request) 
 	if h.payloadLimit <= 0 {
 		body, err := io.ReadAll(request.Body)
 		if err != nil {
-			response.WriteHeader(http.StatusAccepted)
+			h.logf("gateway: read webhook body: %v", err)
+			response.WriteHeader(http.StatusInternalServerError)
 			return nil, false
 		}
 		return body, true
@@ -148,17 +156,18 @@ func (h *Handler) readBody(response http.ResponseWriter, request *http.Request) 
 		if errors.As(err, &tooLarge) {
 			response.WriteHeader(http.StatusRequestEntityTooLarge)
 		} else {
-			response.WriteHeader(http.StatusAccepted)
+			h.logf("gateway: read webhook body: %v", err)
+			response.WriteHeader(http.StatusInternalServerError)
 		}
 		return nil, false
 	}
 	return body, true
 }
 
-func (h *Handler) matchRepo(body []byte) (*Repo, *Snapshot) {
+func (h *Handler) matchRepo(body []byte) (*Repo, *Snapshot, error) {
 	snapshot := h.snapshot.Load()
 	if snapshot == nil || snapshot.Config == nil {
-		return nil, snapshot
+		return nil, snapshot, nil
 	}
 
 	var payload struct {
@@ -167,20 +176,20 @@ func (h *Handler) matchRepo(body []byte) (*Repo, *Snapshot) {
 		} `json:"repository"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return nil, snapshot
+		return nil, snapshot, fmt.Errorf("parse payload: %w", err)
 	}
 
 	uri, err := normalizeURI(payload.Repository.HTMLURL)
 	if err != nil {
-		return nil, snapshot
+		return nil, snapshot, fmt.Errorf("normalize repository URI: %w", err)
 	}
 
 	for index := range snapshot.Config.Repos {
 		if snapshot.Config.Repos[index].URI == uri {
-			return &snapshot.Config.Repos[index], snapshot
+			return &snapshot.Config.Repos[index], snapshot, nil
 		}
 	}
-	return nil, snapshot
+	return nil, snapshot, nil
 }
 
 func verifySignature(secret string, body []byte, header string) bool {
@@ -201,6 +210,14 @@ func verifySignature(secret string, body []byte, header string) bool {
 
 func (h *Handler) canPublish() bool {
 	return h.ready == nil || h.ready()
+}
+
+func (h *Handler) logf(format string, values ...any) {
+	logger := h.Logger
+	if logger == nil {
+		logger = log.Default()
+	}
+	logger.Printf(format, values...)
 }
 
 func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader http.Header) error {
