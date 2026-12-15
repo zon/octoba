@@ -1659,6 +1659,16 @@ func (s *memoryResourceStore) ListExisting(context.Context, []string) (ExistingR
 	return existing, nil
 }
 
+func (s *memoryResourceStore) ListCronWorkflows(context.Context, []string) ([]*CronWorkflow, error) {
+	var cronWorkflows []*CronWorkflow
+	for _, resource := range s.objects {
+		if cronWorkflow, ok := resource.Object.(*CronWorkflow); ok {
+			cronWorkflows = append(cronWorkflows, cronWorkflow)
+		}
+	}
+	return cronWorkflows, nil
+}
+
 func newMemoryResourceStoreWithNATSSecret(namespace string) *memoryResourceStore {
 	store := newMemoryResourceStore()
 	store.addSecret(&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: NATSSecretName, Namespace: namespace}})

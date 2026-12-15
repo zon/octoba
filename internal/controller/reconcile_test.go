@@ -553,6 +553,10 @@ func (s *memoryStore) ListExisting(context.Context, []string) (apply.ExistingRes
 	return s.existing, nil
 }
 
+func (s *memoryStore) ListCronWorkflows(context.Context, []string) ([]*apply.CronWorkflow, error) {
+	return s.existing.CronWorkflows, nil
+}
+
 func (s *memoryStore) Create(_ context.Context, resource apply.Resource) error {
 	s.creates = append(s.creates, resource)
 	return nil

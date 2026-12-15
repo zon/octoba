@@ -33,6 +33,7 @@ var (
 // the resources in an apply plan.
 type ResourceStore interface {
 	ListExisting(ctx context.Context, namespaces []string) (ExistingResources, error)
+	ListCronWorkflows(ctx context.Context, namespaces []string) ([]*CronWorkflow, error)
 	Create(ctx context.Context, resource Resource) error
 	Update(ctx context.Context, resource Resource) error
 	Delete(ctx context.Context, resource Resource) error
@@ -50,9 +51,10 @@ func NewKubernetesResourceStore(client kubernetes.Interface, dynamicClient dynam
 	return &KubernetesResourceStore{Client: client, Dynamic: dynamicClient}
 }
 
-// ListExisting returns every resource of the kinds apply manages in the
-// namespaces. It reads unmanaged resources too so BuildPlan can reject name
-// conflicts.
+// ListExisting returns the WorkflowTemplates, ConfigMaps, RoleBindings, and
+// Secrets in the namespaces. It reads unmanaged resources too so BuildPlan can
+// reject name conflicts. It does not list CronWorkflows because that CRD is
+// optional. Call ListCronWorkflows for them.
 func (s *KubernetesResourceStore) ListExisting(ctx context.Context, namespaces []string) (ExistingResources, error) {
 	var existing ExistingResources
 	for _, namespace := range namespaces {
