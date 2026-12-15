@@ -2,14 +2,21 @@ package bootstrap
 
 import (
 	"context"
+	"fmt"
+	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"go.yaml.in/yaml/v4"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
 )
 
 type renderedClusterConfig struct {
@@ -166,22 +173,63 @@ func TestApplyConfigMap(t *testing.T) {
 	}
 
 	tests := []struct {
-		name     string
-		existing []*corev1.ConfigMap
+		name             string
+		existing         []*corev1.ConfigMap
+		wantLabels       map[string]string
+		wantAnnotations  map[string]string
+		wantExtraDataKey string
 	}{
 		{
 			name: "creates a missing ConfigMap",
+			wantLabels: map[string]string{
+				"app.kubernetes.io/managed-by": "Octoba",
+				"app.kubernetes.io/component":  "common",
+			},
 		},
 		{
-			name: "replaces an existing ConfigMap",
+			name: "preserves existing metadata and extra data",
 			existing: []*corev1.ConfigMap{{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      "cluster",
 					Namespace: "octoba",
-					Labels:    map[string]string{"app.kubernetes.io/component": "old"},
+					Labels: map[string]string{
+						"app.kubernetes.io/managed-by": "Helm",
+						"app.kubernetes.io/component":  "old",
+						"custom":                       "label",
+					},
+					Annotations: map[string]string{
+						"meta.helm.sh/release-name":      "octoba",
+						"meta.helm.sh/release-namespace": "octoba",
+					},
+				},
+				Data: map[string]string{"cluster.yaml": "old", "extra": "keep"},
+			}},
+			wantLabels: map[string]string{
+				"app.kubernetes.io/managed-by": "Helm",
+				"app.kubernetes.io/component":  "old",
+				"custom":                       "label",
+			},
+			wantAnnotations: map[string]string{
+				"meta.helm.sh/release-name":      "octoba",
+				"meta.helm.sh/release-namespace": "octoba",
+			},
+			wantExtraDataKey: "keep",
+		},
+		{
+			name: "adds missing labels",
+			existing: []*corev1.ConfigMap{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "cluster",
+					Namespace: "octoba",
+					Labels:    map[string]string{"custom": "label"},
 				},
 				Data: map[string]string{"cluster.yaml": "old"},
 			}},
+			wantLabels: map[string]string{
+				"app.kubernetes.io/managed-by": "Octoba",
+				"app.kubernetes.io/component":  "common",
+				"custom":                       "label",
+			},
 		},
 	}
 
@@ -197,9 +245,13 @@ func TestApplyConfigMap(t *testing.T) {
 			if err != nil {
 				t.Fatalf("RenderConfigMap() error = %v", err)
 			}
+			original := desired.DeepCopy()
 
 			if err := ApplyConfigMap(context.Background(), client.CoreV1().ConfigMaps("octoba"), desired); err != nil {
 				t.Fatalf("ApplyConfigMap() error = %v", err)
+			}
+			if !reflect.DeepEqual(desired, original) {
+				t.Errorf("ApplyConfigMap() mutated desired: got %#v, want %#v", desired, original)
 			}
 
 			got, err := client.CoreV1().ConfigMaps("octoba").Get(context.Background(), "cluster", metav1.GetOptions{})
@@ -213,8 +265,14 @@ func TestApplyConfigMap(t *testing.T) {
 			if config.NATS.URL != connection.URL {
 				t.Errorf("nats.url = %q, want %q", config.NATS.URL, connection.URL)
 			}
-			if got.Labels["app.kubernetes.io/component"] != "common" {
-				t.Errorf("component label = %q, want %q", got.Labels["app.kubernetes.io/component"], "common")
+			if !reflect.DeepEqual(got.Labels, tt.wantLabels) {
+				t.Errorf("Labels = %v, want %v", got.Labels, tt.wantLabels)
+			}
+			if !reflect.DeepEqual(got.Annotations, tt.wantAnnotations) {
+				t.Errorf("Annotations = %v, want %v", got.Annotations, tt.wantAnnotations)
+			}
+			if tt.wantExtraDataKey != "" && got.Data["extra"] != tt.wantExtraDataKey {
+				t.Errorf("Data[extra] = %q, want %q", got.Data["extra"], tt.wantExtraDataKey)
 			}
 
 			list, err := client.CoreV1().ConfigMaps("octoba").List(context.Background(), metav1.ListOptions{})
@@ -225,6 +283,123 @@ func TestApplyConfigMap(t *testing.T) {
 				t.Errorf("got %d ConfigMaps, want 1", len(list.Items))
 			}
 		})
+	}
+}
+
+func TestApplyConfigMapSkipsUnchanged(t *testing.T) {
+	payload := resource.MustParse("1Mi")
+	desired, err := RenderConfigMap("octoba", Connection{
+		URL:    "nats://nats.octoba.svc:4222",
+		Secret: "nats",
+		Auth:   AuthBasic,
+	}, "octoba", Limits{
+		NATSPayload:      &payload,
+		DispatchAttempts: 5,
+		DispatchTimeout:  time.Hour,
+		WorkflowTTL:      168 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("RenderConfigMap() error = %v", err)
+	}
+
+	client := fake.NewSimpleClientset(desired.DeepCopy())
+	client.ClearActions()
+
+	if err := ApplyConfigMap(context.Background(), client.CoreV1().ConfigMaps("octoba"), desired); err != nil {
+		t.Fatalf("ApplyConfigMap() error = %v", err)
+	}
+	for _, action := range client.Actions() {
+		if action.GetVerb() != "get" {
+			t.Errorf("ApplyConfigMap() action = %s %s, want get only", action.GetVerb(), action.GetResource().Resource)
+		}
+	}
+}
+
+func TestApplyConfigMapRetries(t *testing.T) {
+	payload := resource.MustParse("1Mi")
+	connection := Connection{
+		URL:    "nats://nats.octoba.svc:4222",
+		Secret: "nats",
+		Auth:   AuthBasic,
+	}
+	limits := Limits{
+		NATSPayload:      &payload,
+		DispatchAttempts: 5,
+		DispatchTimeout:  time.Hour,
+		WorkflowTTL:      168 * time.Hour,
+	}
+
+	t.Run("create after AlreadyExists", func(t *testing.T) {
+		existing := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "octoba"},
+			Data:       map[string]string{"cluster.yaml": "old"},
+		}
+		client := fake.NewSimpleClientset()
+		var creates atomic.Int32
+		client.PrependReactor("create", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
+			if creates.Add(1) == 1 {
+				if err := client.Tracker().Add(existing.DeepCopy()); err != nil {
+					return true, nil, err
+				}
+				return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Resource: "configmaps"}, "cluster")
+			}
+			return false, nil, nil
+		})
+
+		desired, err := RenderConfigMap("octoba", connection, "octoba", limits)
+		if err != nil {
+			t.Fatalf("RenderConfigMap() error = %v", err)
+		}
+		if err := ApplyConfigMap(context.Background(), client.CoreV1().ConfigMaps("octoba"), desired); err != nil {
+			t.Fatalf("ApplyConfigMap() error = %v", err)
+		}
+		if got := creates.Load(); got != 1 {
+			t.Errorf("create calls = %d, want 1", got)
+		}
+		assertConfigMapURL(t, client, connection.URL)
+	})
+
+	t.Run("update after Conflict", func(t *testing.T) {
+		existing := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: "cluster", Namespace: "octoba"},
+			Data:       map[string]string{"cluster.yaml": "old"},
+		}
+		client := fake.NewSimpleClientset(existing)
+		var updates atomic.Int32
+		client.PrependReactor("update", "configmaps", func(clienttesting.Action) (bool, runtime.Object, error) {
+			if updates.Add(1) == 1 {
+				return true, nil, apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, "cluster", fmt.Errorf("conflict"))
+			}
+			return false, nil, nil
+		})
+
+		desired, err := RenderConfigMap("octoba", connection, "octoba", limits)
+		if err != nil {
+			t.Fatalf("RenderConfigMap() error = %v", err)
+		}
+		if err := ApplyConfigMap(context.Background(), client.CoreV1().ConfigMaps("octoba"), desired); err != nil {
+			t.Fatalf("ApplyConfigMap() error = %v", err)
+		}
+		if got := updates.Load(); got != 2 {
+			t.Errorf("update calls = %d, want 2", got)
+		}
+		assertConfigMapURL(t, client, connection.URL)
+	})
+}
+
+func assertConfigMapURL(t *testing.T, client *fake.Clientset, want string) {
+	t.Helper()
+
+	got, err := client.CoreV1().ConfigMaps("octoba").Get(context.Background(), "cluster", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("get ConfigMap: %v", err)
+	}
+	var config renderedClusterConfig
+	if err := yaml.Unmarshal([]byte(got.Data["cluster.yaml"]), &config); err != nil {
+		t.Fatalf("decode cluster.yaml: %v", err)
+	}
+	if config.NATS.URL != want {
+		t.Errorf("nats.url = %q, want %q", config.NATS.URL, want)
 	}
 }
 
