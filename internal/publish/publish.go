@@ -99,15 +99,18 @@ func RunContext(ctx context.Context, args Args, runtime Runtime) error {
 	if err != nil {
 		return err
 	}
+	selected, err := selectMatch(args.Subject, matches)
+	if err != nil {
+		return err
+	}
 	if err := checkInputSchema(args.Subject, matches); err != nil {
 		return err
 	}
 
-	first := matches[0]
 	cluster, err := apply.LoadClusterConfig(
 		ctx,
-		runtime.Client.CoreV1().ConfigMaps(first.config.Spec.OctobaNamespace),
-		first.config.Spec.OctobaNamespace,
+		runtime.Client.CoreV1().ConfigMaps(selected.config.Spec.OctobaNamespace),
+		selected.config.Spec.OctobaNamespace,
 	)
 	if err != nil {
 		return err
@@ -128,7 +131,7 @@ func RunContext(ctx context.Context, args Args, runtime Runtime) error {
 		return err
 	}
 
-	workflow, err := renderWorkflow(args, first, cluster, data)
+	workflow, err := renderWorkflow(args, selected, cluster, data)
 	if err != nil {
 		return err
 	}
@@ -177,6 +180,37 @@ func matchingTriggers(namespace string, configs []*apply.OctobaConfig, subject s
 		)
 	}
 	return matches, nil
+}
+
+func selectMatch(subject string, matches []matchedTrigger) (matchedTrigger, error) {
+	selected := matches[0]
+	selectedImage, err := workflowImage(subject, selected)
+	if err != nil {
+		return matchedTrigger{}, err
+	}
+	for _, match := range matches[1:] {
+		if match.config.Spec.OctobaNamespace != selected.config.Spec.OctobaNamespace {
+			return matchedTrigger{}, fmt.Errorf(
+				"publish subject %q: matching configs %q and %q set different octobaNamespace values",
+				subject,
+				selected.config.Name,
+				match.config.Name,
+			)
+		}
+		image, err := workflowImage(subject, match)
+		if err != nil {
+			return matchedTrigger{}, err
+		}
+		if image != selectedImage {
+			return matchedTrigger{}, fmt.Errorf(
+				"publish subject %q: matching configs %q and %q set different publishImage values",
+				subject,
+				selected.config.Name,
+				match.config.Name,
+			)
+		}
+	}
+	return selected, nil
 }
 
 func checkInputSchema(subject string, matches []matchedTrigger) error {
