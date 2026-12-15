@@ -109,8 +109,13 @@ func ApplyDeployment(ctx context.Context, deployments typedappsv1.DeploymentInte
 		return nil
 	}
 
-	desired.ResourceVersion = existing.ResourceVersion
-	if _, err := deployments.Update(ctx, desired, metav1.UpdateOptions{}); err != nil {
+	updated := desired.DeepCopy()
+	updated.ResourceVersion = existing.ResourceVersion
+	updated.Labels = mergeStringMaps(existing.Labels, updated.Labels)
+	updated.Annotations = mergeStringMaps(existing.Annotations, updated.Annotations)
+	updated.Finalizers = existing.Finalizers
+	updated.OwnerReferences = existing.OwnerReferences
+	if _, err := deployments.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update Deployment %q: %w", desired.Name, err)
 	}
 	return nil
@@ -141,6 +146,20 @@ func dispatcherImage(parts []string) (string, error) {
 	default:
 		return "", fmt.Errorf("image: unexpected %d values", len(parts))
 	}
+}
+
+func mergeStringMaps(existing, desired map[string]string) map[string]string {
+	if len(existing) == 0 && len(desired) == 0 {
+		return nil
+	}
+	merged := make(map[string]string, len(existing)+len(desired))
+	for key, value := range existing {
+		merged[key] = value
+	}
+	for key, value := range desired {
+		merged[key] = value
+	}
+	return merged
 }
 
 func deploymentEnvironment(connection Connection, stream string, limits Limits) []corev1.EnvVar {
