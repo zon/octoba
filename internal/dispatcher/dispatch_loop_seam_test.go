@@ -5,9 +5,12 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
+	corev1 "k8s.io/api/core/v1"
 )
 
 func TestDispatchLoopContinuesAfterFetchDeadline(t *testing.T) {
@@ -52,4 +55,178 @@ func (s *fetchDeadlineSubscription) Fetch(int, ...nats.PullOpt) ([]*nats.Msg, er
 func (s *fetchDeadlineSubscription) Unsubscribe() error {
 	s.unsubscribed = true
 	return nil
+}
+
+func TestRestartDispatchOnlyRestartsChangedLoops(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders:
+    patterns:
+      orders.created: 1
+`)
+	stream := newBlockingStream()
+	reconciler := &Reconciler{
+		Stream:     stream,
+		Workflows:  newFakeWorkflowCreator(),
+		StreamName: "octoba",
+	}
+	consumer := ConsumerNameMust(t, configMap)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	reconciler.restartDispatch(ctx, []*corev1.ConfigMap{configMap})
+	first := stream.waitContext(t, consumer)
+
+	reconciler.restartDispatch(ctx, []*corev1.ConfigMap{configMap})
+	if err := first.Err(); err != nil {
+		t.Fatalf("unchanged loop context error = %v, want nil", err)
+	}
+	if got := stream.startCount(consumer); got != 1 {
+		t.Fatalf("starts after unchanged reconcile = %d, want 1", got)
+	}
+
+	updated := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders:
+    patterns:
+      orders.shipped: 1
+`)
+	reconciler.restartDispatch(ctx, []*corev1.ConfigMap{updated})
+	if !errors.Is(first.Err(), context.Canceled) {
+		t.Fatalf("changed loop context error = %v, want canceled", first.Err())
+	}
+	second := stream.waitContext(t, consumer)
+	if got := stream.startCount(consumer); got != 2 {
+		t.Fatalf("starts after changed reconcile = %d, want 2", got)
+	}
+
+	reconciler.restartDispatch(ctx, nil)
+	if !errors.Is(second.Err(), context.Canceled) {
+		t.Fatalf("removed loop context error = %v, want canceled", second.Err())
+	}
+	if got := stream.startCount(consumer); got != 2 {
+		t.Fatalf("starts after removal = %d, want 2", got)
+	}
+}
+
+func TestRestartDispatchRetriesExitedLoop(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders:
+    patterns:
+      orders.created: 1
+`)
+	stream := &failingStream{}
+	reconciler := &Reconciler{
+		Stream:     stream,
+		Workflows:  newFakeWorkflowCreator(),
+		StreamName: "octoba",
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	reconciler.restartDispatch(ctx, []*corev1.ConfigMap{configMap})
+	waitFor(t, func() bool {
+		reconciler.dispatchMu.Lock()
+		defer reconciler.dispatchMu.Unlock()
+		return stream.startCount() == 1 && len(reconciler.dispatchLoops) == 0
+	})
+
+	reconciler.restartDispatch(ctx, []*corev1.ConfigMap{configMap})
+	waitFor(t, func() bool { return stream.startCount() == 2 })
+}
+
+type blockingStream struct {
+	JetStream
+	mu       sync.Mutex
+	starts   map[string]int
+	contexts map[string]chan context.Context
+}
+
+func newBlockingStream() *blockingStream {
+	return &blockingStream{
+		starts:   make(map[string]int),
+		contexts: make(map[string]chan context.Context),
+	}
+}
+
+func (s *blockingStream) PullSubscribe(_ string, consumer string, _ ...nats.SubOpt) (PullSubscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starts[consumer]++
+	if s.contexts[consumer] == nil {
+		s.contexts[consumer] = make(chan context.Context, 8)
+	}
+	return &blockingSubscription{stream: s, consumer: consumer}, nil
+}
+
+func (s *blockingStream) startCount(consumer string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starts[consumer]
+}
+
+func (s *blockingStream) waitContext(t *testing.T, consumer string) context.Context {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		contexts := s.contexts[consumer]
+		s.mu.Unlock()
+		if contexts != nil {
+			select {
+			case ctx := <-contexts:
+				return ctx
+			default:
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("consumer %q did not start fetching", consumer)
+	return nil
+}
+
+type blockingSubscription struct {
+	stream   *blockingStream
+	consumer string
+}
+
+func (s *blockingSubscription) Fetch(_ int, options ...nats.PullOpt) ([]*nats.Msg, error) {
+	var ctx context.Context
+	for _, option := range options {
+		if contextOption, ok := option.(nats.ContextOpt); ok {
+			ctx = contextOption.Context
+		}
+	}
+	if ctx == nil {
+		return nil, errors.New("missing context")
+	}
+	s.stream.mu.Lock()
+	s.stream.contexts[s.consumer] <- ctx
+	s.stream.mu.Unlock()
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (s *blockingSubscription) Unsubscribe() error {
+	return nil
+}
+
+type failingStream struct {
+	JetStream
+	mu     sync.Mutex
+	starts int
+}
+
+func (s *failingStream) PullSubscribe(string, string, ...nats.SubOpt) (PullSubscription, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.starts++
+	return nil, errors.New("subscribe failed")
+}
+
+func (s *failingStream) startCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starts
 }

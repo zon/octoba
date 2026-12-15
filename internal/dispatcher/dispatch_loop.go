@@ -3,22 +3,25 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"reflect"
 
 	"github.com/nats-io/nats.go"
 	corev1 "k8s.io/api/core/v1"
 )
 
-func (r *Reconciler) restartDispatch(ctx context.Context, configMaps []*corev1.ConfigMap) {
-	r.stopDispatch()
+type runningDispatch struct {
+	cancel context.CancelFunc
+	config Config
+}
 
+func (r *Reconciler) restartDispatch(ctx context.Context, configMaps []*corev1.ConfigMap) {
 	stream, ok := r.Stream.(MessageStream)
 	if !ok || r.Workflows == nil {
+		r.stopDispatch()
 		return
 	}
 
-	r.dispatchMu.Lock()
-	defer r.dispatchMu.Unlock()
-	r.dispatchCancels = make(map[string]context.CancelFunc, len(configMaps))
+	desired := make(map[string]Config, len(configMaps))
 	for _, configMap := range configMaps {
 		config, err := readConfig(configMap)
 		if err != nil {
@@ -28,19 +31,52 @@ func (r *Reconciler) restartDispatch(ctx context.Context, configMaps []*corev1.C
 		if err != nil {
 			continue
 		}
+		desired[consumer] = config
+	}
+
+	r.dispatchMu.Lock()
+	defer r.dispatchMu.Unlock()
+	if r.dispatchLoops == nil {
+		r.dispatchLoops = make(map[string]*runningDispatch, len(desired))
+	}
+	for consumer, running := range r.dispatchLoops {
+		config, wanted := desired[consumer]
+		if wanted && reflect.DeepEqual(running.config, config) {
+			continue
+		}
+		running.cancel()
+		delete(r.dispatchLoops, consumer)
+	}
+	for consumer, config := range desired {
+		if _, running := r.dispatchLoops[consumer]; running {
+			continue
+		}
 		loopCtx, cancel := context.WithCancel(ctx)
-		r.dispatchCancels[consumer] = cancel
-		go r.dispatchLoop(loopCtx, stream, consumer, config)
+		entry := &runningDispatch{cancel: cancel, config: config}
+		r.dispatchLoops[consumer] = entry
+		go func() {
+			defer entry.cancel()
+			defer r.clearDispatch(consumer, entry)
+			r.dispatchLoop(loopCtx, stream, consumer, config)
+		}()
+	}
+}
+
+func (r *Reconciler) clearDispatch(consumer string, entry *runningDispatch) {
+	r.dispatchMu.Lock()
+	defer r.dispatchMu.Unlock()
+	if r.dispatchLoops[consumer] == entry {
+		delete(r.dispatchLoops, consumer)
 	}
 }
 
 func (r *Reconciler) stopDispatch() {
 	r.dispatchMu.Lock()
 	defer r.dispatchMu.Unlock()
-	for _, cancel := range r.dispatchCancels {
-		cancel()
+	for _, running := range r.dispatchLoops {
+		running.cancel()
 	}
-	r.dispatchCancels = nil
+	r.dispatchLoops = nil
 }
 
 func (r *Reconciler) dispatchLoop(
