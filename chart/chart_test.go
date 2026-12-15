@@ -631,6 +631,28 @@ func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 	}
 }
 
+func TestCertificateRequiresDNSNames(t *testing.T) {
+	values := baseValues("shop")
+	values["webhooks"] = map[string]any{
+		"enabled": true,
+		"tls": map[string]any{
+			"secret":   "octoba-webhooks-tls",
+			"dnsNames": []any{},
+		},
+		"repos": []any{map[string]any{"uri": "github.com/zon/octoba", "secret": "octoba-webhooks"}},
+	}
+
+	if _, err := renderError(values, "cert-manager.io/v1"); err == nil || !strings.Contains(err.Error(), "webhooks.tls.dnsNames") {
+		t.Errorf("empty dnsNames with the cert-manager API: error = %v, want it to name webhooks.tls.dnsNames", err)
+	}
+
+	values["certManager"] = map[string]any{"enabled": false}
+	resources := render(t, values, "cert-manager.io/v1")
+	if hasKind(resources, "Certificate") {
+		t.Error("certManager.enabled false created a Certificate with empty dnsNames")
+	}
+}
+
 func TestRenderRejectsMissingValues(t *testing.T) {
 	tests := []struct {
 		name        string

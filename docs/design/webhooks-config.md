@@ -23,7 +23,7 @@ webhooks:
 
 `webhooks.tls.secret` names the `kubernetes.io/tls` Secret the gateway mounts. When the chart uses cert-manager, cert-manager creates and rotates this Secret from a `Certificate`. Otherwise the Secret must exist in the Octoba namespace and hold `tls.crt` and `tls.key`. See [Webhooks](webhooks.md#tls) for the TLS behavior.
 
-`webhooks.tls.dnsNames` lists the certificate names. Set it to the public webhook hostname. The chart passes it to the `Certificate`.
+`webhooks.tls.dnsNames` lists the certificate names. Set it to the public webhook hostname. The chart passes it to the `Certificate`. It must contain at least one name when the chart creates the `Certificate`.
 
 `certManager.issuerRef` names the issuer for the `Certificate`. See [Helm](helm.md#webhooks) for `certManager.enabled`.
 
