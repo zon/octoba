@@ -247,11 +247,6 @@ func TestRenderRepoResources(t *testing.T) {
 		if len(workflow.Subjects) != 1 || workflow.Subjects[0].Kind != rbacv1.ServiceAccountKind || workflow.Subjects[0].Name != "default" || workflow.Subjects[0].Namespace != namespace {
 			t.Errorf("%s workflow subjects = %+v, want default in %s", namespace, workflow.Subjects, namespace)
 		}
-
-		secret := secret(t, resources, namespace, "octoba-nats")
-		if secret.Name != "octoba-nats" {
-			t.Errorf("%s secret = %q, want octoba-nats", namespace, secret.Name)
-		}
 	}
 
 	if got := count(resources, "RoleBinding", "dispatcher"); got != 0 {
@@ -260,8 +255,8 @@ func TestRenderRepoResources(t *testing.T) {
 	if got := count(resources, "RoleBinding", "workflow"); got != 2 {
 		t.Errorf("workflow RoleBindings = %d, want 2", got)
 	}
-	if got := count(resources, "Secret", "octoba-nats"); got != 2 {
-		t.Errorf("octoba-nats Secrets = %d, want 2", got)
+	if got := count(resources, "Secret", "octoba-nats"); got != 0 {
+		t.Errorf("octoba-nats Secrets without source = %d, want 0", got)
 	}
 }
 
@@ -303,6 +298,52 @@ func TestRenderCopiesNATSSecretToEveryRepoNamespace(t *testing.T) {
 		t.Errorf("octoba-nats Secrets = %d, want 2 for two unique namespaces", got)
 	}
 	assertChartLabels(t, resources)
+}
+
+func TestRenderCopiedNATSSecretIsOpaque(t *testing.T) {
+	values := baseValues("shop")
+	source := natsSecretObject(releaseNamespace, "nats", map[string]any{"username": "b2N0b2Jh"})
+	source.Object["type"] = "kubernetes.io/basic-auth"
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+		source,
+	)
+
+	resources, err := renderWithProvider(values, provider)
+	if err != nil {
+		t.Fatalf("render chart: %v", err)
+	}
+	if got := secret(t, resources, "shop", "octoba-nats").Type; got != corev1.SecretTypeOpaque {
+		t.Errorf("copied secret type = %q, want Opaque", got)
+	}
+}
+
+func TestRenderSkipsNATSSecretCopiesWithoutSource(t *testing.T) {
+	resources := render(t, baseValues("shop"))
+	if got := count(resources, "Secret", "octoba-nats"); got != 0 {
+		t.Errorf("octoba-nats Secrets without source = %d, want 0", got)
+	}
+}
+
+func TestRenderRequiresNATSSecret(t *testing.T) {
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+	)
+
+	_, err := renderWithProvider(baseValues("shop"), provider)
+	if err == nil {
+		t.Fatal("render succeeded with a missing NATS secret")
+	}
+	if !strings.Contains(err.Error(), "nats.secret") {
+		t.Errorf("error = %v, want it to name nats.secret", err)
+	}
+	if !strings.Contains(err.Error(), "nats") {
+		t.Errorf("error = %v, want it to name the missing secret", err)
+	}
 }
 
 func TestRenderRefreshesNATSSecretCopies(t *testing.T) {
@@ -588,7 +629,10 @@ func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 		t.Error("certManager.enabled false created a Certificate")
 	}
 
-	values["certManager"] = map[string]any{"enabled": true}
+	values["certManager"] = map[string]any{
+		"enabled":   true,
+		"issuerRef": map[string]any{"name": "letsencrypt-prod"},
+	}
 	if _, err := renderError(values); err == nil || !strings.Contains(err.Error(), "cert-manager") {
 		t.Errorf("true without the cert-manager API: error = %v, want it to name cert-manager", err)
 	}
@@ -603,11 +647,34 @@ func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 	}
 }
 
+func TestCertificateRequiresDNSNames(t *testing.T) {
+	values := baseValues("shop")
+	values["webhooks"] = map[string]any{
+		"enabled": true,
+		"tls": map[string]any{
+			"secret":   "octoba-webhooks-tls",
+			"dnsNames": []any{},
+		},
+		"repos": []any{map[string]any{"uri": "github.com/zon/octoba", "secret": "octoba-webhooks"}},
+	}
+
+	if _, err := renderError(values, "cert-manager.io/v1"); err == nil || !strings.Contains(err.Error(), "webhooks.tls.dnsNames") {
+		t.Errorf("empty dnsNames with the cert-manager API: error = %v, want it to name webhooks.tls.dnsNames", err)
+	}
+
+	values["certManager"] = map[string]any{"enabled": false}
+	resources := render(t, values, "cert-manager.io/v1")
+	if hasKind(resources, "Certificate") {
+		t.Error("certManager.enabled false created a Certificate with empty dnsNames")
+	}
+}
+
 func TestRenderRejectsMissingValues(t *testing.T) {
 	tests := []struct {
-		name   string
-		mutate func(map[string]any)
-		want   string
+		name        string
+		mutate      func(map[string]any)
+		apiVersions []string
+		want        string
 	}{
 		{
 			name:   "missing URL",
@@ -684,6 +751,15 @@ func TestRenderRejectsMissingValues(t *testing.T) {
 				values["webhooks"].(map[string]any)["tls"].(map[string]any)["secret"] = ""
 			}),
 			want: "webhooks.tls.secret",
+		},
+		{
+			name: "missing certificate issuer name",
+			mutate: enableWebhooks(func(values map[string]any) {
+				values["certManager"].(map[string]any)["enabled"] = true
+				values["certManager"].(map[string]any)["issuerRef"].(map[string]any)["name"] = ""
+			}),
+			apiVersions: []string{"cert-manager.io/v1"},
+			want:        "certManager.issuerRef.name",
 		},
 		{
 			name: "missing webhook repo URI",
@@ -817,7 +893,7 @@ func TestRenderRejectsMissingValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			values := baseValues("shop")
 			tt.mutate(values)
-			_, err := renderError(values)
+			_, err := renderError(values, tt.apiVersions...)
 			if err == nil {
 				t.Fatal("expected an error")
 			}

@@ -61,15 +61,28 @@ func TestLoadRepoErrorsRedactCredentials(t *testing.T) {
 			secrets: []string{"x-access-token", "ghs_secret"},
 		},
 		{
-			name: "invalid dir",
-			repos: `  - uri: "https://x-access-token:ghs_secret@github.com/zon/octoba?token=ghs_query"
-    dir: ".."`,
-			field:   "repos[0].dir",
-			want:    []string{"https://github.com/zon/octoba", "is not a path segment"},
-			secrets: []string{"x-access-token", "ghs_secret", "ghs_query"},
+			name:    "https userinfo",
+			repos:   `  - uri: "https://x-access-token:ghs_secret@github.com/zon/octoba"`,
+			field:   "repos[0].uri",
+			want:    []string{"invalid uri", "https://github.com/zon/octoba", "userinfo"},
+			secrets: []string{"x-access-token", "ghs_secret"},
 		},
 		{
-			name: "scp-like userinfo in dir error",
+			name:    "https query",
+			repos:   `  - uri: "https://github.com/zon/octoba?token=ghs_query"`,
+			field:   "repos[0].uri",
+			want:    []string{"invalid uri", "https://github.com/zon/octoba", "query"},
+			secrets: []string{"ghs_query"},
+		},
+		{
+			name:    "https fragment",
+			repos:   `  - uri: "https://github.com/zon/octoba#ghs_fragment"`,
+			field:   "repos[0].uri",
+			want:    []string{"invalid uri", "https://github.com/zon/octoba", "fragment"},
+			secrets: []string{"ghs_fragment"},
+		},
+		{
+			name: "invalid dir",
 			repos: `  - uri: "ghs_secret@github.com:zon/octoba"
     dir: ".."`,
 			field:   "repos[0].dir",
@@ -78,23 +91,23 @@ func TestLoadRepoErrorsRedactCredentials(t *testing.T) {
 		},
 		{
 			name: "duplicate dir",
-			repos: `  - uri: "https://x-access-token:ghs_secret@github.com/zon/octoba?token=ghs_query"
+			repos: `  - uri: "ghs_secret@github.com:zon/octoba"
     dir: service
-  - uri: "https://other-token:ghs_other@gitlab.com/group/project?token=ghs_query2"
+  - uri: "ghs_other@gitlab.com:group/project"
     dir: service`,
 			field:   "repos[1].dir",
-			want:    []string{"https://github.com/zon/octoba", "https://gitlab.com/group/project", "service"},
-			secrets: []string{"x-access-token", "ghs_secret", "ghs_query", "other-token", "ghs_other", "ghs_query2"},
+			want:    []string{"github.com:zon/octoba", "gitlab.com:group/project", "service"},
+			secrets: []string{"ghs_secret", "ghs_other"},
 		},
 		{
 			name: "several working dirs",
-			repos: `  - uri: "https://x-access-token:ghs_secret@github.com/zon/octoba"
+			repos: `  - uri: "ghs_secret@github.com:zon/octoba"
     workingDir: true
-  - uri: "https://other-token:ghs_other@gitlab.com/group/project"
+  - uri: "ghs_other@gitlab.com:group/project"
     workingDir: true`,
 			field:   "repos[1].workingDir",
-			want:    []string{"https://github.com/zon/octoba", "https://gitlab.com/group/project", "workingDir"},
-			secrets: []string{"x-access-token", "ghs_secret", "other-token", "ghs_other"},
+			want:    []string{"github.com:zon/octoba", "gitlab.com:group/project", "workingDir"},
+			secrets: []string{"ghs_secret", "ghs_other"},
 		},
 	}
 

@@ -59,9 +59,9 @@ The chart SHALL install the shared resources described in [Cluster Config](clust
 
 ### Requirement: Version
 
-A prod release SHALL be a Git tag `v<major>.<minor>.<patch>`. A dev release SHALL be a Git tag `v<major>.<minor>.<patch>-d<run>`, where `<run>` is the run number. The image tag SHALL be the version without `v`. A prod release SHALL publish the version tag and `latest`. A dev release SHALL publish the version tag and `dev`, and its GitHub release SHALL be a prerelease.
+A prod release SHALL be a Git tag `v<major>.<minor>.<patch>`. A dev release SHALL be a Git tag `v<major>.<minor>.<patch>-d<d>`, where `<d>` is one more than the newest dev tag's number. The image tag SHALL be the version without `v`. A prod release SHALL publish the version tag and `latest`. A dev release SHALL publish the version tag and `dev`, and its GitHub release SHALL be a prerelease.
 
-Every release SHALL apply `bump` to the newest prod tag in the repository. See [Bump](#requirement-bump). A dev release SHALL append `-d<run>`. Every dev push SHALL use a new run number. Each dev release SHALL create its own tag. Dev tags SHALL NOT move.
+Every release SHALL apply `bump` to the newest prod tag in the repository. See [Bump](#requirement-bump). A dev release SHALL append `-d<d>`. Each dev release SHALL create its own tag. Dev tags SHALL NOT move.
 
 Dev tags SHALL NOT set the base version. A prod release SHALL NOT reuse a dev version.
 
@@ -104,7 +104,7 @@ Given the newest prod tag is `v<major>.<minor>.<patch>`:
 
 With no prod tag, the base SHALL be `v0.0.0`.
 
-A dev release SHALL append `-d<run>` to the result. The run number SHALL make every dev version unique.
+A dev release SHALL append `-d<d>` to the result. The dev number SHALL be one more than the newest dev tag's number, or 1 when no dev tag exists. It SHALL make every dev version unique.
 
 #### Scenario: Patch bump
 - GIVEN the newest prod tag is `v1.2.3` and `bump` is `patch`
@@ -122,20 +122,20 @@ A dev release SHALL append `-d<run>` to the result. The run number SHALL make ev
 - THEN the prod version is `v2.0.0`
 
 #### Scenario: No prod tag
-- GIVEN no prod tag and `bump` is `minor`
+- GIVEN no prod tag, no dev tag, and `bump` is `minor`
 - WHEN the pipeline computes the version
 - THEN the prod version is `v0.1.0`
-- AND the dev version is `v0.1.0-d<run>`
+- AND the dev version is `v0.1.0-d1`
 
-#### Scenario: Dev run number
-- GIVEN the newest prod tag is `v1.2.3`, `bump` is `patch`, and the run number is 42
+#### Scenario: Dev version increments the newest dev tag
+- GIVEN the newest prod tag is `v1.2.3`, `bump` is `patch`, and the newest dev tag is `v1.2.4-d42`
 - WHEN the pipeline computes the dev version
-- THEN the dev release version is `v1.2.4-d42`
+- THEN the dev release version is `v1.2.4-d43`
 
-#### Scenario: Dev pushes share the base
-- GIVEN the newest prod tag is `v1.2.3` and `bump` is `minor`
-- WHEN dev runs 42 and 43 publish
-- THEN the dev release versions are `v1.3.0-d42` and `v1.3.0-d43`
+#### Scenario: Dev builds share the base
+- GIVEN the newest prod tag is `v1.2.3`, `bump` is `minor`, and the newest dev tag is `v1.3.0-d42`
+- WHEN the next dev build publishes
+- THEN the dev release version is `v1.3.0-d43`
 
 #### Scenario: Dev tags do not set the base
 - GIVEN the newest prod tag is `v1.2.3` and a dev tag is `v9.9.9-d7`, and `bump` is `patch`
@@ -146,12 +146,12 @@ A dev release SHALL append `-d<run>` to the result. The run number SHALL make ev
 - GIVEN the newest prod tag is `v1.2.3` and `dev` already holds a minor change with `bump` set to `minor`
 - WHEN a pull request with a patch change updates `bump`
 - THEN `bump` stays `minor`
-- AND the next dev release is `v1.3.0-d<run>`
+- AND the next dev release is `v1.3.0-d<d>`
 
 #### Scenario: No bump on dev
 - GIVEN `bump` is `none`
-- WHEN a push to `dev` completes the pipeline
-- THEN it does not push an image or create a release
+- WHEN the hourly dev build runs
+- THEN it does not build an image, push an image, or create a release
 
 #### Scenario: No bump on main
 - GIVEN `bump` is `none`
@@ -179,10 +179,10 @@ The repository SHALL protect prod tags with a tag ruleset. The ruleset SHALL inc
 
 ### Requirement: Release Pipeline
 
-The repository SHALL have a `dev` branch and a `main` branch. A push to `dev` SHALL publish a dev release. A push to `main` SHALL publish a prod release. The pipeline SHALL:
+The repository SHALL have a `dev` branch and a `main` branch. An hourly schedule SHALL publish a dev release for the `dev` tip when it has no dev tag. A push to `main` SHALL publish a prod release. The pipeline SHALL:
 
 * Apply `bump` to the newest prod tag
-* On `dev`, append `-d<run>` with the run number
+* On `dev`, append `-d<d>` with one more than the newest dev tag's number
 * On `main`, use the bumped version
 * Build the image for linux/amd64
 * Run the kind suite against the built image
@@ -193,24 +193,24 @@ The repository SHALL have a `dev` branch and a `main` branch. A push to `dev` SH
 
 The release SHALL name the published image and chart. The pipeline SHALL authenticate to GHCR with the repository `GITHUB_TOKEN` and pin every action by commit SHA. The nightly schedule SHALL run the kind suite and publish nothing. See [Testing](../docs/testing.md).
 
-#### Scenario: Dev push publishes a dev release
-- GIVEN a push to `dev` with `bump` set to `minor`, the newest prod tag set to `v1.2.3`, and run number 42, that passes the kind suite and the scan
-- WHEN the pipeline completes
+#### Scenario: Dev build publishes a dev release
+- GIVEN a `dev` tip with no dev tag, `bump` set to `minor`, the newest prod tag set to `v1.2.3`, and the newest dev tag `v1.3.0-d41`, that passes the kind suite and the scan
+- WHEN the hourly pipeline completes
 - THEN GHCR holds the `1.3.0-d42` and `dev` tags
 - AND GHCR holds chart `1.3.0-d42`
 - AND a prerelease `v1.3.0-d42` names the published image
 
-#### Scenario: Each dev push publishes a new version
-- GIVEN a dev release `v1.3.0-d42`
-- WHEN a later push to `dev` runs with run number 43
+#### Scenario: Each dev build publishes a new version
+- GIVEN a dev release `v1.3.0-d42` and a new commit on `dev`
+- WHEN the hourly pipeline runs
 - THEN GHCR holds the `1.3.0-d43` and `dev` tags
 - AND a prerelease `v1.3.0-d43` names the published image
 - AND `v1.3.0-d42` keeps its commit
 
-#### Scenario: Dev rerun publishes nothing
-- GIVEN the pushed `dev` commit already has a dev tag
-- WHEN the pipeline runs again
-- THEN it does not push an image or create a release
+#### Scenario: Dev tip with a dev tag publishes nothing
+- GIVEN the `dev` tip already has a dev tag
+- WHEN the hourly pipeline runs
+- THEN it does not build an image, push an image, or create a release
 
 #### Scenario: Main push publishes a prod release
 - GIVEN a push to `main` with `bump` set to `minor` and the newest prod tag set to `v1.2.3`, that passes the kind suite and the scan

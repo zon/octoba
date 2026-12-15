@@ -1,25 +1,27 @@
-name: Release
+name: Release Pipeline
 
 on:
-  push:
-    branches:
-      - main
-      - dev
-  schedule:
-    - cron: "0 0 * * *"
+  workflow_call:
+    inputs:
+      mode:
+        description: "Release mode: dev, prod, or nightly"
+        required: true
+        type: string
+      branch:
+        description: Branch to build
+        required: true
+        type: string
 
 permissions:
-  contents: write
-  packages: write
-
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  contents: read
 
 jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
+      build: ${{ steps.version.outputs.build }}
+      branch: ${{ steps.version.outputs.branch }}
+      sha: ${{ steps.version.outputs.sha }}
       publish: ${{ steps.version.outputs.publish }}
       prerelease: ${{ steps.version.outputs.prerelease }}
       image-tag: ${{ steps.version.outputs.image-tag }}
@@ -29,17 +31,22 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.branch }}
           fetch-depth: 0
           fetch-tags: true
       - name: Compute version
         id: version
         env:
-          EVENT: ${{ github.event_name }}
-          BRANCH: ${{ github.ref_name }}
-          RUN_NUMBER: ${{ github.run_number }}
+          MODE: ${{ inputs.mode }}
+          BRANCH: ${{ inputs.branch }}
         run: |
-          if [[ "$EVENT" == "schedule" ]]; then
+          branch="$BRANCH"
+          sha="$(git rev-parse HEAD)"
+          if [[ "$MODE" == "nightly" ]]; then
             {
+              echo "build=true"
+              echo "branch=$branch"
+              echo "sha=$sha"
               echo "publish=false"
               echo "prerelease=false"
               echo "image-tag=nightly"
@@ -61,20 +68,43 @@ jobs:
 
           publish_nothing() {
             {
+              echo "build=true"
+              echo "branch=$branch"
+              echo "sha=$sha"
               echo "publish=false"
               echo "prerelease=false"
-              echo "image-tag=$BRANCH"
-              echo "channel-tag=$BRANCH"
-              echo "version=$BRANCH"
+              echo "image-tag=$branch"
+              echo "channel-tag=$branch"
+              echo "version=$branch"
+            } >> "$GITHUB_OUTPUT"
+          }
+
+          skip_build() {
+            {
+              echo "build=false"
+              echo "branch=$branch"
+              echo "sha=$sha"
+              echo "publish=false"
             } >> "$GITHUB_OUTPUT"
           }
 
           if [[ "$bump" == "none" ]]; then
-            publish_nothing
+            if [[ "$branch" == "dev" ]]; then
+              skip_build
+            else
+              publish_nothing
+            fi
             exit 0
           fi
 
-          # `bump` sets the upcoming prod release. Every push applies it to the
+          # A commit that already has a dev release publishes nothing, so an
+          # hourly build does not publish the same commit twice.
+          if [[ "$branch" == "dev" ]] && git tag --points-at HEAD | grep -qE "$dev"; then
+            skip_build
+            exit 0
+          fi
+
+          # `bump` sets the upcoming prod release. Every build applies it to the
           # newest prod tag in the repository. Dev tags never set the base.
           tag="$(git tag --list | grep -E "$prod" | sort -V | tail -n 1 || true)"
           base="${tag:-v0.0.0}"
@@ -86,12 +116,15 @@ jobs:
           esac
           version="v$major.$minor.$patch"
 
-          if [[ "$BRANCH" == "main" ]]; then
+          if [[ "$branch" == "main" ]]; then
             if git rev-parse -q --verify "refs/tags/$version" > /dev/null; then
               echo "::error::Prod release $version already exists"
               exit 1
             fi
             {
+              echo "build=true"
+              echo "branch=$branch"
+              echo "sha=$sha"
               echo "publish=true"
               echo "prerelease=false"
               echo "image-tag=${version#v}"
@@ -101,17 +134,15 @@ jobs:
             exit 0
           fi
 
-          # A commit that already has a dev release publishes nothing, so a
-          # rerun does not publish the same commit twice.
-          if git tag --points-at HEAD | grep -qE "$dev"; then
-            publish_nothing
-            exit 0
-          fi
-
-          # The run number keeps dev versions unique while the base stays on the
-          # upcoming prod version.
-          version="$version-d$RUN_NUMBER"
+          # The next dev number is one more than the newest dev tag, so skipped
+          # hourly builds leave no gaps.
+          latest="$(git tag --list | grep -E "$dev" | sed -E 's/.*-d([0-9]+)$/\1/' | sort -n | tail -n 1 || true)"
+          next=$((${latest:-0} + 1))
+          version="$version-d$next"
           {
+            echo "build=true"
+            echo "branch=$branch"
+            echo "sha=$sha"
             echo "publish=true"
             echo "prerelease=true"
             echo "image-tag=${version#v}"
@@ -121,10 +152,16 @@ jobs:
 
   release:
     needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.branch }}
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -232,7 +269,7 @@ jobs:
           CHART: ghcr.io/zon/charts/octoba:${{ needs.version.outputs.image-tag }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
-          SHA: ${{ github.sha }}
+          SHA: ${{ needs.version.outputs.sha }}
         run: |
           args=()
           if [[ "$PRERELEASE" == "true" ]]; then

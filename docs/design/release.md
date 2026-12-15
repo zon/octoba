@@ -30,14 +30,14 @@ The release publishes the `octoba` Helm chart as an OCI artifact at `ghcr.io/zon
 
 ## Branches
 
-* `dev` — integration branch. A push publishes a dev release.
+* `dev` — integration branch. An hourly build publishes a dev release when the tip has no dev tag.
 * `main` — production branch. A push publishes a prod release.
 
 ## Version
 
 A prod release is a Git tag `v<major>.<minor>.<patch>`. The image tag is the version without the `v`. The release publishes the version tag and `latest`.
 
-A dev release is a Git tag `v<major>.<minor>.<patch>-d<run>`, where `<run>` is the GitHub Actions run number. The release publishes the version tag and `dev`, and a prerelease on GitHub. Each dev release creates its own tag and moves the `dev` image tag.
+A dev release is a Git tag `v<major>.<minor>.<patch>-d<d>`, where `<d>` is one more than the newest dev tag's number. The release publishes the version tag and `dev`, and a prerelease on GitHub. Each dev release creates its own tag and moves the `dev` image tag.
 
 The pipeline finds the newest prod tag in the repository. Dev tags never set the base.
 
@@ -58,7 +58,7 @@ With no prod tag, the base is `v0.0.0`.
 
 ### Dev Release
 
-A dev release applies `bump` to the newest prod tag, then appends `-d<run>` with the run number. Every dev push gets a new run number, so dev versions advance while the base stays the same. A commit that already has a dev tag publishes nothing.
+A dev build runs every hour. It skips when the `dev` tip already has a dev tag. Otherwise it applies `bump` to the newest prod tag, then appends `-d<d>`, one more than the newest dev tag's number. A commit that already has a dev tag publishes nothing.
 
 ### Prod Release
 
@@ -76,7 +76,7 @@ The ruleset lives in GitHub repository settings. Nothing in the repository confi
 
 ## Pipeline
 
-A push to `dev` or `main` runs the workflow:
+The prod release workflow runs on a push to `main`. The dev release workflow runs hourly on `dev`. Both run:
 
 * Compute the release version. See [Version](#version)
 * Build the image for linux/amd64

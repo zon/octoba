@@ -58,9 +58,11 @@ func publishOutputMessage(
 	return nil
 }
 
+const outputMessageKind = "output"
+
 func outputMessageID(source Source, args Args, subject string) string {
 	if args.Run != "" {
-		return messageID(args.Run, args.Namespace, args.Name, subject)
+		return messageID(outputMessageKind, args.Run, args.Namespace, args.Name, subject)
 	}
 
 	stream := source.Stream
@@ -77,6 +79,7 @@ func outputMessageID(source Source, args Args, subject string) string {
 	}
 
 	return messageID(
+		outputMessageKind,
 		stream,
 		epoch,
 		strconv.FormatUint(sequence, 10),

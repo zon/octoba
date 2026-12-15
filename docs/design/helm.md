@@ -89,6 +89,8 @@ The source Secret keeps its name, default `nats`, in the Octoba namespace. The c
 
 The chart refreshes the copy on install and upgrade. Run `helm upgrade` after rotating the source Secret.
 
+When the chart cannot read the source Secret, it omits the `octoba-nats` Secrets instead of rendering empty data. This keeps a render without a cluster client, such as `helm template`, from overwriting existing copies. In a cluster, a missing source Secret fails the render.
+
 The WorkflowTemplate mounts `octoba-nats`. See [Argo Workflows](argo.md#workflows).
 
 ## Webhooks

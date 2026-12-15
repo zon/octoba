@@ -50,6 +50,20 @@ func TestStreamSubjects(t *testing.T) {
 			want: []string{"github.zon/octoba.>"},
 		},
 		{
+			name: "dotted path with event",
+			config: &Config{Repos: []Repo{
+				{URI: "github.com/zon/v1.0", Events: []string{"push"}},
+			}},
+			want: []string{"github.zon/v1%2E0.push"},
+		},
+		{
+			name: "dotted path with wildcard",
+			config: &Config{Repos: []Repo{
+				{URI: "github.com/zon/v1.0"},
+			}},
+			want: []string{"github.zon/v1%2E0.>"},
+		},
+		{
 			name: "duplicate subjects across repos",
 			config: &Config{Repos: []Repo{
 				{URI: "github.com/zon/octoba", Events: []string{"push"}},

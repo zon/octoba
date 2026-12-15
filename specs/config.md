@@ -152,7 +152,7 @@ The top-level `publishImage` MUST use the same forms. It SHALL set the image for
 
 A config MAY set `repos` as a list. Every trigger and schedule in the file MUST use the same list. An entry MAY be a string or an object. A string MUST be short form for `{uri: <string>}`.
 
-Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git@<host>:<path>` value MUST use SSH. An `ssh://` value MUST use SSH. An `https://` value MUST use HTTPS. Octoba MUST reject `http://` and any other scheme. See [Git Auth](../docs/design/git-auth.md#transport).
+Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git@<host>:<path>` value MUST use SSH. An `ssh://` value MUST use SSH. An `https://` value MUST use HTTPS. Octoba MUST reject `http://` and any other scheme. It MUST reject userinfo, a query string, or a fragment. See [Git Auth](../docs/design/git-auth.md#transport).
 
 Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config MUST NOT use the same `dir`.
 

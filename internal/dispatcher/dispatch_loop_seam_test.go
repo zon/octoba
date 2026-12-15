@@ -180,6 +180,96 @@ workflows:
 	waitFor(t, func() bool { return stream.startCount() == 2 })
 }
 
+func TestReconcileSkipsDispatchRestartWhenEpochLookupFails(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders:
+    patterns:
+      orders.created: 1
+`)
+	consumer := ConsumerNameMust(t, configMap)
+
+	tests := []struct {
+		name       string
+		infoErr    error
+		returnsNil bool
+	}{
+		{name: "stream info error", infoErr: errors.New("nats unavailable")},
+		{name: "missing stream info", returnsNil: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			kubernetes := newFakeKubernetes([]*corev1.ConfigMap{configMap})
+			stream := &epochLookupStream{
+				fakeJetStream: newFakeJetStream("octoba"),
+				subscriptions: newBlockingStream(),
+			}
+			reconciler := &Reconciler{
+				Kubernetes: kubernetes,
+				Stream:     stream,
+				Workflows:  newFakeWorkflowCreator(),
+				Namespace:  "octoba",
+				StreamName: "octoba",
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			defer reconciler.stopDispatch()
+
+			if _, err := reconciler.reconcileWithDispatch(ctx, true); err != nil {
+				t.Fatalf("initial reconcileWithDispatch() error = %v", err)
+			}
+			loopCtx := stream.subscriptions.waitContext(t, consumer)
+
+			stream.setStreamInfo(test.infoErr, test.returnsNil)
+			if _, err := reconciler.reconcileWithDispatch(ctx, true); err != nil {
+				t.Fatalf("reconcileWithDispatch() error = %v", err)
+			}
+
+			if err := loopCtx.Err(); err != nil {
+				t.Fatalf("dispatch loop context error = %v, want nil", err)
+			}
+			if got := stream.subscriptions.startCount(consumer); got != 1 {
+				t.Fatalf("dispatch starts = %d, want 1", got)
+			}
+		})
+	}
+}
+
+type epochLookupStream struct {
+	*fakeJetStream
+	subscriptions *blockingStream
+
+	mu         sync.Mutex
+	infoErr    error
+	returnsNil bool
+}
+
+func (s *epochLookupStream) StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error) {
+	s.mu.Lock()
+	infoErr := s.infoErr
+	returnsNil := s.returnsNil
+	s.mu.Unlock()
+	if infoErr != nil {
+		return nil, infoErr
+	}
+	if returnsNil {
+		return nil, nil
+	}
+	return s.fakeJetStream.StreamInfo(name, options...)
+}
+
+func (s *epochLookupStream) setStreamInfo(err error, returnsNil bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.infoErr = err
+	s.returnsNil = returnsNil
+}
+
+func (s *epochLookupStream) PullSubscribe(subject, consumer string, options ...nats.SubOpt) (PullSubscription, error) {
+	return s.subscriptions.PullSubscribe(subject, consumer, options...)
+}
+
 type blockingStream struct {
 	JetStream
 	mu       sync.Mutex

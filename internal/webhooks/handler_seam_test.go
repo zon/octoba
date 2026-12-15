@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -100,15 +101,50 @@ func TestHandlerAcceptsBodyAtPayloadLimit(t *testing.T) {
 	}
 }
 
+func TestHandlerRejectsOversizedBodyWithNonPositiveLimit(t *testing.T) {
+	body := strings.Repeat("a", int(defaultPayloadLimit)+1)
+	tests := []struct {
+		name          string
+		payloadLimit  int64
+		contentLength int64
+	}{
+		{name: "zero limit with known length", payloadLimit: 0, contentLength: int64(len(body))},
+		{name: "zero limit with unknown length", payloadLimit: 0, contentLength: -1},
+		{name: "negative limit with known length", payloadLimit: -1, contentLength: int64(len(body))},
+		{name: "negative limit with unknown length", payloadLimit: -1, contentLength: -1},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			handler := NewHandler(testSnapshot(), publisher, tt.payloadLimit)
+			request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+			request.ContentLength = tt.contentLength
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if response.Code != http.StatusRequestEntityTooLarge {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusRequestEntityTooLarge)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+		})
+	}
+}
+
 func TestHandlerMatchesNormalizedRepo(t *testing.T) {
 	tests := []struct {
-		name    string
-		htmlURL string
+		name        string
+		htmlURL     string
+		wantSubject string
 	}{
-		{name: "scheme", htmlURL: "https://github.com/zon/octoba"},
-		{name: "mixed case", htmlURL: "HTTPS://GitHub.com/Zon/Octoba"},
-		{name: "trailing slash and git suffix", htmlURL: "https://github.com/zon/octoba.git/"},
-		{name: "nested path", htmlURL: "https://gitlab.com/group/subgroup/project.git"},
+		{name: "scheme", htmlURL: "https://github.com/zon/octoba", wantSubject: "github.zon/octoba.push"},
+		{name: "mixed case", htmlURL: "HTTPS://GitHub.com/Zon/Octoba", wantSubject: "github.zon/octoba.push"},
+		{name: "trailing slash and git suffix", htmlURL: "https://github.com/zon/octoba.git/", wantSubject: "github.zon/octoba.push"},
+		{name: "nested path", htmlURL: "https://gitlab.com/group/subgroup/project.git", wantSubject: "github.group/subgroup/project.push"},
+		{name: "dotted path", htmlURL: "https://github.com/zon/v1.0", wantSubject: "github.zon/v1%2E0.push"},
 	}
 
 	for _, tt := range tests {
@@ -129,12 +165,8 @@ func TestHandlerMatchesNormalizedRepo(t *testing.T) {
 			if string(message.Data) != body {
 				t.Errorf("published data = %q, want %q", message.Data, body)
 			}
-			wantSubject := "github.zon/octoba.push"
-			if strings.Contains(tt.htmlURL, "gitlab") {
-				wantSubject = "github.group/subgroup/project.push"
-			}
-			if message.Subject != wantSubject {
-				t.Errorf("subject = %q, want %q", message.Subject, wantSubject)
+			if message.Subject != tt.wantSubject {
+				t.Errorf("subject = %q, want %q", message.Subject, tt.wantSubject)
 			}
 		})
 	}
@@ -154,45 +186,103 @@ func TestHandlerIgnoresUnknownRepo(t *testing.T) {
 	}
 }
 
-func TestHandlerIgnoresBodyWithoutRepository(t *testing.T) {
+func TestHandlerRejectsInvalidJSON(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
 	}{
-		{name: "empty object", body: `{}`},
-		{name: "empty repository", body: `{"repository":{}}`},
-		{name: "null repository", body: `{"repository":null}`},
+		{name: "truncated", body: `{"repository":`},
 		{name: "empty body", body: ``},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			publisher := &fakeHandlerPublisher{}
+			logs := &handlerLogRecorder{}
 			handler := newTestHandler(publisher)
+			handler.Logger = log.New(logs, "", 0)
 
 			response := serve(handler, http.MethodPost, tt.body, "push")
 
-			if response.Code != http.StatusAccepted {
-				t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+			if response.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusBadRequest)
 			}
 			if publisher.publishes != 0 {
 				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+			if !strings.Contains(logs.String(), "parse payload") {
+				t.Errorf("logs = %q, want a parse failure", logs.String())
 			}
 		})
 	}
 }
 
-func TestHandlerIgnoresInvalidJSON(t *testing.T) {
-	publisher := &fakeHandlerPublisher{}
-	handler := newTestHandler(publisher)
-
-	response := serve(handler, http.MethodPost, `{"repository":`, "push")
-
-	if response.Code != http.StatusAccepted {
-		t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+func TestHandlerRejectsInvalidRepositoryURI(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+	}{
+		{name: "missing repository", body: `{}`},
+		{name: "empty repository", body: `{"repository":{}}`},
+		{name: "null repository", body: `{"repository":null}`},
+		{name: "missing path", body: `{"repository":{"html_url":"https://github.com"}}`},
 	}
-	if publisher.publishes != 0 {
-		t.Errorf("publish calls = %d, want none", publisher.publishes)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			logs := &handlerLogRecorder{}
+			handler := newTestHandler(publisher)
+			handler.Logger = log.New(logs, "", 0)
+
+			response := serve(handler, http.MethodPost, tt.body, "push")
+
+			if response.Code != http.StatusBadRequest {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusBadRequest)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+			if !strings.Contains(logs.String(), "normalize repository URI") {
+				t.Errorf("logs = %q, want a normalize failure", logs.String())
+			}
+		})
+	}
+}
+
+func TestHandlerReturnsInternalServerErrorWhenBodyReadFails(t *testing.T) {
+	tests := []struct {
+		name         string
+		payloadLimit int64
+	}{
+		{name: "default limit", payloadLimit: 0},
+		{name: "negative limit", payloadLimit: -1},
+		{name: "with limit", payloadLimit: 1024},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakeHandlerPublisher{}
+			logs := &handlerLogRecorder{}
+			handler := NewHandler(testSnapshot(), publisher, tt.payloadLimit)
+			handler.Logger = log.New(logs, "", 0)
+			request := httptest.NewRequest(http.MethodPost, "/", failingBodyReader{})
+			request.Header.Set("X-GitHub-Event", "push")
+			request.Header.Set("X-Hub-Signature-256", sign(testSecret, ""))
+			response := httptest.NewRecorder()
+
+			handler.ServeHTTP(response, request)
+
+			if response.Code != http.StatusInternalServerError {
+				t.Errorf("status = %d, want %d", response.Code, http.StatusInternalServerError)
+			}
+			if publisher.publishes != 0 {
+				t.Errorf("publish calls = %d, want none", publisher.publishes)
+			}
+			if !strings.Contains(logs.String(), "read webhook body") {
+				t.Errorf("logs = %q, want a read failure", logs.String())
+			}
+		})
 	}
 }
 
@@ -848,6 +938,7 @@ func testSnapshot() *Snapshot {
 		Config: &Config{
 			Repos: []Repo{
 				{URI: "github.com/zon/octoba", Events: []string{"push"}, Secret: "octoba"},
+				{URI: "github.com/zon/v1.0", Events: []string{"push"}, Secret: "octoba"},
 				{URI: "gitlab.com/group/subgroup/project", Secret: "gitlab"},
 			},
 		},
@@ -898,6 +989,29 @@ func sign(secret, body string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(body))
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+type handlerLogRecorder struct {
+	mu      sync.Mutex
+	builder strings.Builder
+}
+
+func (r *handlerLogRecorder) Write(data []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.builder.Write(data)
+}
+
+func (r *handlerLogRecorder) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.builder.String()
+}
+
+type failingBodyReader struct{}
+
+func (failingBodyReader) Read([]byte) (int, error) {
+	return 0, errors.New("read failed")
 }
 
 type fakeHandlerPublisher struct {

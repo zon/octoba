@@ -18,7 +18,7 @@ The gateway terminates TLS on port 8443, and the Service exposes port 443. It re
 
 ## Subjects
 
-The subject for a repo and event is `github.<path>.<event>`. `<path>` is the repo `uri` without its host: the part after the first `/`, normalized as in [Request](#request). A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
+The subject for a repo and event is `github.<path>.<event>`. `<path>` is the repo `uri` without its host: the part after the first `/`, normalized as in [Request](#request), with `/` kept and other characters that need it percent-encoded so it stays one subject token. A `.` becomes `%2E`, so `zon/v1.0` becomes `zon/v1%2E0`. A push event from the `zon/octoba` repo goes to the `github.zon/octoba.push` subject.
 
 The [controller](controller.md) watches the `webhooks` ConfigMap and adds each repo and event subject to the stream. When a repo `events` list is empty, it adds `github.<path>.>` so the stream accepts any event. Filters do not change the subjects. The chart does not add subjects.
 
@@ -26,9 +26,11 @@ The [controller](controller.md) watches the `webhooks` ConfigMap and adds each r
 
 The gateway accepts `POST` only. It returns 405 for another method.
 
-The gateway rejects a body larger than `limits.natsPayload` with a 413 response before it parses it.
+The gateway rejects a body larger than `limits.natsPayload` with a 413 response before it parses it. It returns 500 and logs the failure when reading the body fails otherwise.
 
-It matches the payload's `repository.html_url` against each repo `uri`. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. The match selects only the repo entry and its HMAC secret. It returns 202 for a request with no repository or no matching entry. It does not publish the request.
+It parses the body as JSON and reads `repository.html_url`. It returns 400 and logs the failure when the body is not JSON or the URL is invalid.
+
+It matches the payload's `repository.html_url` against each repo `uri`. It normalizes both by removing the scheme and trailing slash, removing `.git`, and lowercasing. The match selects only the repo entry and its HMAC secret. It returns 202 for a request with no matching entry. It does not publish the request.
 
 It verifies the `X-Hub-Signature-256` header with HMAC-SHA256 over the raw request body. It compares signatures in constant time. It reloads the repo secrets when the mounted files change. It returns 401 for a missing or invalid signature and does not publish the request.
 
