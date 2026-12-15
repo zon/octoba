@@ -45,12 +45,13 @@ type Message struct {
 
 // DispatchResult records how a message matched and resolved workflows.
 type DispatchResult struct {
-	Matched      []string
-	Created      []string
-	Resolved     []string
-	DeadLettered []string
-	Abandoned    []string
-	Acknowledged bool
+	Matched          []string
+	Created          []string
+	Resolved         []string
+	DeadLettered     []string
+	DeadLetterFailed []string
+	Abandoned        []string
+	Acknowledged     bool
 }
 
 // DispatchOptions bounds retries and supplies the dispatch dependencies.
@@ -106,11 +107,12 @@ func Dispatch(
 
 	names := matchingWorkflows(config, message.Subject, message.Sequence)
 	result := DispatchResult{
-		Matched:      names,
-		Created:      make([]string, 0, len(names)),
-		Resolved:     make([]string, 0, len(names)),
-		DeadLettered: make([]string, 0),
-		Abandoned:    make([]string, 0),
+		Matched:          names,
+		Created:          make([]string, 0, len(names)),
+		Resolved:         make([]string, 0, len(names)),
+		DeadLettered:     make([]string, 0),
+		DeadLetterFailed: make([]string, 0),
+		Abandoned:        make([]string, 0),
 	}
 	if len(names) == 0 {
 		result.Acknowledged = true
@@ -199,7 +201,7 @@ func resolveDispatchFailures(
 		}
 		if opts.DeadLetters == nil {
 			if deadlinePassed {
-				recordDeadLetterFailure(opts, name, &result)
+				terminalFailures = append(terminalFailures, recordDeadLetterFailure(opts, name, errors.New("publisher is nil"), &result))
 				continue
 			}
 			terminalFailures = append(terminalFailures, fmt.Errorf("publish dead letter for %q: publisher is nil", name))
@@ -217,7 +219,7 @@ func resolveDispatchFailures(
 		})
 		if err != nil {
 			if deadlinePassed {
-				recordDeadLetterFailure(opts, name, &result)
+				terminalFailures = append(terminalFailures, recordDeadLetterFailure(opts, name, err, &result))
 				continue
 			}
 			terminalFailures = append(terminalFailures, fmt.Errorf("publish dead letter for %q: %w", name, err))
@@ -227,15 +229,16 @@ func resolveDispatchFailures(
 		result.Resolved = append(result.Resolved, name)
 	}
 
-	result.Acknowledged = len(result.Resolved) == len(result.Matched)
+	result.Acknowledged = len(result.Resolved)+len(result.DeadLetterFailed) == len(result.Matched)
 	return result, errors.Join(terminalFailures...)
 }
 
-func recordDeadLetterFailure(opts DispatchOptions, workflow string, result *DispatchResult) {
+func recordDeadLetterFailure(opts DispatchOptions, workflow string, err error, result *DispatchResult) error {
 	if opts.Metrics != nil {
 		opts.Metrics.IncDeadLetterFailed(workflow)
 	}
-	result.Resolved = append(result.Resolved, workflow)
+	result.DeadLetterFailed = append(result.DeadLetterFailed, workflow)
+	return fmt.Errorf("publish dead letter for %q: %w", workflow, err)
 }
 
 func dispatchWorkflowExists(ctx context.Context, workflows WorkflowCreator, workflow Workflow) (bool, error) {
