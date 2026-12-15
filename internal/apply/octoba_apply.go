@@ -453,8 +453,8 @@ func waitForReady(ctx context.Context, runtime OctobaApplyRuntime, applied *Octo
 		interval = defaultApplyPoll
 	}
 
-	deadline := time.NewTimer(timeout)
-	defer deadline.Stop()
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -463,8 +463,14 @@ func waitForReady(ctx context.Context, runtime OctobaApplyRuntime, applied *Octo
 	generation := applied.Generation
 	var last *OctobaConfig
 	for {
-		current, err := runtime.Configs.Get(ctx, namespace, name)
+		current, err := runtime.Configs.Get(waitCtx, namespace, name)
 		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("wait for OctobaConfig %q in namespace %q: %w", name, namespace, ctx.Err())
+			}
+			if waitCtx.Err() != nil {
+				return readyTimeoutError(name, namespace, last)
+			}
 			return fmt.Errorf("get OctobaConfig %q in namespace %q: %w", name, namespace, err)
 		}
 		last = current
@@ -478,7 +484,7 @@ func waitForReady(ctx context.Context, runtime OctobaApplyRuntime, applied *Octo
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("wait for OctobaConfig %q in namespace %q: %w", name, namespace, ctx.Err())
-		case <-deadline.C:
+		case <-waitCtx.Done():
 			return readyTimeoutError(name, namespace, last)
 		case <-ticker.C:
 		}
@@ -505,7 +511,7 @@ func configFinal(cfg *OctobaConfig, generation int64) (OctobaCondition, bool) {
 	if !ok || condition.Status != "False" {
 		return OctobaCondition{}, false
 	}
-	if observed := cfg.Status.ObservedGeneration; observed != 0 && observed < generation {
+	if cfg.Status.ObservedGeneration < generation {
 		return OctobaCondition{}, false
 	}
 	if observed := condition.ObservedGeneration; observed != 0 && observed < generation {

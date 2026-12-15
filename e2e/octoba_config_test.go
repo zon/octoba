@@ -5,6 +5,7 @@ package e2e
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
 func TestOctobaConfigStatus(t *testing.T) {
@@ -107,6 +109,80 @@ func TestWaitForOctobaConfigReady(t *testing.T) {
 	if len(status.Conditions) != 1 || status.Conditions[0].Reason != "Reconciled" {
 		t.Errorf("waitForOctobaConfigReady() conditions = %+v, want Ready", status.Conditions)
 	}
+}
+
+func TestWaitForOctobaConfigClearsStaleDecodeError(t *testing.T) {
+	invalidStatus := renderedOctobaConfig(map[string]interface{}{
+		"resume": "not-a-number",
+	})
+
+	t.Run("status", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		current := renderedOctobaConfig(map[string]interface{}{
+			"consumer": "octoba-orders",
+		})
+		client, calls := staleDecodeErrorClient(invalidStatus, current, cancel)
+
+		_, err := waitForOctobaConfigStatus(ctx, client, "orders", "orders", time.Minute)
+		if err == nil {
+			t.Fatal("waitForOctobaConfigStatus() error = nil, want an error")
+		}
+		if calls() < 2 {
+			t.Fatalf("get calls = %d, want at least 2", calls())
+		}
+		if strings.Contains(err.Error(), "last decode error") {
+			t.Errorf("waitForOctobaConfigStatus() error = %v, want current status instead of stale decode error", err)
+		}
+		if !strings.Contains(err.Error(), `consumer "octoba-orders"`) {
+			t.Errorf("waitForOctobaConfigStatus() error = %v, want current status", err)
+		}
+	})
+
+	t.Run("ready", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		current := renderedOctobaConfig(map[string]interface{}{
+			"conditions": []interface{}{
+				map[string]interface{}{"type": "Ready", "status": "False", "reason": "Reconciling"},
+			},
+		})
+		client, calls := staleDecodeErrorClient(invalidStatus, current, cancel)
+
+		_, err := waitForOctobaConfigReady(ctx, client, "orders", "orders", time.Minute)
+		if err == nil {
+			t.Fatal("waitForOctobaConfigReady() error = nil, want an error")
+		}
+		if calls() < 2 {
+			t.Fatalf("get calls = %d, want at least 2", calls())
+		}
+		if strings.Contains(err.Error(), "last decode error") {
+			t.Errorf("waitForOctobaConfigReady() error = %v, want current conditions instead of stale decode error", err)
+		}
+		if !strings.Contains(err.Error(), "Reconciling") {
+			t.Errorf("waitForOctobaConfigReady() error = %v, want current conditions", err)
+		}
+	})
+}
+
+func staleDecodeErrorClient(
+	invalid, current *unstructured.Unstructured,
+	afterCurrent func(),
+) (*dynamicfake.FakeDynamicClient, func() int) {
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
+		runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{octobaConfigResource: "OctobaConfigList"},
+	)
+	calls := 0
+	client.PrependReactor("get", octobaConfigResource.Resource, func(ktesting.Action) (bool, runtime.Object, error) {
+		calls++
+		if calls == 1 {
+			return true, invalid, nil
+		}
+		afterCurrent()
+		return true, current, nil
+	})
+	return client, func() int { return calls }
 }
 
 func renderedOctobaConfig(status map[string]interface{}) *unstructured.Unstructured {

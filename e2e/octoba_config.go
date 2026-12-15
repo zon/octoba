@@ -42,6 +42,7 @@ func waitForOctobaConfigStatus(
 			last = err
 			return false, nil
 		}
+		last = nil
 		status = current
 		return status.Consumer != "" && status.Epoch != "" && status.Resume > 0 && len(status.Patterns) > 0, nil
 	})
@@ -92,6 +93,7 @@ func waitForOctobaConfigReady(
 			last = err
 			return false, nil
 		}
+		last = nil
 		status = current
 		for _, condition := range current.Conditions {
 			if condition.Type == "Ready" {
@@ -177,7 +179,7 @@ func touchOctobaConfig(t *testing.T, ctx context.Context, namespace, name string
 		if annotations == nil {
 			annotations = make(map[string]string)
 		}
-		annotations["octoba.io/replay"] = "trigger"
+		annotations["octoba.io/replay"] = time.Now().UTC().Format(time.RFC3339Nano)
 		config.SetAnnotations(annotations)
 		_, err = resource.Update(ctx, config, metav1.UpdateOptions{})
 		return err

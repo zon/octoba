@@ -173,6 +173,41 @@ triggers:
 	}
 }
 
+func TestApplyOctobaConfigCancelsGetAtTimeout(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+triggers:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{
+		client:   client,
+		blockGet: true,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	err := ApplyOctobaConfig(ctx, OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:       client,
+		Configs:      store,
+		Timeout:      10 * time.Millisecond,
+		PollInterval: time.Millisecond,
+	})
+	if err == nil {
+		t.Fatal("ApplyOctobaConfig() error = nil, want a timeout")
+	}
+	for _, part := range []string{"timed out", "before the controller wrote a Ready condition"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Errorf("error = %q, want it to contain %q", err, part)
+		}
+	}
+}
+
 func TestApplyOctobaConfigFailsOnFinalReadyReason(t *testing.T) {
 	reasons := []string{
 		"Invalid",
@@ -276,6 +311,44 @@ triggers:
 		applyGeneration: 2,
 		statuses: []*OctobaConfig{
 			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", "MissingSecret"),
+			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 2, "True", "Reconciled"),
+		},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: renderTestIdentity(),
+	}, OctobaApplyRuntime{
+		Client:       client,
+		Configs:      store,
+		Timeout:      time.Second,
+		PollInterval: time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+	if store.gets != 2 {
+		t.Errorf("Get calls = %d, want 2", store.gets)
+	}
+}
+
+func TestApplyOctobaConfigIgnoresFinalConditionWithZeroObservedGeneration(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+triggers:
+  orders.created:
+    command: [run]
+`)
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	stale := octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 1, "False", "MissingSecret")
+	stale.Status.ObservedGeneration = 0
+	stale.Status.Conditions[0].ObservedGeneration = 0
+	store := &octobaApplyRecordingStore{
+		client:          client,
+		applyGeneration: 2,
+		statuses: []*OctobaConfig{
+			stale,
 			octobaApplyReadyStatus(renderTestIdentity().Identifier, "orders", 2, "True", "Reconciled"),
 		},
 	}
@@ -534,6 +607,7 @@ type octobaApplyRecordingStore struct {
 	secretNamesAtApply []string
 	applyGeneration    int64
 	gets               int
+	blockGet           bool
 }
 
 func (s *octobaApplyRecordingStore) CheckInstalled(context.Context) error {
@@ -562,9 +636,13 @@ func (s *octobaApplyRecordingStore) Apply(ctx context.Context, cfg *OctobaConfig
 	return applied, nil
 }
 
-func (s *octobaApplyRecordingStore) Get(_ context.Context, namespace, name string) (*OctobaConfig, error) {
+func (s *octobaApplyRecordingStore) Get(ctx context.Context, namespace, name string) (*OctobaConfig, error) {
 	s.events = append(s.events, "get")
 	s.gets++
+	if s.blockGet {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if len(s.statuses) > 0 {
 		status := s.statuses[0]
 		if len(s.statuses) > 1 {
