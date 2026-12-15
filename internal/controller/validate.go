@@ -24,6 +24,7 @@ import (
 const (
 	ReasonReconciled          = "Reconciled"
 	ReasonInvalid             = "Invalid"
+	ReasonError               = "Error"
 	ReasonMissingSecret       = "MissingSecret"
 	ReasonStreamEpochChanged  = "StreamEpochChanged"
 	ReasonNameConflict        = "NameConflict"
@@ -84,7 +85,7 @@ func readyError(err error) (string, string) {
 	if errors.As(err, &conflict) {
 		return ReasonNameConflict, conflict.Error()
 	}
-	return ReasonInvalid, err.Error()
+	return ReasonError, err.Error()
 }
 
 // SecretReader reads Secrets for the controller's validation.

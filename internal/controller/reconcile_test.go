@@ -324,7 +324,7 @@ func TestReconcileReportsCronWorkflowNameConflict(t *testing.T) {
 	}
 }
 
-func TestReconcileReportsInvalidWhenCronWorkflowWriteFails(t *testing.T) {
+func TestReconcileReportsErrorWhenCronWorkflowWriteFails(t *testing.T) {
 	writeErr := errors.New("CronWorkflow write failed")
 	tests := []struct {
 		name    string
@@ -376,7 +376,7 @@ func TestReconcileReportsInvalidWhenCronWorkflowWriteFails(t *testing.T) {
 			if err == nil {
 				t.Fatal("Reconcile() error = nil, want the CronWorkflow write failure")
 			}
-			assertReady(t, status.last, "False", ReasonInvalid)
+			assertReady(t, status.last, "False", ReasonError)
 			assertMessage(t, status.last, writeErr.Error())
 		})
 	}

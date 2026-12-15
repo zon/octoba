@@ -321,6 +321,57 @@ func TestReconcileAcceptsWorkflowNamesAtTheLimit(t *testing.T) {
 	}
 }
 
+func TestReconcileReportsErrorForTransientFailure(t *testing.T) {
+	apiErr := errors.New("api timeout")
+	tests := []struct {
+		name     string
+		config   func() *apply.OctobaConfig
+		prepare  func(*Reconciler)
+		contains string
+	}{
+		{
+			name:   "Secret read failure",
+			config: testConfig,
+			prepare: func(reconciler *Reconciler) {
+				reconciler.Secrets = &memorySecretReader{err: apiErr}
+			},
+			contains: apiErr.Error(),
+		},
+		{
+			name:   "CRD check failure",
+			config: func() *apply.OctobaConfig { return testScheduleConfig("weekday-report", "0 9 * * 1-5") },
+			prepare: func(reconciler *Reconciler) {
+				reconciler.CRDs = &errorCRDChecker{err: apiErr}
+			},
+			contains: apiErr.Error(),
+		},
+		{
+			name:   "nil CRD checker",
+			config: func() *apply.OctobaConfig { return testScheduleConfig("weekday-report", "0 9 * * 1-5") },
+			prepare: func(reconciler *Reconciler) {
+				reconciler.CRDs = nil
+			},
+			contains: "CRD checker is nil",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := tt.config()
+			status := &memoryStatus{}
+			reconciler := testReconciler(&memoryStore{}, testSecrets(cfg), status)
+			tt.prepare(reconciler)
+
+			err := reconciler.Reconcile(context.Background(), cfg)
+			if err == nil {
+				t.Fatal("Reconcile() error = nil, want a transient failure")
+			}
+			assertReady(t, status.last, "False", ReasonError)
+			assertMessage(t, status.last, tt.contains)
+		})
+	}
+}
+
 func TestReconcileRejectsMissingCronWorkflowCRD(t *testing.T) {
 	cfg := testScheduleConfig("weekday-report", "0 9 * * 1-5")
 	existing := testOwnedTemplate(cfg, "orders-created", "old-image")
@@ -785,6 +836,7 @@ func testSecrets(cfg *apply.OctobaConfig) map[string]*corev1.Secret {
 
 type memorySecretReader struct {
 	secrets map[string]*corev1.Secret
+	err     error
 }
 
 func (r *memorySecretReader) GetSecret(
@@ -792,11 +844,22 @@ func (r *memorySecretReader) GetSecret(
 	namespace string,
 	name string,
 ) (*corev1.Secret, error) {
+	if r.err != nil {
+		return nil, r.err
+	}
 	secret, ok := r.secrets[namespace+"/"+name]
 	if !ok {
 		return nil, apierrors.NewNotFound(corev1.Resource("secrets"), name)
 	}
 	return secret.DeepCopy(), nil
+}
+
+type errorCRDChecker struct {
+	err error
+}
+
+func (c *errorCRDChecker) CheckCRD(context.Context, string) error {
+	return c.err
 }
 
 type memoryStatus struct {
