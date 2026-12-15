@@ -152,6 +152,39 @@ repos:
 			contains:  []string{"required"},
 		},
 		{
+			name: "repo secret with path traversal",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: ../../other
+`,
+			wantField: "repos[0].secret",
+			contains:  []string{"invalid secret name", "../../other"},
+		},
+		{
+			name: "repo secret with slash",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: group/hook
+`,
+			wantField: "repos[0].secret",
+			contains:  []string{"invalid secret name", "group/hook"},
+		},
+		{
+			name: "repo secret with dot segment",
+			contents: `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: "."
+`,
+			wantField: "repos[0].secret",
+			contains:  []string{"invalid secret name", "."},
+		},
+		{
 			name: "URI without host",
 			contents: `tls:
   secret: octoba-webhooks-tls
