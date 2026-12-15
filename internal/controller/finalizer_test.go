@@ -77,6 +77,33 @@ func TestReconcileFinalizesWithoutChangingGeneratedResources(t *testing.T) {
 	}
 }
 
+func TestReconcileFinalizesDeletedConfigWithoutFinalizerAsNoop(t *testing.T) {
+	cfg := testConfig()
+	deletion := metav1.Now()
+	cfg.DeletionTimestamp = &deletion
+	cfg.Status.Consumer = ConsumerName(cfg)
+
+	consumers := newFakeConsumerClient()
+	consumers.consumers[ConsumerName(cfg)] = &nats.ConsumerInfo{Name: ConsumerName(cfg)}
+	finalizers := &fakeFinalizerStore{}
+	reconciler := &Reconciler{
+		Resources:  &memoryStore{},
+		Cluster:    testCluster(),
+		Consumers:  consumers,
+		Finalizers: finalizers,
+	}
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	if finalizers.removed != "" {
+		t.Errorf("removed finalizer = %q, want none", finalizers.removed)
+	}
+	if consumers.count("delete "+ConsumerName(cfg)) != 0 {
+		t.Errorf("consumer events = %v, want no delete", consumers.events)
+	}
+}
+
 func TestReconcileKeepsFinalizerWhenConsumerDeleteFails(t *testing.T) {
 	cfg := testConfig()
 	deletion := metav1.Now()
