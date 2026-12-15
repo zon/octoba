@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -199,6 +200,12 @@ func RenderWorkflowTemplate(
 	ttl, err := workflowTTL(workflow, cluster)
 	if err != nil {
 		return nil, err
+	}
+	if ttl < time.Second {
+		return nil, fmt.Errorf("workflow %q: ttl %s must be at least 1s", workflow.Name, ttl)
+	}
+	if ttl/time.Second > math.MaxInt32 {
+		return nil, fmt.Errorf("workflow %q: ttl %s exceeds maximum supported duration", workflow.Name, ttl)
 	}
 	ttlSeconds := int32(ttl / time.Second)
 	workName := workflow.Name + "-work"

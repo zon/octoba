@@ -451,6 +451,42 @@ triggers:
 	}
 }
 
+func TestRenderWorkflowTemplateRejectsUnsupportedTTL(t *testing.T) {
+	tests := []struct {
+		name    string
+		ttl     string
+		wantErr string
+	}{
+		{name: "sub-second", ttl: "500ms", wantErr: "must be at least 1s"},
+		{name: "exceeds int32 seconds", ttl: "1000000h", wantErr: "exceeds maximum supported duration"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+triggers:
+  orders.created:
+    command: [run]
+    ttl: `+tt.ttl+`
+`)
+			_, err := RenderWorkflowTemplate(
+				cfg.Namespace,
+				cfg.Triggers["orders.created"],
+				renderTestIdentity(),
+				cfg.Name,
+				renderTestClusterConfig(),
+				false,
+			)
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("RenderWorkflowTemplate() error = %v, want it to contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestRenderWorkConfigMap(t *testing.T) {
 	cfg := renderTestConfig(t, "orders", `
 namespace: orders
