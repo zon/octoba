@@ -248,6 +248,96 @@ func TestReconcileWritesStatusBeforeReplacingConsumer(t *testing.T) {
 	}
 }
 
+func TestReconcileFinishesReplacementAfterFailedDelete(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status = matchingConsumerStatus(cfg, "2026-12-01T12:00:00Z", 100)
+	stream := testConsumerStream(5, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	name := ConsumerName(cfg)
+	consumers.consumers[name] = &nats.ConsumerInfo{
+		Name: name,
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			FilterSubjects: []string{"orders.created", "orders.manual"},
+			OptStartSeq:    100,
+		},
+	}
+	consumers.deleteErr = errors.New("delete failed")
+	reconciler, _, status := testConsumerReconciler(cfg, stream, consumers)
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err == nil {
+		t.Fatal("first Reconcile() error = nil, want a delete failure")
+	}
+	if status.last.Status.Epoch != "2026-12-02T12:00:00Z" || status.last.Status.Resume != 6 {
+		t.Fatalf("persisted status = epoch %q resume %d, want new epoch and resume 6", status.last.Status.Epoch, status.last.Status.Resume)
+	}
+	if !consumers.has(name) || consumers.config(name).OptStartSeq != 100 {
+		t.Fatalf("old consumer was not kept after the failed delete")
+	}
+
+	consumers.deleteErr = nil
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
+	}
+
+	config := consumers.config(name)
+	if config == nil {
+		t.Fatalf("consumer %q was not recreated", name)
+	}
+	if config.OptStartSeq != 6 {
+		t.Errorf("start sequence = %d, want the persisted resume 6", config.OptStartSeq)
+	}
+	if !reflect.DeepEqual(config.FilterSubjects, []string{"orders.created", "orders.manual"}) {
+		t.Errorf("filters = %v, want the unchanged filters", config.FilterSubjects)
+	}
+	if status.last.Status.Resume != 6 {
+		t.Errorf("status resume = %d, want 6", status.last.Status.Resume)
+	}
+}
+
+func TestReconcileFinishesFilterReplacementAfterFailedDelete(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)
+	cfg.Spec.Triggers[0].Subjects = []string{"orders.updated"}
+	stream := testConsumerStream(149, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	name := ConsumerName(cfg)
+	consumers.consumers[name] = &nats.ConsumerInfo{
+		Name: name,
+		Config: nats.ConsumerConfig{
+			Durable:        name,
+			FilterSubjects: []string{"orders.created", "orders.manual"},
+			OptStartSeq:    100,
+		},
+		AckFloor: nats.SequenceInfo{Stream: 200},
+	}
+	consumers.deleteErr = errors.New("delete failed")
+	reconciler, _, status := testConsumerReconciler(cfg, stream, consumers)
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err == nil {
+		t.Fatal("first Reconcile() error = nil, want a delete failure")
+	}
+	if status.last.Status.Resume != 150 {
+		t.Fatalf("persisted resume = %d, want 150", status.last.Status.Resume)
+	}
+
+	consumers.deleteErr = nil
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
+	}
+
+	config := consumers.config(name)
+	if config == nil {
+		t.Fatalf("consumer %q was not recreated", name)
+	}
+	if config.OptStartSeq != 150 {
+		t.Errorf("start sequence = %d, want the persisted resume 150", config.OptStartSeq)
+	}
+	if !reflect.DeepEqual(config.FilterSubjects, []string{"orders.manual", "orders.updated"}) {
+		t.Errorf("filters = %v, want the new filters", config.FilterSubjects)
+	}
+}
+
 func TestReconcileReplacesConsumerWhenWorkflowSetChanges(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)

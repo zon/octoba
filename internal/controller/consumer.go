@@ -119,13 +119,17 @@ func (r *Reconciler) reconcileConsumer(
 	changed := epochChanged || !sameConsumerStatus(previous, current, name)
 
 	if err == nil && info != nil {
-		if !changed && sameFilters(info, filters) {
+		if !changed && consumerMatchesStatus(info, cfg.Status.Resume, filters) {
 			return nil
 		}
 		if err := validateConsumerFilters(filters, stream); err != nil {
 			return err
 		}
-		start := startSequence(ConsumerPosition(info), previous, current)
+		position := ConsumerPosition(info)
+		if !changed {
+			position = cfg.Status.Resume
+		}
+		start := startSequence(position, previous, current)
 		cfg.Status.Resume = start
 		if err := r.updateStatus(ctx, cfg); err != nil {
 			return err
@@ -188,6 +192,13 @@ func sameConsumerStatus(previous, current consumerStatus, name string) bool {
 		}
 	}
 	return true
+}
+
+func consumerMatchesStatus(info *nats.ConsumerInfo, resume uint64, filters []string) bool {
+	if info == nil || info.Config.OptStartSeq != resume {
+		return false
+	}
+	return sameFilters(info, filters)
 }
 
 func sameFilters(info *nats.ConsumerInfo, filters []string) bool {
