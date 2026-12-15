@@ -221,6 +221,69 @@ func TestReconcileMissingConsumerStatusStartsAtActivation(t *testing.T) {
 	}
 }
 
+func TestReconcileDeletesPreviousConsumerWhenNameChanges(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)
+	oldName := ConsumerName(cfg)
+	cfg.Labels[apply.PartOfLabel] = "github.com/zon/other"
+	newName := ConsumerName(cfg)
+	stream := testConsumerStream(200, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	consumers.consumers[oldName] = &nats.ConsumerInfo{
+		Name: oldName,
+		Config: nats.ConsumerConfig{
+			Durable:        oldName,
+			FilterSubjects: []string{"orders.created", "orders.manual"},
+		},
+	}
+	reconciler, _, status := testConsumerReconciler(cfg, stream, consumers)
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+
+	if consumers.has(oldName) {
+		t.Errorf("consumer %q still exists, want the previous consumer deleted", oldName)
+	}
+	if consumers.config(newName) == nil {
+		t.Errorf("consumer %q was not created", newName)
+	}
+	if got := status.last.Status.Consumer; got != newName {
+		t.Errorf("status consumer = %q, want %q", got, newName)
+	}
+}
+
+func TestReconcileDeletesPreviousConsumerWithoutWorkflowPatterns(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Triggers[0].Subjects = nil
+	cfg.Spec.Triggers[1].Subjects = nil
+	oldName := ConsumerName(cfg)
+	cfg.Status.Consumer = oldName
+	cfg.Labels[apply.PartOfLabel] = "github.com/zon/other"
+	newName := ConsumerName(cfg)
+	consumers := newFakeConsumerClient()
+	consumers.consumers[oldName] = &nats.ConsumerInfo{Name: oldName}
+	reconciler := &Reconciler{Cluster: testCluster(), Consumers: consumers}
+
+	if err := reconciler.reconcileConsumer(
+		context.Background(),
+		cfg,
+		consumerStatusOf(cfg),
+		nil,
+	); err != nil {
+		t.Fatalf("reconcileConsumer() error = %v", err)
+	}
+	if consumers.has(oldName) {
+		t.Errorf("consumer %q still exists, want the previous consumer deleted", oldName)
+	}
+	if consumers.has(newName) {
+		t.Errorf("consumer %q exists, want no consumer without workflow patterns", newName)
+	}
+	if cfg.Status.Consumer != "" {
+		t.Errorf("status consumer = %q, want empty", cfg.Status.Consumer)
+	}
+}
+
 func TestReconcileWritesStatusBeforeReplacingConsumer(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status = matchingConsumerStatus(cfg, "2026-12-02T12:00:00Z", 100)
