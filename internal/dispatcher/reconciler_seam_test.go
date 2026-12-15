@@ -146,6 +146,49 @@ workflows:
 	}
 }
 
+func TestPlanExecutorCancelledContextSkipsValidation(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders-dispatcher", `
+workflows:
+  orders-created:
+    patterns:
+      orders.created: 42
+`)
+	configMap.Labels[partOfLabel] = "repository"
+	configMap.Labels[instanceLabel] = "orders"
+
+	stream := newFakeJetStream("octoba")
+	executor := &PlanExecutor{JetStream: stream, Stream: "octoba", AckWait: time.Hour}
+	name := ConsumerNameMust(t, configMap)
+	plan := &Plan{
+		Operations: []Operation{{
+			Action:    ActionEnsureConsumer,
+			ConfigMap: "octoba/orders-dispatcher",
+			Consumer: ConsumerSpec{
+				Name:          name,
+				Filters:       []string{"orders.created"},
+				StartSequence: 1,
+			},
+			Replace: true,
+		}},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	failures := executor.Execute(ctx, plan)
+	if len(failures) != 1 {
+		t.Fatalf("Execute() failures = %v, want one context cancellation failure", failures)
+	}
+	if !errors.Is(failures[0].Err, context.Canceled) {
+		t.Errorf("failure = %v, want context.Canceled", failures[0].Err)
+	}
+	if got := stream.streamInfoCalls(); got != 0 {
+		t.Errorf("StreamInfo was called %d times after cancellation, want 0", got)
+	}
+	if stream.has(name) {
+		t.Error("consumer was created after cancellation")
+	}
+}
+
 func TestReconcileRecordsOneConfigFailureAndReconcilesTheOther(t *testing.T) {
 	bad := testConfigMap("octoba", "bad-dispatcher", "[")
 	bad.Labels[partOfLabel] = "repository"
@@ -346,6 +389,7 @@ type fakeJetStream struct {
 	consumerErrors map[string]error
 	addCounts      map[string]int
 	deleteCounts   map[string]int
+	streamInfos    int
 	events         *eventLog
 }
 
@@ -362,11 +406,20 @@ func newFakeJetStream(stream string) *fakeJetStream {
 }
 
 func (f *fakeJetStream) StreamInfo(name string, options ...nats.JSOpt) (*nats.StreamInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.streamInfos++
 	subjects := f.subjects
 	if len(subjects) == 0 {
 		subjects = []string{">"}
 	}
 	return &nats.StreamInfo{Config: nats.StreamConfig{Name: name, Subjects: subjects}, Created: f.created}, nil
+}
+
+func (f *fakeJetStream) streamInfoCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.streamInfos
 }
 
 func (f *fakeJetStream) ConsumerNames(stream string, options ...nats.JSOpt) <-chan string {
