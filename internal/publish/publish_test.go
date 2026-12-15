@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
@@ -443,7 +446,7 @@ func TestSendPublishesEmptyPayload(t *testing.T) {
 	err := Send(context.Background(), "orders.created", nil, MessageRuntime{
 		Getenv:        func(name string) string { return env[name] },
 		CredentialDir: dir,
-		Connect: func(work.Settings, *corev1.Secret) (MessageClient, error) {
+		Connect: func(context.Context, work.Settings, *corev1.Secret) (MessageClient, error) {
 			return fakeClient, nil
 		},
 	})
@@ -458,6 +461,69 @@ func TestSendPublishesEmptyPayload(t *testing.T) {
 	}
 	if !fakeClient.closed {
 		t.Error("NATS client was not closed")
+	}
+}
+
+func TestSendStopsConnectingWhenContextEnds(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+
+	dir := t.TempDir()
+	if err := writeCredential(t, dir, "token", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		bootstrap.EnvNATSURL:    "nats://" + address,
+		bootstrap.EnvNATSAuth:   string(bootstrap.AuthToken),
+		bootstrap.EnvNATSTLS:    "false",
+		bootstrap.EnvNATSStream: "orders",
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	err = Send(ctx, "orders.created", nil, MessageRuntime{
+		Getenv:        func(name string) string { return env[name] },
+		CredentialDir: dir,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Send() error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("Send() took %s, want it to stop when the context ends", elapsed)
+	}
+}
+
+func TestSendPassesContextToConnect(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeCredential(t, dir, "token", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		bootstrap.EnvNATSURL:    "nats://nats:4222",
+		bootstrap.EnvNATSAuth:   string(bootstrap.AuthToken),
+		bootstrap.EnvNATSTLS:    "false",
+		bootstrap.EnvNATSStream: "orders",
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fakeClient := &fakeMessageClient{}
+	err := Send(ctx, "orders.created", nil, MessageRuntime{
+		Getenv:        func(name string) string { return env[name] },
+		CredentialDir: dir,
+		Connect: func(connectCtx context.Context, _ work.Settings, _ *corev1.Secret) (MessageClient, error) {
+			if !errors.Is(connectCtx.Err(), context.Canceled) {
+				t.Errorf("Connect context error = %v, want context.Canceled", connectCtx.Err())
+			}
+			return fakeClient, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Send() error = %v", err)
 	}
 }
 
@@ -476,7 +542,7 @@ func TestRunMessageDecodesPayload(t *testing.T) {
 	err := RunMessage(context.Background(), "orders.created", encodePayload([]byte(`{"order":1}`)), MessageRuntime{
 		Getenv:        func(name string) string { return env[name] },
 		CredentialDir: dir,
-		Connect: func(work.Settings, *corev1.Secret) (MessageClient, error) {
+		Connect: func(context.Context, work.Settings, *corev1.Secret) (MessageClient, error) {
 			return fakeClient, nil
 		},
 	})

@@ -20,9 +20,15 @@ type Client struct {
 }
 
 // Connect opens NATS and JetStream from the loaded settings and credentials,
-// waiting up to one minute for NATS at startup.
-func Connect(settings Settings, secret *corev1.Secret) (*Client, error) {
-	return openClient(context.Background(), defaultConnectTimeout, nil, settings, secret)
+// waiting up to one minute for NATS or until the context ends.
+func Connect(ctx context.Context, settings Settings, secret *corev1.Secret) (*Client, error) {
+	return ConnectContext(ctx, settings, secret)
+}
+
+// ConnectContext opens NATS and JetStream from the loaded settings and
+// credentials, waiting up to one minute for NATS or until the context ends.
+func ConnectContext(ctx context.Context, settings Settings, secret *corev1.Secret) (*Client, error) {
+	return openClient(ctx, defaultConnectTimeout, nil, settings, secret)
 }
 
 // ConnectWhenReady opens NATS and JetStream from the loaded settings and
