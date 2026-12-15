@@ -128,6 +128,7 @@ func (s *DispatchService) Sync(ctx context.Context, cfg *apply.OctobaConfig) {
 
 	if previous != nil {
 		previous.cancel()
+		<-previous.done
 	}
 	go func() {
 		defer close(loop.done)
@@ -155,7 +156,7 @@ func (s *DispatchService) Stop(key string) {
 	}
 }
 
-// StopAll ends every dispatch loop.
+// StopAll ends every dispatch loop and waits for them to stop.
 func (s *DispatchService) StopAll() {
 	if s == nil {
 		return
@@ -167,6 +168,9 @@ func (s *DispatchService) StopAll() {
 	for _, loop := range loops {
 		loop.cancel()
 	}
+	for _, loop := range loops {
+		<-loop.done
+	}
 }
 
 // Reload stops every dispatch loop and applies the cluster settings the service
@@ -175,7 +179,7 @@ func (s *DispatchService) Reload(cluster *apply.ClusterConfig) {
 	if s == nil {
 		return
 	}
-	s.stopAllAndWait()
+	s.StopAll()
 	s.configure(cluster)
 }
 
@@ -198,19 +202,6 @@ func (s *DispatchService) configure(cluster *apply.ClusterConfig) {
 	s.Timeout, _ = time.ParseDuration(cluster.Limits.DispatchTimeout)
 	if publisher, ok := s.DeadLetters.(*dispatcher.NATSDeadLetterPublisher); ok {
 		publisher.PayloadLimit = dispatchPayloadLimit(cluster, s.Messages)
-	}
-}
-
-func (s *DispatchService) stopAllAndWait() {
-	s.mu.Lock()
-	loops := s.loops
-	s.loops = nil
-	s.mu.Unlock()
-	for _, loop := range loops {
-		loop.cancel()
-	}
-	for _, loop := range loops {
-		<-loop.done
 	}
 }
 
