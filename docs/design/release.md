@@ -58,13 +58,11 @@ With no prod tag, the base is `v0.0.0`.
 
 ### Dev Release
 
-A dev build runs every hour. It skips when the `dev` tip already has a dev tag. Otherwise it applies `bump` to the newest prod tag, then appends `-d<d>`, one more than the newest dev tag's number. A commit that already has a dev tag publishes nothing.
+A dev build runs every hour. It skips when the `dev` tip already has a dev tag. Otherwise it applies `bump` to the newest prod tag and appends the `-d<d>` suffix from [Version](#version).
 
 ### Prod Release
 
 A prod release applies `bump` to the newest prod tag. A push to `main` fails when the version already exists. A `none` bump publishes nothing.
-
-`just release` fast-forwards `main` to the `dev` tip. The prod version comes from `bump`, not from the dev version at the tip.
 
 ## Tag Protection
 
@@ -105,13 +103,13 @@ The recipe checks out `main`, fast-forwards it to `dev`, and pushes. It refuses 
 * `bump` on `dev` is `none`.
 * The `dev` tip has no dev release.
 
-Promotion uses the `dev` tip. The prod version comes from `bump` and the newest prod tag. With a newest prod tag of `v1.2.3`, `bump` set to `minor`, and dev releases `v1.3.0-d1` and `v1.3.0-d2`, promotion publishes prod `v1.3.0`.
+Promotion uses the `dev` tip. The prod version comes from `bump` and the newest prod tag. For example, the newest prod tag is `v1.2.3`, `bump` says `minor`, and dev releases are `v1.3.0-d1` and `v1.3.0-d2`. Promotion publishes prod `v1.3.0`.
 
 ## Install
 
 Octoba needs a Kubernetes cluster with Argo Workflows, a NATS JetStream stream, and the NATS Secret. See [Cluster Config](cluster-config.md#stream).
 
-The [Helm chart](helm.md) uses the release image for the controller and, when `webhooks.enabled` is true, the webhook gateway. The chart version and image tag come from the release version. Workflow images include the `octoba` binary from the same major version. See [Work image](#work-image).
+The [Helm chart](helm.md) uses the release image for the controller and, when `webhooks.enabled` is true, the webhook gateway. The chart version and image tag come from the release version. Work images include the `octoba` binary from the same major version. See [Work image](#work-image).
 
 [Install](../install.md) gives the steps. [README](../../README.md) links it.
 
@@ -121,7 +119,7 @@ Upgrade replaces resources in place. It deletes nothing. Existing workflows keep
 
 Upgrade the chart before you re-apply any repository config. The chart updates the `OctobaConfig` CRD. The CRD is alpha and may change fields. Re-run [`octoba apply`](commands.md#octoba-apply) in every repository after the upgrade to rewrite each config. See [OctobaConfig](octoba-config.md#alpha).
 
-The repository config `workflows` map is now `triggers`. Rename it before you re-apply. A config that still uses `workflows` fails with an error naming `triggers`. Add `schedule` entries for cron-scheduled workflows. A schedule needs the Argo `CronWorkflow` CRD. Install Argo Workflows with that CRD. The controller creates and owns the CronWorkflows. See [Schedule](schedule.md).
+Rename the repository config `workflows` map to `triggers` before you re-apply. A config that still uses `workflows` fails with an error naming `triggers`. Add `schedule` entries for cron-scheduled workflows. A schedule needs the Argo `CronWorkflow` CRD. Install Argo Workflows with that CRD. The controller creates and owns the CronWorkflows. See [Schedule](schedule.md).
 
 Rebuild work images when moving to a new major version. See [Work image](#work-image).
 

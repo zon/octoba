@@ -64,7 +64,7 @@ A trigger dead letter carries a JSON envelope:
 * `phase` — `dispatch` or `work`
 * `workflow` — The configured workflow name
 * `namespace` — The namespace the workflow runs in
-* `attempt` — The failed attempt, starting at 1. For dispatch, it is the delivery count, limited to the dispatch attempt limit
+* `attempt` — The failed attempt, starting at 1. For dispatch, it is the delivery count up to the dispatch attempt limit
 * `error` — The failure text
 * `time` — The failure time in RFC 3339
 
@@ -110,16 +110,7 @@ A schedule dead letter carries no `message` object. It adds `schedule` and `run`
 
 `run` is the Argo Workflow name. It is unique for each scheduled run.
 
-A schedule dead letter sets these headers:
-
-* `Octoba-Phase`
-* `Octoba-Workflow`
-* `Octoba-Namespace`
-* `Octoba-Attempt`
-* `Octoba-Error`
-* `Octoba-Time`
-* `Octoba-Schedule`
-* `Octoba-Run`
+A schedule dead letter sets the same `Octoba-Phase`, `Octoba-Workflow`, `Octoba-Namespace`, `Octoba-Attempt`, `Octoba-Error`, and `Octoba-Time` headers as a trigger dead letter. It adds `Octoba-Schedule` and `Octoba-Run`.
 
 It sets no stream, epoch, sequence, or subject headers. It sets `Nats-Msg-Id` from the run name, target namespace, workflow name, and phase.
 
@@ -149,6 +140,6 @@ If `octoba work` cannot fetch the source message, the epoch differs, or the sour
 
 The command may run more than once before the dead letter. A dead letter does not undo outputs that the workflow already published. See [Work](work.md).
 
-## Apply
+## Rendering
 
 The [controller](controller.md) renders the dead-letter subject and attempts into the work ConfigMap. It adds the subject to the stream for triggers and schedules. See [Controller](controller.md#reconcile).

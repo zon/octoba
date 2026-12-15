@@ -7,12 +7,14 @@ context: string         # Kubernetes context for apply and delete
 namespace: string       # required
 octobaNamespace: string # default: octoba
 image: <image>          # default image
-publishImage: <image>   # publish Workflow image
+publishImage: <image>   # image for publish Workflows
 model: string           # default OpenCode model
 schemas: {<name>: <jsonschema | file>} # schemas that validate input and output
 deadLetter: <subject | <dead-letter>> # default for every trigger and schedule
 secrets: [<secret>]     # mounts on every trigger and schedule
 repos: [<repo>]
+webhooks:
+  <subject>: <webhook>
 triggers:
   <subject-pattern>: <workflow>
 schedule:
@@ -29,16 +31,17 @@ schedule:
 * `deadLetter` — Default settings for a workflow that fails. See [Dead Letter](#dead-letter)
 * `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
 * `<repo>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
+* `<webhooks>` — Maps a target NATS subject to a [webhook](#webhooks)
 * `<triggers>` — Maps a NATS subject pattern to a [trigger](#triggers)
 * `<schedule>` — Maps a cron expression to a [schedule](#schedule)
 
-A config sets at least one trigger or schedule.
+A config sets at least one trigger, schedule, or webhook.
 
 Each repository has one config file. The [repository identifier](commands.md#octoba-apply) names the `OctobaConfig` and prefixes the default workflow names.
 
 ## Shorthands
 
-The authoring schema accepts a string where an object is also valid.
+The config schema accepts a string where an object is also valid.
 
 * `<image>` — `repository:tag`, or an [image](#image) object. `publishImage` uses the same forms
 * `<subject>` — A dead-letter subject, or a [dead-letter](#dead-letter) object
@@ -116,7 +119,7 @@ attempts: integer # default: 1, work only
 
 ## Repos
 
-`repos` lists Git repositories that [`octoba work`](commands.md#octoba-work) clones before it runs the workflow command. Every trigger and schedule in the config file uses the same list.
+`repos` lists Git repositories that [`octoba work`](commands.md#octoba-work) clones before it runs the workflow command. Every trigger and schedule in the config uses the same list.
 
 ```yaml
 repos:
@@ -133,11 +136,11 @@ A string is short form for `{uri: <string>}`.
 
 The repository goes into the work directory under its base name. The base name is the last part of the `uri` path without `.git`. For `github.com/zon/octoba`, the default `dir` is `octoba`.
 
-`dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`, and cannot have leading or trailing whitespace. Two repositories in one config file must not use the same directory, ignoring case.
+`dir` overrides the directory name. It is relative to the work directory and must be one path segment. It cannot be empty, `.`, or `..`, and cannot have leading or trailing whitespace. Two repositories in one config must not use the same directory, ignoring case.
 
 `branch` checks out that branch after the clone. Without it, the clone uses the default branch.
 
-`workingDir` makes the repository directory the working directory for the workflow command. It defaults to `false`. At most one repository in a config file may set it to `true`. A config file with more than one fails validation.
+`workingDir` makes the repository directory the working directory for the workflow command. It defaults to `false`. At most one repository in a config may set it to `true`. A config that sets more than one fails validation.
 
 Each repo namespace with a config that lists `repos` must hold the `octoba-git` Secret. One Secret serves the whole namespace and holds credentials for every transport the config uses. See [Git Auth](git-auth.md#credentials) for the required keys and the Secret example.
 
@@ -172,7 +175,7 @@ destDir: string  # mount every key at this directory
 
 `destDir` mounts every key in the Secret at the directory.
 
-Set only one of `destFile` and `destDir`. Without either, the Secret mounts at `/etc/octoba/secrets/<name>`. A relative destination resolves under `/workspace`. Octoba uses an absolute destination as written. Keep destinations distinct. Do not replace the built-in mounts at `/etc/octoba/work.yaml`, `/etc/octoba/nats`, `/etc/octoba/git`, `/inputs`, `/outputs`, or `/workspace`. A destination cannot mount at or inside a configured [repo](#repos) directory, because the clone needs an empty directory. The mount is read-only.
+Set only one of `destFile` and `destDir`. Without either, the Secret mounts at `/etc/octoba/secrets/<name>`. A relative destination resolves under `/workspace`. Octoba uses an absolute destination as written. Keep destinations separate. Do not replace the built-in mounts at `/etc/octoba/work.yaml`, `/etc/octoba/nats`, `/etc/octoba/git`, `/inputs`, `/outputs`, or `/workspace`. A destination cannot mount at or inside a configured [repo](#repos) directory, because the clone needs an empty directory. The mount is read-only.
 
 ```yaml
 secrets:
@@ -187,7 +190,42 @@ triggers:
       destFile: /run/secrets/orders-token
 ```
 
-The controller mounts the effective list. The work ConfigMap does not hold Secret data. See [Work](work.md#step).
+The controller mounts the effective list. See [Work](work.md#step).
+
+## Webhooks
+
+`webhooks` maps a target NATS subject to a webhook. A webhook publishes matching GitHub events for the config's repository to that subject.
+
+```yaml
+webhooks:
+  github.zon/octoba.pr-comment:
+    events: [issue_comment]
+    filters:
+      require:
+      - path: sender.login
+        values: [zon]
+```
+
+The map key is an exact NATS subject. It cannot contain `*` or `>`. The controller adds the subject to the stream.
+
+A webhook holds:
+
+```yaml
+events: [string]
+filters:
+  require:
+  - path: string
+    values: [string]
+  reject:
+  - path: string
+    values: [string]
+```
+
+`events` lists the GitHub event names the webhook accepts. An omitted or empty list matches every event. Each event name must be a non-empty NATS subject token with no `.`, `*`, `>`, or whitespace. Octoba lowercases event names and removes repeats.
+
+`filters` filters events by properties in the JSON body. An omitted or empty object matches every event. Each `require` entry must match and each `reject` entry must not match. A filter entry sets `path` and `values`. `path` is a dot-separated path of object keys, for example `ref`, `sender.login`, or `pull_request.base.ref`. It must not be empty or have an empty segment. A path through an array does not match. A filter reads the JSON body only. `values` is a non-empty list of non-empty strings. Comparison is exact and case-sensitive. A property matches when it is a string equal to one of the values. A missing property or a non-string property does not match.
+
+Every webhook matches on its own. The gateway publishes one message to the subject of each webhook that matches the event and filters. A webhook with no matching event or a failed filter publishes nothing. See [Webhooks](webhooks.md#request).
 
 ## Triggers
 
@@ -241,7 +279,7 @@ model: string            # overrides the root model
 deadLetter: <subject | <dead-letter> | null> # overrides the default
 secrets: [<secret>]      # adds to or overrides the top-level mounts
 ttl: string              # overrides the cluster workflow TTL
-mutex: string | boolean  # serializes workflows; true uses the workflow name
+mutex: string | boolean  # runs workflows one at a time. true uses the workflow name
 prompt: string           # OpenCode message. Required when command is absent
 command: [string]        # workflow command. Required when prompt is absent
 args: [string]           # command args. Mutually exclusive with prompt
@@ -253,13 +291,13 @@ A workflow sets exactly one of `prompt` and `command`. See [Prompt](#prompt).
 
 `name` is the workflow name. Octoba normalizes it to a DNS label. It lowercases the name, replaces non-alphanumeric characters with `-`, and trims leading and trailing `-`. An explicit name must be at most 63 characters after normalization. A schedule name must be at most 52. Argo names each run by appending a suffix to the schedule name.
 
-The default for a trigger is the normalized `<repository identifier>-<subject pattern>`. The default for a schedule is the normalized `<repository identifier>-schedule-<cron>`. The [repository identifier](commands.md#octoba-apply) is the config's `part-of` value. When a trigger default exceeds 63 characters or a schedule default exceeds 52, Octoba truncates the normalized name to leave room for a short hash. It appends a hash of the raw `<repository identifier>:<subject-pattern>` for a trigger or `<repository identifier>:schedule:<cron>` for a schedule.
+The default for a trigger is the normalized `<repository identifier>-<subject pattern>`. The default for a schedule is the normalized `<repository identifier>-schedule-<cron>`. The [repository identifier](commands.md#octoba-apply) is the config's `part-of` value. When a trigger default has more than 63 characters or a schedule default has more than 52, Octoba truncates the normalized name to leave room for a short hash. It appends a hash of the raw `<repository identifier>:<subject-pattern>` for a trigger or `<repository identifier>:schedule:<cron>` for a schedule.
 
 `ttl` sets how long Octoba keeps a finished Workflow. It uses a duration, for example `72h`. It defaults to `limits.workflowTTL` in the [cluster config](cluster-config.md#limits). See [Argo Workflows](argo.md#workflows).
 
-`mutex` serializes Workflows that use the same value in the same namespace. Argo runs one of them at a time and queues the rest in creation order. Set it to a DNS label to share that name, or `true` to use the workflow's configured name. The configured name is the explicit workflow `name` when set, otherwise the default workflow name without the repository identifier prefix. Set it to `false` or omit it for no mutex. A string value must be a DNS label and cannot use input mapping.
+`mutex` makes Workflows that use the same value in the same namespace run one at a time. Argo queues the rest in creation order. Set it to a DNS label to share that name, or `true` to use the workflow's configured name. The configured name is the explicit workflow `name` when the workflow sets it, otherwise the default workflow name without the repository identifier prefix. Set it to `false` or omit it for no mutex. A string value must be a DNS label and cannot use input mapping.
 
-Octoba errors if two workflows produce the same name. That includes a trigger and a schedule, and two short defaults that collide. Set an explicit `name` on one workflow.
+Octoba errors if two workflows produce the same name. That includes a trigger and a schedule, and colliding short defaults. Set an explicit `name` on one workflow.
 
 ### Prompt
 
@@ -314,14 +352,15 @@ When `fanout` is true, the output body must be a JSON array. Octoba publishes on
 
 Octoba errors if two outputs produce the same environment variable or file path. It rejects an output subject that matches any subject pattern that triggers the same workflow. A schedule has no trigger patterns, so that rule does not apply.
 
-`out` strings and the output object `subject`, `env`, `file`, and `schema` cannot use a mapped input value. The output `default` may use input mapping in a trigger. A schedule cannot. See [Work](work.md#output) for default handling. Octoba validates all workflow output together. It errors if a single output is invalid.
+`out` strings and the output object `subject`, `env`, `file`, and `schema` cannot use a mapped input value. The output `default` may use input mapping in a trigger. A schedule cannot. See [Work](work.md#output) for default handling. Octoba validates all workflow outputs together. It errors if a single output is invalid.
 
 ## Conversion
 
-[`octoba apply`](commands.md#octoba-apply) converts the authoring schema to the [`OctobaConfig`](octoba-config.md). It:
+[`octoba apply`](commands.md#octoba-apply) converts the repository config to the [`OctobaConfig`](octoba-config.md). It:
 
 * Expands every shorthand to its object form
 * Gives every trigger and schedule an explicit `name`
+* Copies each `webhooks` map key into a webhook `subject`
 * Copies the mapped subject pattern into the trigger `subjects` and removes repeats
 * Loads each schema file, then copies `schemas`, each workflow `input`, and each output `schema` into the CR
 * Moves `namespace` to `metadata.namespace`

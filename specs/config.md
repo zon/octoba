@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, trigger, schedule, workflow, prompt, OpenCode model, subject, input, output, and schema settings. It also defines schema files, workflow prompts, OpenCode models, schedule cron expressions, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/config.md), [Schema Design](../docs/design/schema.md#named-schemas), and [Schedule Design](../docs/design/schedule.md).
+Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, webhook, trigger, schedule, workflow, prompt, OpenCode model, subject, input, output, and schema settings. It also defines schema files, workflow prompts, OpenCode models, schedule cron expressions, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/config.md), [Schema Design](../docs/design/schema.md#named-schemas), and [Schedule Design](../docs/design/schedule.md).
 
 ## Requirements
 
@@ -25,23 +25,29 @@ A command that reads repository config MUST read `.octoba/config.yaml` in the re
 
 ### Requirement: Workflow Sources
 
-A config MUST set at least one trigger or schedule. It MAY set both. It MUST reject the former `workflows` map and report that the key is now `triggers`.
+A config MUST set at least one trigger, schedule, or webhook. It MAY set any combination. It MUST reject the former `workflows` map and report that the key is now `triggers`.
 
 #### Scenario: Trigger-only config
 
-- GIVEN a config with a `triggers` entry and no `schedule`
+- GIVEN a config with a `triggers` entry and no `schedule` or `webhooks`
 - WHEN the config is validated
 - THEN the config is accepted
 
 #### Scenario: Schedule-only config
 
-- GIVEN a config with a `schedule` entry and no `triggers`
+- GIVEN a config with a `schedule` entry and no `triggers` or `webhooks`
 - WHEN the config is validated
 - THEN the config is accepted
 
-#### Scenario: No workflow source
+#### Scenario: Webhook-only config
 
-- GIVEN a config with neither `triggers` nor `schedule`
+- GIVEN a config with a `webhooks` entry and no `triggers` or `schedule`
+- WHEN the config is validated
+- THEN the config is accepted
+
+#### Scenario: No config source
+
+- GIVEN a config with no `triggers`, `schedule`, or `webhooks`
 - WHEN the config is validated
 - THEN the command reports an error naming the config
 
@@ -563,6 +569,76 @@ A schema MAY be unused. See [Schema Documents](schema.md#requirement-schema-docu
 - GIVEN a schema that no trigger input or output names
 - WHEN the config is validated
 - THEN the config is accepted
+
+### Requirement: Webhooks
+
+A config MAY set `webhooks`, a map from a target NATS subject to a webhook. Each map key MUST be an exact NATS subject and MUST NOT contain `*` or `>`. The map key SHALL become the webhook `subject`.
+
+A webhook MAY set `events` and `filters`. An omitted or empty `events` list SHALL match every event. Each event name MUST be a non-empty NATS subject token with no `.`, `*`, `>`, or whitespace. Octoba SHALL lowercase event names and remove repeats.
+
+`filters` MAY set `require` and `reject` lists. An omitted or empty object SHALL match every event. Each entry MUST set `path` and `values`. `path` MUST be a non-empty dot-separated path of object keys, and no segment may be empty. `values` MUST be a non-empty list of non-empty strings.
+
+Every webhook matches on its own. The gateway publishes one message to the subject of each webhook that matches the event and filters. A webhook with no matching event or a failed filter publishes nothing. See [Webhooks](webhooks.md#requirement-payload-filters) for the filter matching rules.
+
+#### Scenario: Webhook maps a subject to a webhook
+
+- GIVEN a config that maps `github.zon/octoba.pr-comment` to a webhook
+- WHEN the config is validated
+- THEN the webhook subject is `github.zon/octoba.pr-comment`
+
+#### Scenario: Webhook subject has a wildcard
+
+- GIVEN a webhook subject containing `*` or `>`
+- WHEN the config is validated
+- THEN the command reports an error naming the subject
+
+#### Scenario: Events are normalized
+
+- GIVEN a webhook with events `Push` and `push`
+- WHEN the config is validated
+- THEN the webhook has one event, `push`
+
+#### Scenario: Event with a dot
+
+- GIVEN a webhook with the event `pull_request.opened`
+- WHEN the config is validated
+- THEN it reports an error naming the event
+
+#### Scenario: Event with a wildcard, whitespace, or empty value
+
+- GIVEN a webhook event holding `*`, `>`, whitespace, or an empty string
+- WHEN the config is validated
+- THEN it reports an error naming the event
+
+#### Scenario: Empty event list
+
+- GIVEN a webhook with an empty `events` list
+- WHEN the config is validated
+- THEN it accepts the webhook
+
+#### Scenario: Valid filters
+
+- GIVEN a webhook whose `filters` require `ref` in `refs/heads/main` and reject `sender.login` `dependabot[bot]`
+- WHEN the config is validated
+- THEN it accepts the webhook
+
+#### Scenario: Empty filters
+
+- GIVEN a webhook that omits `filters`, or whose `require` and `reject` lists are empty
+- WHEN the config is validated
+- THEN it accepts the webhook
+
+#### Scenario: Missing or empty path
+
+- GIVEN a filter entry without `path`, with an empty path, or with an empty path segment
+- WHEN the config is validated
+- THEN it reports an error naming the filter entry and `path`
+
+#### Scenario: Missing, empty, or invalid values
+
+- GIVEN a filter entry without `values`, with an empty list, or with an empty string
+- WHEN the config is validated
+- THEN it reports an error naming the filter entry and `values`
 
 ### Requirement: Workflow Mutex
 

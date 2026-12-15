@@ -304,7 +304,7 @@ Install SHALL follow these steps:
 4. Install the Helm chart with `repoNamespaces`, NATS, limits, image, and optional cert-manager and webhooks values.
 5. Build each workflow image with the `octoba` binary, `git`, and `gh`.
 6. Add `.octoba/config.yaml` to each repository and run `octoba apply`.
-7. Enable webhooks in the chart when the cluster receives GitHub webhooks. The controller adds the webhook subjects.
+7. Enable webhooks in the chart when the cluster receives GitHub webhooks. Define webhook routes in repository configs. The controller adds the webhook subjects and writes the routes.
 
 #### Scenario: Fresh install
 - GIVEN the install prerequisites
@@ -378,7 +378,7 @@ The chart and commands SHALL replace resources in place. Workflows already creat
 
 ### Requirement: Release Verification
 
-The kind suite SHALL build the image, load it into the cluster, install the chart, and run the CLI. It SHALL prove chart install, bootstrap check, apply, status, dispatch, work, schedule, webhook subjects, delete, and replay as one flow. It SHALL use the built image for the controller and the webhook gateway. Its work image SHALL include the binary from the built image, `git`, and `gh`. See [Testing](../docs/testing.md).
+The kind suite SHALL build the image, load it into the cluster, install the chart, and run the CLI. It SHALL prove chart install, bootstrap check, apply, status, dispatch, work, schedule, webhook subjects and routes, delete, and replay as one flow. It SHALL use the built image for the controller and the webhook gateway. Its work image SHALL include the binary from the built image, `git`, and `gh`. See [Testing](../docs/testing.md).
 
 #### Scenario: Suite uses the built image
 - GIVEN the kind suite
@@ -390,4 +390,4 @@ The kind suite SHALL build the image, load it into the cluster, install the char
 #### Scenario: Full flow passes
 - GIVEN the kind suite
 - WHEN it runs
-- THEN chart install, bootstrap check, apply, dispatch, work, schedule, webhooks subjects, delete, and replay pass
+- THEN chart install, bootstrap check, apply, dispatch, work, schedule, webhook subjects and routes, delete, and replay pass
