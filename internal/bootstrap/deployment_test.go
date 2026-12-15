@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 )
 
@@ -197,7 +198,21 @@ func TestApplyDeployment(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      DeploymentName,
 					Namespace: "octoba",
-					Labels:    map[string]string{"app.kubernetes.io/component": "old"},
+					Labels: map[string]string{
+						"app.kubernetes.io/component": "old",
+						"example.com/keep":            "yes",
+					},
+					Annotations: map[string]string{
+						"deployment.kubernetes.io/revision":                "2",
+						"kubectl.kubernetes.io/last-applied-configuration": "{}",
+					},
+					Finalizers: []string{"example.com/finalizer"},
+					OwnerReferences: []metav1.OwnerReference{{
+						APIVersion: "example.com/v1",
+						Kind:       "Owner",
+						Name:       "owner",
+						UID:        types.UID("owner-id"),
+					}},
 				},
 				Spec: appsv1.DeploymentSpec{
 					Template: corev1.PodTemplateSpec{
@@ -229,6 +244,9 @@ func TestApplyDeployment(t *testing.T) {
 			if err := ApplyDeployment(context.Background(), client.AppsV1().Deployments("octoba"), desired); err != nil {
 				t.Fatalf("ApplyDeployment() error = %v", err)
 			}
+			if desired.ResourceVersion != "" {
+				t.Errorf("desired ResourceVersion = %q, want empty", desired.ResourceVersion)
+			}
 
 			got, err := client.AppsV1().Deployments("octoba").Get(context.Background(), DeploymentName, metav1.GetOptions{})
 			if err != nil {
@@ -236,6 +254,25 @@ func TestApplyDeployment(t *testing.T) {
 			}
 			if got.Labels["app.kubernetes.io/component"] != "common" {
 				t.Errorf("component label = %q, want %q", got.Labels["app.kubernetes.io/component"], "common")
+			}
+			if len(tt.existing) > 0 {
+				if got.Labels["example.com/keep"] != "yes" {
+					t.Errorf("kept label = %q, want %q", got.Labels["example.com/keep"], "yes")
+				}
+				for _, annotation := range []string{
+					"deployment.kubernetes.io/revision",
+					"kubectl.kubernetes.io/last-applied-configuration",
+				} {
+					if _, ok := got.Annotations[annotation]; !ok {
+						t.Errorf("Deployment lost annotation %q", annotation)
+					}
+				}
+				if len(got.Finalizers) != 1 || got.Finalizers[0] != "example.com/finalizer" {
+					t.Errorf("Finalizers = %v, want [example.com/finalizer]", got.Finalizers)
+				}
+				if len(got.OwnerReferences) != 1 || got.OwnerReferences[0].Name != "owner" {
+					t.Errorf("OwnerReferences = %v, want owner reference", got.OwnerReferences)
+				}
 			}
 			if got.Spec.Template.Spec.Containers[0].Image != "ghcr.io/zon/octoba:1.0.0" {
 				t.Errorf("container image = %q, want %q", got.Spec.Template.Spec.Containers[0].Image, "ghcr.io/zon/octoba:1.0.0")
