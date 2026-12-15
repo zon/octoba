@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -92,6 +93,25 @@ func TestBootstrapFlags(t *testing.T) {
 			}
 			assertBootstrapOptions(t, got, tt.want)
 		})
+	}
+}
+
+func TestBootstrapRunStopsWhenContextIsCanceled(t *testing.T) {
+	setCLIKubeconfig(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	command := &BootstrapCmd{
+		Namespace:       "octoba",
+		NATSURL:         "nats://nats.octoba.svc:4222",
+		NATSSecret:      "nats",
+		NATSStream:      "octoba",
+		DispatchTimeout: "1h",
+	}
+	err := command.run(ctx, &App{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("run() error = %v, want context.Canceled", err)
 	}
 }
 

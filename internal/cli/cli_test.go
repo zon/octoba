@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,6 +11,32 @@ import (
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/version"
 )
+
+func setCLIKubeconfig(t *testing.T) {
+	t.Helper()
+
+	path := filepath.Join(t.TempDir(), "kubeconfig")
+	contents := `apiVersion: v1
+kind: Config
+clusters:
+- name: test
+  cluster:
+    server: http://127.0.0.1:1
+contexts:
+- name: test
+  context:
+    cluster: test
+    user: test
+current-context: test
+users:
+- name: test
+  user: {}
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatalf("write kubeconfig: %v", err)
+	}
+	t.Setenv("KUBECONFIG", path)
+}
 
 func TestHelpShowsCommandUsage(t *testing.T) {
 	tests := []struct {
