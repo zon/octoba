@@ -3,6 +3,7 @@
 package webhooks
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -623,6 +624,31 @@ func TestHandlerOmitsMessageIDWithoutDelivery(t *testing.T) {
 	}
 }
 
+func TestHandlerPublishesWithRequestContext(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request = request.WithContext(ctx)
+	request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+	request.Header.Set("X-GitHub-Event", "push")
+
+	publisher := &fakeHandlerPublisher{}
+	response := httptest.NewRecorder()
+	newTestHandler(publisher).ServeHTTP(response, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 {
+		t.Fatalf("publish calls = %d, want one", publisher.publishes)
+	}
+	if len(publisher.contexts) != 1 || publisher.contexts[0] != ctx {
+		t.Errorf("publish context = %v, want request context", publisher.contexts)
+	}
+}
+
 func TestHandlerReturnsServiceUnavailableWithoutAcknowledgement(t *testing.T) {
 	publisher := &fakeHandlerPublisher{skipAck: true}
 	handler := newTestHandler(publisher)
@@ -838,13 +864,22 @@ type fakeHandlerPublisher struct {
 	skipAck   bool
 	publishes int
 	messages  []*nats.Msg
+	contexts  []context.Context
 }
 
 func (p *fakeHandlerPublisher) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error) {
+	var ctx context.Context
+	for _, option := range options {
+		if contextOption, ok := option.(nats.ContextOpt); ok {
+			ctx = contextOption.Context
+		}
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	p.publishes++
+	p.contexts = append(p.contexts, ctx)
 	if p.err != nil {
 		return nil, p.err
 	}
