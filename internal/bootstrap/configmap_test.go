@@ -2,6 +2,7 @@ package bootstrap
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -146,6 +147,33 @@ func TestRenderConfigMap(t *testing.T) {
 			}
 			if gotTTL != tt.limits.WorkflowTTL {
 				t.Errorf("limits.workflowTTL = %s, want %s", gotTTL, tt.limits.WorkflowTTL)
+			}
+		})
+	}
+}
+
+func TestRenderConfigMapRejectsInvalidPayload(t *testing.T) {
+	zero := resource.MustParse("0")
+	negative := resource.MustParse("-1Mi")
+
+	tests := []struct {
+		name      string
+		payload   *resource.Quantity
+		wantError string
+	}{
+		{name: "missing payload", wantError: "required"},
+		{name: "zero payload", payload: &zero, wantError: "positive"},
+		{name: "negative payload", payload: &negative, wantError: "positive"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := RenderConfigMap("octoba", Connection{}, "octoba", Limits{NATSPayload: tt.payload})
+			if err == nil {
+				t.Fatal("RenderConfigMap() error = nil, want an error")
+			}
+			if !strings.Contains(err.Error(), tt.wantError) {
+				t.Errorf("RenderConfigMap() error = %q, want it to contain %q", err, tt.wantError)
 			}
 		})
 	}
