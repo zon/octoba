@@ -77,7 +77,7 @@ The CronWorkflow carries the `OctobaConfig` ownerReference. Kubernetes garbage c
 
 The controller reconciles a CronWorkflow like a WorkflowTemplate and work ConfigMap. It validates each cron expression as [Argo Workflows](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/) does and validates the schedule fields. It checks the CronWorkflow CRD when the spec has a schedule. It creates, updates, or deletes CronWorkflows to match the spec. It sets `Ready=False` with `NameConflict` when a generated name belongs to another config.
 
-When a CronWorkflow write fails, the controller sets `Ready=False` with `Invalid`. The controller retries on the next event or resync.
+When a CronWorkflow write fails, the controller sets `Ready=False` with `Error`. The controller retries on the next event or resync.
 
 The controller recreates a CronWorkflow that someone deletes outside Octoba on the next reconcile or resync. It does not watch CronWorkflows.
 

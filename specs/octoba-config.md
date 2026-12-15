@@ -269,6 +269,13 @@ The controller SHALL be the only component that updates the stream and manages c
 - THEN it sets `Ready=False` with `reason: MissingSecret`
 - AND it creates no WorkflowTemplate, work ConfigMap, or CronWorkflow
 
+#### Scenario: Transient failure is retried
+
+- GIVEN a config and a Kubernetes or internal failure during reconciliation
+- WHEN the controller reconciles
+- THEN it sets `Ready=False` with `reason: Error`
+- AND it retries on the next event or resync
+
 #### Scenario: Name conflict is reported
 
 - GIVEN a generated WorkflowTemplate, work ConfigMap, or CronWorkflow name owned by another resource
@@ -280,7 +287,7 @@ The controller SHALL be the only component that updates the stream and manages c
 
 - GIVEN a schedule whose CronWorkflow the API rejects
 - WHEN the controller reconciles
-- THEN it sets `Ready=False` with `reason: Invalid`
+- THEN it sets `Ready=False` with `reason: Error`
 - AND it retries on the next event or resync
 
 #### Scenario: Stream rejects a subject
@@ -321,6 +328,7 @@ The `Ready` condition SHALL carry a reason and a message. The reasons SHALL be:
 
 * `Reconciled`
 * `Invalid`
+* `Error`
 * `MissingSecret`
 * `StreamRejectedSubject`
 * `StreamEpochChanged`

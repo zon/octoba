@@ -80,7 +80,7 @@ The controller SHALL validate each schedule cron expression as [Argo Workflows](
 
 The controller SHALL create, update, or delete CronWorkflows to match the spec. It SHALL set `Ready=False` with `reason: NameConflict` when a generated name belongs to another config.
 
-When a CronWorkflow write fails, the controller SHALL set `Ready=False` with `reason: Invalid`. It SHALL retry on the next event or resync.
+When a CronWorkflow write fails, the controller SHALL set `Ready=False` with `reason: Error`. It SHALL retry on the next event or resync.
 
 The controller SHALL recreate a CronWorkflow that someone deletes outside Octoba on the next reconcile or resync. It MUST NOT watch CronWorkflows.
 
@@ -121,7 +121,7 @@ The controller SHALL recreate a CronWorkflow that someone deletes outside Octoba
 
 - GIVEN a CronWorkflow write that fails
 - WHEN the controller reconciles
-- THEN it sets `Ready=False` with `reason: Invalid`
+- THEN it sets `Ready=False` with `reason: Error`
 - AND it retries on the next event or resync
 
 #### Scenario: External deletion is repaired
