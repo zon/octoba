@@ -61,7 +61,7 @@ A trigger dead letter carries a JSON envelope:
 
 `failure` holds the failure values:
 
-* `phase` — `dispatch` or `work`
+* `phase` — `dispatch`, `input`, or `work`. Input failures (source fetch, stream epoch, or input schema) use `input`. Other work failures use `work`
 * `workflow` — The configured workflow name
 * `namespace` — The namespace the workflow runs in
 * `attempt` — The failed attempt, starting at 1. For dispatch, it is the delivery count up to the dispatch attempt limit
@@ -87,7 +87,7 @@ The dead letter carries the same failure and source values in NATS headers with 
 
 A header-only failure also sets `Octoba-Body-Missing: true`.
 
-Octoba sets `Nats-Msg-Id` from the source stream, stream epoch, sequence, target namespace, workflow name, and phase. A retry within the duplicate window does not publish a second dead letter.
+Octoba sets `Nats-Msg-Id` from the source stream, stream epoch, sequence, target namespace, workflow name, and phase. An input failure and a work failure for the same source message get different IDs. A retry within the duplicate window does not publish a second dead letter.
 
 ## Schedule
 
@@ -136,7 +136,7 @@ The WorkflowTemplate sets its retry limit from `attempts`. The limit is one less
 
 On a failure after it fetches the message, `octoba work` publishes the dead letter only on the last attempt. It then exits with 1, so the Workflow shows the failure. Earlier attempts exit without publishing, and Argo retries the step.
 
-If `octoba work` cannot fetch the source message, the epoch differs, or the source body fails the input schema, it publishes a header-only failure and exits with 3. The WorkflowTemplate does not retry exit code 3. A schedule step never fetches a source message and never exits with 3.
+If `octoba work` cannot fetch the source message, the epoch differs, or the source body fails the input schema, it publishes a header-only failure with phase `input` and exits with 3. The WorkflowTemplate does not retry exit code 3. A schedule step never fetches a source message and never exits with 3.
 
 The command may run more than once before the dead letter. A dead letter does not undo outputs that the workflow already published. See [Work](work.md).
 

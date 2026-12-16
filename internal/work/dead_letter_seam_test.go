@@ -383,7 +383,7 @@ func TestExecuteDeadLetterHeaderOnlyForInvalidBody(t *testing.T) {
 	if err == nil {
 		t.Fatal("Execute() error = nil, want a command failure")
 	}
-	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
+	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed", DeadLetterPhaseWork)
 }
 
 func TestExecuteDeadLetterHeaderOnlyForOversizedEnvelope(t *testing.T) {
@@ -401,7 +401,7 @@ func TestExecuteDeadLetterHeaderOnlyForOversizedEnvelope(t *testing.T) {
 	if err == nil {
 		t.Fatal("Execute() error = nil, want a command failure")
 	}
-	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
+	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed", DeadLetterPhaseWork)
 }
 
 func TestRunDeadLetterHeaderOnlyWhenSourceFetchFails(t *testing.T) {
@@ -434,7 +434,7 @@ func TestRunDeadLetterHeaderOnlyWhenSourceFetchFails(t *testing.T) {
 	if runner.calls != 0 {
 		t.Errorf("runner calls = %d, want no command", runner.calls)
 	}
-	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
+	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed", DeadLetterPhaseInput)
 	if got := publisher.messages[0].Header.Get(deadLetterHeaderPrefix + "Attempt"); got != "1" {
 		t.Errorf("Octoba-Attempt = %q, want the failed attempt 1", got)
 	}
@@ -540,7 +540,7 @@ func TestRunDeadLetterHeaderOnlyWhenEpochDiffers(t *testing.T) {
 	if runner.calls != 0 {
 		t.Errorf("runner calls = %d, want no command", runner.calls)
 	}
-	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
+	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed", DeadLetterPhaseInput)
 	if got := publisher.messages[0].Header.Get(deadLetterHeaderPrefix + "Epoch"); got != args.Epoch {
 		t.Errorf("Octoba-Epoch = %q, want %q", got, args.Epoch)
 	}
@@ -605,7 +605,7 @@ deadLetter:
 	if runner.calls != 0 {
 		t.Errorf("runner calls = %d, want no command", runner.calls)
 	}
-	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
+	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed", DeadLetterPhaseInput)
 }
 
 func TestRunInputSchemaFailureWithoutDeadLetterPublishesNothing(t *testing.T) {
@@ -716,7 +716,7 @@ deadLetter:
 	if runner.calls != 0 {
 		t.Errorf("runner calls = %d, want no command", runner.calls)
 	}
-	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
+	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed", DeadLetterPhaseInput)
 }
 
 func TestRunScheduleNeverChecksInputSchema(t *testing.T) {
@@ -790,6 +790,33 @@ func TestExecuteDeadLetterDuplicateSuppression(t *testing.T) {
 	}
 	if len(publisher.messages) != 1 {
 		t.Fatalf("stored %d dead letters, want the duplicate window to keep one", len(publisher.messages))
+	}
+}
+
+func TestInputAndWorkDeadLettersHaveDistinctMessageIDs(t *testing.T) {
+	publisher := &fakePublisher{}
+	plan := newDeadLetterPlan(1, 0)
+	ctx := context.Background()
+
+	if err := publishInputDeadLetter(ctx, publisher, fakeClock{now: deadLetterNow}, plan.Config, plan.Args, plan.Source, errors.New("invalid input")); err != nil {
+		t.Fatalf("publishInputDeadLetter() error = %v", err)
+	}
+	err := (&Executor{
+		Filesystem: newFakeFilesystem(),
+		Clock:      fakeClock{now: deadLetterNow},
+		Runner:     &fakeRunner{err: &CommandFailure{Code: 1}},
+		Publisher:  publisher,
+	}).Execute(ctx, plan)
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a command failure")
+	}
+	if len(publisher.messages) != 2 {
+		t.Fatalf("stored %d dead letters, want one input and one work dead letter", len(publisher.messages))
+	}
+	for i, want := range []string{DeadLetterPhaseInput, DeadLetterPhaseWork} {
+		if got := publisher.messages[i].Header.Get(deadLetterHeaderPrefix + "Phase"); got != want {
+			t.Errorf("dead letter %d phase = %q, want %q", i, got, want)
+		}
 	}
 }
 
@@ -904,7 +931,7 @@ deadLetter:
 `
 }
 
-func assertHeaderOnlyDeadLetter(t *testing.T, publisher *fakePublisher, subject string) {
+func assertHeaderOnlyDeadLetter(t *testing.T, publisher *fakePublisher, subject, phase string) {
 	t.Helper()
 
 	if len(publisher.messages) != 1 {
@@ -920,8 +947,8 @@ func assertHeaderOnlyDeadLetter(t *testing.T, publisher *fakePublisher, subject 
 	if got := published.Header.Get(deadLetterBodyMissing); got != "true" {
 		t.Errorf("%s = %q, want true", deadLetterBodyMissing, got)
 	}
-	if published.Header.Get(deadLetterHeaderPrefix+"Phase") != DeadLetterPhaseWork {
-		t.Errorf("Octoba-Phase = %q, want work", published.Header.Get(deadLetterHeaderPrefix+"Phase"))
+	if got := published.Header.Get(deadLetterHeaderPrefix + "Phase"); got != phase {
+		t.Errorf("Octoba-Phase = %q, want %q", got, phase)
 	}
 	if published.Header.Get(deadLetterHeaderPrefix+"Subject") != "orders.created" {
 		t.Errorf("Octoba-Subject = %q, want orders.created", published.Header.Get(deadLetterHeaderPrefix+"Subject"))

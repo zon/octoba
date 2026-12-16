@@ -12,6 +12,9 @@ import (
 )
 
 const (
+	// DeadLetterPhaseInput is the dead-letter phase for input failures.
+	DeadLetterPhaseInput = "input"
+
 	// DeadLetterPhaseWork is the dead-letter phase for work failures.
 	DeadLetterPhaseWork = "work"
 
@@ -57,7 +60,7 @@ func publishWorkDeadLetter(ctx context.Context, publisher MessagePublisher, plan
 		return nil
 	}
 
-	failed := newDeadLetterFailure(plan.Args, failure, now)
+	failed := newDeadLetterFailure(DeadLetterPhaseWork, plan.Args, failure, now)
 	if plan.Args.Run != "" {
 		failed.Schedule = plan.Config.Cron
 		message := renderScheduleDeadLetter(plan.Config.DeadLetter.Subject, failed, plan.Settings.PayloadLimit)
@@ -81,7 +84,7 @@ func publishInputDeadLetter(ctx context.Context, publisher MessagePublisher, clo
 	if clock != nil {
 		now = clock.Now()
 	}
-	failed := newDeadLetterFailure(args, failure, now)
+	failed := newDeadLetterFailure(DeadLetterPhaseInput, args, failure, now)
 	message := renderWorkDeadLetter(work.DeadLetter.Subject, failed, deadLetterSource(source, args), 0, true)
 	return publishDeadLetter(ctx, publisher, message)
 }
@@ -217,9 +220,9 @@ func deadLetterSource(source Source, args Args) DeadLetterSource {
 	}
 }
 
-func newDeadLetterFailure(args Args, failure error, now time.Time) DeadLetterFailure {
+func newDeadLetterFailure(phase string, args Args, failure error, now time.Time) DeadLetterFailure {
 	return DeadLetterFailure{
-		Phase:     DeadLetterPhaseWork,
+		Phase:     phase,
 		Workflow:  args.Name,
 		Namespace: args.Namespace,
 		Attempt:   failedAttempt(args),
