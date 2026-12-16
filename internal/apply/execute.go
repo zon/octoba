@@ -449,10 +449,12 @@ func renderGitSecret(
 	if !changed {
 		return secret, false, nil
 	}
-	if needs.https || hasGitHubAppKeys(secret) {
-		secret.Type = corev1.SecretTypeOpaque
-	} else {
-		secret.Type = corev1.SecretTypeSSHAuth
+	if existing == nil || existing.Type == "" {
+		if needs.https || hasGitHubAppKeys(secret) {
+			secret.Type = corev1.SecretTypeOpaque
+		} else {
+			secret.Type = corev1.SecretTypeSSHAuth
+		}
 	}
 	return secret, true, nil
 }

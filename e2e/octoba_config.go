@@ -44,7 +44,8 @@ func waitForOctobaConfigStatus(
 		}
 		last = nil
 		status = current
-		return status.Consumer != "" && status.Epoch != "" && status.Resume > 0 && len(status.Patterns) > 0, nil
+		return octobaConfigReady(config, status) &&
+			status.Consumer != "" && status.Epoch != "" && status.Resume > 0 && len(status.Patterns) > 0, nil
 	})
 	if err != nil {
 		if last != nil {
@@ -95,12 +96,7 @@ func waitForOctobaConfigReady(
 		}
 		last = nil
 		status = current
-		for _, condition := range current.Conditions {
-			if condition.Type == "Ready" {
-				return condition.Status == "True", nil
-			}
-		}
-		return false, nil
+		return octobaConfigReady(config, status), nil
 	})
 	if err != nil {
 		if last != nil {
@@ -121,6 +117,19 @@ func waitForOctobaConfigReady(
 		)
 	}
 	return status, nil
+}
+
+func octobaConfigReady(config *unstructured.Unstructured, status apply.OctobaConfigStatus) bool {
+	generation := config.GetGeneration()
+	if status.ObservedGeneration != generation {
+		return false
+	}
+	for _, condition := range status.Conditions {
+		if condition.Type == "Ready" {
+			return condition.Status == "True" && condition.ObservedGeneration == generation
+		}
+	}
+	return false
 }
 
 // dumpControllerLogs writes the controller pod logs so a failed wait shows why

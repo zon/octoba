@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"reflect"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -54,5 +56,31 @@ func TestPortForwardURL(t *testing.T) {
 
 	if _, ok := portForwardURL("Forwarding from [::1]:43210 -> 443"); ok {
 		t.Error("portForwardURL() matched an IPv6 forwarding line, want only the chosen address")
+	}
+}
+
+func TestSyncBufferConcurrentAccess(t *testing.T) {
+	const writes = 1000
+	const line = "line\n"
+
+	var buffer syncBuffer
+	var wait sync.WaitGroup
+	wait.Add(1)
+	go func() {
+		defer wait.Done()
+		for range writes {
+			if _, err := buffer.Write([]byte(line)); err != nil {
+				t.Errorf("Write() error = %v", err)
+				return
+			}
+		}
+	}()
+	for range writes {
+		_ = buffer.String()
+	}
+	wait.Wait()
+
+	if got, want := buffer.String(), strings.Repeat(line, writes); got != want {
+		t.Errorf("String() = %q, want %q", got, want)
 	}
 }

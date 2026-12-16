@@ -43,7 +43,7 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 	}
 	for _, input := range plan.Inputs {
 		if err := filesystem.WriteFile(input.Path, input.Data, 0o644); err != nil {
-			return fmt.Errorf("write input file %q: %w", input.Path, err)
+			return e.fail(ctx, plan, fmt.Errorf("write input file %q: %w", input.Path, err))
 		}
 	}
 

@@ -40,5 +40,6 @@ webhooks:
   tls:
     # Existing Secret, or the Secret cert-manager writes.
     secret: ""
+    # Certificate DNS names. Required when the chart creates the Certificate.
     dnsNames: []
   repos: []

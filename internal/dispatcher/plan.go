@@ -127,8 +127,12 @@ func BuildStartupPlan(inputs []StartupInput) *Plan {
 // BuildCleanupPlan removes consumers and state ConfigMaps that no longer have
 // a dispatcher ConfigMap.
 func BuildCleanupPlan(input CleanupInput) *Plan {
-	expectedConsumers, expectedStates := expectedResources(input.ConfigMaps)
-	plan := &Plan{}
+	expectedConsumers, expectedStates, failures := expectedResources(input.ConfigMaps)
+	plan := &Plan{Failures: failures}
+	// Keep all resources while a dispatcher ConfigMap cannot be identified.
+	if len(failures) > 0 {
+		return plan
+	}
 
 	consumers := append([]string(nil), input.Consumers...)
 	sort.Strings(consumers)
@@ -166,12 +170,17 @@ func BuildCleanupPlan(input CleanupInput) *Plan {
 	return plan
 }
 
-func expectedResources(configMaps []*corev1.ConfigMap) (map[string]struct{}, map[string]struct{}) {
+func expectedResources(configMaps []*corev1.ConfigMap) (map[string]struct{}, map[string]struct{}, []Failure) {
 	consumers := make(map[string]struct{}, len(configMaps))
 	states := make(map[string]struct{}, len(configMaps))
+	var failures []Failure
 	for _, configMap := range configMaps {
 		name, err := ConsumerName(configMap)
 		if err != nil {
+			failures = append(failures, Failure{
+				ConfigMap: configMapKey(configMap),
+				Err:       err,
+			})
 			continue
 		}
 		config, err := readConfig(configMap)
@@ -185,7 +194,7 @@ func expectedResources(configMaps []*corev1.ConfigMap) (map[string]struct{}, map
 		}
 		states[stateName] = struct{}{}
 	}
-	return consumers, states
+	return consumers, states, failures
 }
 
 func buildStartupOperations(input StartupInput) ([]Operation, error) {

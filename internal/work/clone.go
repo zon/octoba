@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -66,7 +67,7 @@ func (GitCloner) Clone(ctx context.Context, clone Clone) error {
 
 	output, err := command.CombinedOutput()
 	if err != nil {
-		message := redactToken(strings.TrimSpace(string(output)), clone.Token)
+		message := redactToken(strings.TrimSpace(string(output)), strings.TrimSpace(clone.Token))
 		if message == "" {
 			return fmt.Errorf("clone %q into %q: %w", clone.URL, clone.Directory, err)
 		}
@@ -99,8 +100,11 @@ func cloneSpecs(ctx context.Context, repos []config.Repo, workspace, gitDir stri
 				if _, err := os.Stat(privateKey); err != nil {
 					return nil, fmt.Errorf("read SSH private key %q: %w", privateKey, err)
 				}
-				if _, err := os.Stat(filepath.Join(gitDir, GitKnownHostsFile)); err == nil {
-					knownHosts = filepath.Join(gitDir, GitKnownHostsFile)
+				knownHostsPath := filepath.Join(gitDir, GitKnownHostsFile)
+				if _, err := os.Stat(knownHostsPath); err == nil {
+					knownHosts = knownHostsPath
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return nil, fmt.Errorf("read SSH known hosts %q: %w", knownHostsPath, err)
 				}
 				sshPrepared = true
 			}

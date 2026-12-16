@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Apply and delete a repository's `OctobaConfig` and the Secrets it needs. The controller owns rendering, stream changes, and consumers. See [Commands Design](../docs/design/commands.md#octoba-apply), [OctobaConfig Design](../docs/design/octoba-config.md), and [Git Auth Design](../docs/design/git-auth.md).
+Apply and delete a repository's `OctobaConfig` and the Secrets it needs. The controller owns rendering, stream changes, webhook routes, and consumers. See [Commands Design](../docs/design/commands.md#octoba-apply), [OctobaConfig Design](../docs/design/octoba-config.md), and [Git Auth Design](../docs/design/git-auth.md).
 
 ## Requirements
 
@@ -32,7 +32,7 @@ It SHALL fail when:
 
 It SHALL print the latest `Ready` condition reason and message on failure.
 
-It MUST NOT connect to NATS. It MUST NOT render WorkflowTemplates, work ConfigMaps, CronWorkflows, consumers, or stream subjects.
+It MUST NOT connect to NATS. It MUST NOT render WorkflowTemplates, work ConfigMaps, CronWorkflows, webhook routes, consumers, or stream subjects.
 
 It SHALL manage one `OctobaConfig` per repository. It MUST NOT delete generated resources. The controller removes resources the spec no longer produces.
 
@@ -103,7 +103,7 @@ It SHALL manage one `OctobaConfig` per repository. It MUST NOT delete generated 
 
 The `OctobaConfig` SHALL carry `app.kubernetes.io/managed-by: Octoba`, `app.kubernetes.io/part-of: <identifier>`, and the `octoba.io/repo` annotation.
 
-The [controller](octoba-config.md#requirement-resource-set) SHALL own the generated WorkflowTemplates, work ConfigMaps, CronWorkflows, and the OpenCode Secret.
+The [controller](octoba-config.md#requirement-resource-set) SHALL own the generated WorkflowTemplates, work ConfigMaps, CronWorkflows, and the OpenCode Secret. It SHALL also maintain the `webhook-routes` ConfigMap in the Octoba namespace.
 
 Shared resources SHALL carry `app.kubernetes.io/managed-by: Helm` and no `part-of` or `instance` label. The chart owns them.
 
@@ -241,6 +241,7 @@ It SHALL accept `--repo` and `--timeout`. `--repo` SHALL default to the Git orig
 - THEN the `OctobaConfig` no longer exists
 - AND the finalizer removed the consumer
 - AND the generated resources are gone
+- AND the controller removed the config's webhook route
 
 #### Scenario: Delete is idempotent
 
@@ -259,7 +260,7 @@ It SHALL accept `--repo` and `--timeout`. `--repo` SHALL default to the Git orig
 
 ### Requirement: Validation and Ordering
 
-`octoba apply` SHALL validate every field, default, mutual exclusion, trigger and schedule name, schedule cron expression, schedule field restriction, output, dead-letter subject, Secret, namespace, schema name, schema file, and schema document before it writes the `OctobaConfig`.
+`octoba apply` SHALL validate every field, default, mutual exclusion, webhook subject, webhook event, webhook filter, trigger and schedule name, schedule cron expression, schedule field restriction, output, dead-letter subject, Secret, namespace, schema name, schema file, and schema document before it writes the `OctobaConfig`.
 
 A validation failure MUST change no resource.
 
@@ -279,6 +280,13 @@ The controller SHALL revalidate the CR because it can change without apply.
 - GIVEN a config with a schema file that does not compile
 - WHEN the user runs `octoba apply`
 - THEN the command exits non-zero with an error naming the schema
+- AND it writes no `OctobaConfig`
+
+#### Scenario: Invalid webhook writes nothing
+
+- GIVEN a config with a webhook subject containing `*`
+- WHEN the user runs `octoba apply`
+- THEN the command exits non-zero with an error naming the webhook subject
 - AND it writes no `OctobaConfig`
 
 #### Scenario: Secrets are written first

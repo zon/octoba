@@ -26,6 +26,6 @@ LABEL org.opencontainers.image.description="Create container event flows with Ar
 
 COPY --from=build /out/octoba /usr/local/bin/octoba
 
-ENV PATH=/usr/local/bin:${PATH}
+ENV PATH=/usr/local/bin
 
 ENTRYPOINT ["/usr/local/bin/octoba"]
