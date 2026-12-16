@@ -1,6 +1,7 @@
 package webhooks
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -131,7 +132,7 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	if err := h.publish(subjects, body, request.Header); err != nil {
+	if err := h.publish(request.Context(), subjects, body, request.Header); err != nil {
 		response.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
@@ -251,7 +252,12 @@ func (h *Handler) logf(format string, values ...any) {
 	logger.Printf(format, values...)
 }
 
-func (h *Handler) publish(subjects []string, body []byte, requestHeader http.Header) error {
+func (h *Handler) publish(
+	ctx context.Context,
+	subjects []string,
+	body []byte,
+	requestHeader http.Header,
+) error {
 	if h.publisher == nil {
 		return errors.New("publish webhook: publisher is nil")
 	}
@@ -275,7 +281,7 @@ func (h *Handler) publish(subjects []string, body []byte, requestHeader http.Hea
 			Header:  messageHeaders,
 			Data:    body,
 		}
-		ack, err := h.publisher.PublishMsg(message)
+		ack, err := h.publisher.PublishMsg(message, nats.Context(ctx))
 		if err != nil {
 			failures = append(failures, fmt.Errorf("publish webhook to %q: %w", subject, err))
 			continue
