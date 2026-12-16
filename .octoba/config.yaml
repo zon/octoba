@@ -39,6 +39,16 @@ webhooks:
           values: [dev]
         - path: workflow_run.name
           values: [Release]
+  github.zon/octoba.workflow-failure:
+    events: [workflow_run]
+    filters:
+      require:
+        - path: action
+          values: [completed]
+        - path: workflow_run.conclusion
+          values: [failure]
+        - path: workflow_run.head_branch
+          values: [dev]
 
 triggers:
   github.zon/octoba.pr-comment:
@@ -59,6 +69,10 @@ triggers:
       5. If you cannot complete the request, for example because a conflict needs a decision you cannot make, push nothing and explain why in your reply.
 
       Reply with a response to the comment. Answer a review comment in its review thread. Answer a conversation comment with a new comment on the pull request conversation.
+
+  github.zon/octoba.workflow-failure:
+    mutex: true
+    prompt: Use the fix-workflow skill to fix the failed GitHub Actions workflow run from the input payload and open the pull request against dev.
 
   octoba.update:
     mutex: dependencies-update
