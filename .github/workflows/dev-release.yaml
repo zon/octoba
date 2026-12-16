@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   release:
-    uses: ./.github/workflows/release-pipeline.yml
+    uses: ./.github/workflows/release-pipeline.yaml
     permissions:
       contents: write
       packages: write
