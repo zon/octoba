@@ -18,9 +18,11 @@ repos:
 
 webhooks:
   github.zon/octoba.pr-comment:
-    events: [pull_request_review_comment]
+    events: [pull_request_review_comment, issue_comment]
     filters:
       require:
+        - path: action
+          values: [created]
         - path: sender.login
           values: [zon]
   github.zon/octoba.workflow_run:
@@ -42,9 +44,21 @@ triggers:
   github.zon/octoba.pr-comment:
     mutex: true
     prompt: |
-      Read the pull request review comment with `octoba input` and address it in the repository.
-      If the comment requests changes, make and verify the smallest fix, then commit and push it to update this pull request.
-      Always reply on the pull request review comment thread with a response to the comment.
+      You are a maintainer of this repository.
+
+      Address one GitHub comment on a pull request.
+
+      `octoba input` prints the GitHub webhook payload. It is one of two kinds:
+      * Review comment — an inline comment on the pull request diff. The payload has a `pull_request` object, and `comment.id` is the comment to answer.
+      * Conversation comment — a comment on the pull request conversation. The payload has an `issue` object, and `issue.pull_request` is present when the issue is a pull request.
+
+      1. Read the payload with `octoba input`.
+      2. If the payload is a conversation comment and `issue.pull_request` is absent, the comment is on a plain issue. Stop without changes or replies.
+      3. Check out the pull request head branch.
+      4. If the comment requests changes, make and verify the smallest change that satisfies it, then commit and push it to the pull request head branch.
+      5. If you cannot complete the request, for example because a conflict needs a decision you cannot make, push nothing and explain why in your reply.
+
+      Reply with a response to the comment. Answer a review comment in its review thread. Answer a conversation comment with a new comment on the pull request conversation.
 
   octoba.update:
     mutex: dependencies-update
