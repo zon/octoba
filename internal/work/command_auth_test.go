@@ -30,8 +30,10 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 			wantRepoDir: "work",
 			wantEnv: map[string]string{
 				"GH_TOKEN":            "token-work",
+				"GITHUB_TOKEN":        "",
 				"GH_HOST":             "",
 				"GH_ENTERPRISE_TOKEN": "",
+				"GH_CONFIG_DIR":       "",
 			},
 			wantGitConfigKey: "credential.https://github.com.helper",
 		},
@@ -45,8 +47,10 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 			wantRepoDir: "first",
 			wantEnv: map[string]string{
 				"GH_TOKEN":            "token-first",
+				"GITHUB_TOKEN":        "",
 				"GH_HOST":             "",
 				"GH_ENTERPRISE_TOKEN": "",
+				"GH_CONFIG_DIR":       "",
 			},
 			wantGitConfigKey: "credential.https://github.com.helper",
 		},
@@ -59,8 +63,10 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 			wantRepoDir: "octoba",
 			wantEnv: map[string]string{
 				"GH_TOKEN":            "token-octoba",
+				"GITHUB_TOKEN":        "",
 				"GH_HOST":             "",
 				"GH_ENTERPRISE_TOKEN": "",
+				"GH_CONFIG_DIR":       "",
 			},
 			wantGitConfigKey: "credential.https://github.com.helper",
 		},
@@ -73,8 +79,10 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 			wantRepoDir: "octoba",
 			wantEnv: map[string]string{
 				"GH_TOKEN":            "",
+				"GITHUB_TOKEN":        "",
 				"GH_HOST":             "github.example.com",
 				"GH_ENTERPRISE_TOKEN": "token-octoba",
+				"GH_CONFIG_DIR":       "",
 			},
 			wantGitConfigKey: "credential.https://github.example.com.helper",
 		},
@@ -85,8 +93,10 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 			},
 			wantEnv: map[string]string{
 				"GH_TOKEN":            "",
+				"GITHUB_TOKEN":        "",
 				"GH_HOST":             "",
 				"GH_ENTERPRISE_TOKEN": "",
+				"GH_CONFIG_DIR":       "",
 			},
 		},
 	}
@@ -107,8 +117,10 @@ func TestExecuteSetsCommandAuthentication(t *testing.T) {
 				Environ: func() []string {
 					return []string{
 						"GH_TOKEN=stale",
+						"GITHUB_TOKEN=stale",
 						"GH_HOST=stale",
 						"GH_ENTERPRISE_TOKEN=stale",
+						"GH_CONFIG_DIR=stale",
 						"KEEP=value",
 					}
 				},

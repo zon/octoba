@@ -16,16 +16,22 @@ import (
 const (
 	// ConfigFilename is the webhooks config file under the config directory.
 	ConfigFilename = "webhooks.yaml"
+	// RoutesFilename is the webhook routes file under the config directory.
+	RoutesFilename = RoutesConfigMapKey
 	// CertificateFile is the TLS certificate file under the TLS directory.
 	CertificateFile = "tls.crt"
 	// KeyFile is the TLS private key file under the TLS directory.
 	KeyFile = "tls.key"
 	// DefaultReloadInterval is how often the gateway reloads its mounted files.
-	DefaultReloadInterval = time.Minute
+	DefaultReloadInterval = 5 * time.Second
 )
 
 const (
-	shutdownTimeout = 5 * time.Second
+	shutdownTimeout   = 5 * time.Second
+	readHeaderTimeout = 10 * time.Second
+	readTimeout       = 10 * time.Second
+	writeTimeout      = 10 * time.Second
+	idleTimeout       = 60 * time.Second
 )
 
 // Gateway serves the webhook handler over TLS and reloads its mounted files.
@@ -92,8 +98,12 @@ func (g *Gateway) Serve(ctx context.Context, listener net.Listener) error {
 	}
 
 	server := &http.Server{
-		Handler:   g.handler,
-		TLSConfig: g.TLSConfig(),
+		Handler:           g.handler,
+		TLSConfig:         g.TLSConfig(),
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
 	}
 	served := make(chan error, 1)
 	go func() {

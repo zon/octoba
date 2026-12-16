@@ -22,7 +22,7 @@ A workflow uses only the schemas it names. The controller writes those documents
 
 A trigger may set `input.schema`. [`octoba work`](work.md#input) validates the source body against that schema after it fetches the message and before it writes `/inputs/body.json`. It validates the body, not the headers or the subject.
 
-A bad body is an input failure. `octoba work` exits with code 3 and publishes a header-only work dead letter when the workflow has one. A retry cannot fix the message, so Argo does not retry the step. See [Dead Letter](dead-letter.md#work).
+A bad body is an input failure. See [Dead Letter](dead-letter.md#work) for the exit code and dead-letter behavior.
 
 A schedule has no source message. It must not set `input`.
 

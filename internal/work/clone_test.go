@@ -374,7 +374,7 @@ func TestCloneSpecsPinnedInstallation(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/7890/access_tokens":
 			tokenCalls.Add(1)
-			_, _ = fmt.Fprint(w, `{"token":"pinned-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"pinned-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		case r.Method == http.MethodGet:
 			lookupCalls.Add(1)
 			w.WriteHeader(http.StatusNotFound)
@@ -444,7 +444,7 @@ func TestCloneSpecsResolvedInstallation(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"id":456}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/456/access_tokens":
 			tokenCalls.Add(1)
-			_, _ = fmt.Fprint(w, `{"token":"resolved-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"resolved-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -491,7 +491,7 @@ func TestCloneSpecsMixedTransports(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"token":"https-token"}`)
+		_, _ = fmt.Fprint(w, `{"token":"https-token","expires_at":"2026-12-02T13:00:00Z"}`)
 	}))
 	defer server.Close()
 
@@ -546,6 +546,48 @@ func TestCloneSpecsMissingSSHPrivateKey(t *testing.T) {
 	}}, "/workspace", t.TempDir(), nil)
 	if err == nil || !strings.Contains(err.Error(), "read SSH private key") {
 		t.Fatalf("cloneSpecs() error = %v, want a missing SSH private key error", err)
+	}
+}
+
+func TestCloneSpecsKnownHostsStatError(t *testing.T) {
+	gitDir := t.TempDir()
+	privateKey := filepath.Join(gitDir, GitPrivateKeyFile)
+	if err := os.WriteFile(privateKey, []byte("key"), 0o600); err != nil {
+		t.Fatalf("write private key: %v", err)
+	}
+	knownHosts := filepath.Join(gitDir, GitKnownHostsFile)
+	if err := os.Symlink(knownHosts, knownHosts); err != nil {
+		t.Fatalf("create known hosts symlink loop: %v", err)
+	}
+
+	_, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI: "github.com/zon/octoba",
+		Dir: "octoba",
+	}}, "/workspace", gitDir, nil)
+	if err == nil || !strings.Contains(err.Error(), "read SSH known hosts") {
+		t.Fatalf("cloneSpecs() error = %v, want an SSH known hosts error", err)
+	}
+}
+
+func TestCloneSpecsMissingKnownHostsIsOptional(t *testing.T) {
+	gitDir := t.TempDir()
+	privateKey := filepath.Join(gitDir, GitPrivateKeyFile)
+	if err := os.WriteFile(privateKey, []byte("key"), 0o600); err != nil {
+		t.Fatalf("write private key: %v", err)
+	}
+
+	clones, err := cloneSpecs(context.Background(), []config.Repo{{
+		URI: "github.com/zon/octoba",
+		Dir: "octoba",
+	}}, "/workspace", gitDir, nil)
+	if err != nil {
+		t.Fatalf("cloneSpecs() error = %v", err)
+	}
+	if len(clones) != 1 {
+		t.Fatalf("clones = %+v, want one repository", clones)
+	}
+	if clones[0].KnownHosts != "" {
+		t.Errorf("known hosts = %q, want empty", clones[0].KnownHosts)
 	}
 }
 
@@ -609,6 +651,33 @@ func TestCloneSpecsTokenExchangeFailure(t *testing.T) {
 		!strings.Contains(err.Error(), "mint installation token") ||
 		!strings.Contains(err.Error(), "401") {
 		t.Fatalf("cloneSpecs() error = %v, want a token exchange error", err)
+	}
+}
+
+func TestGitClonerRedactsTrimmedToken(t *testing.T) {
+	const token = "installation-token-secret"
+	binDir := t.TempDir()
+	script := "#!/bin/sh\necho \"fatal: token " + token + " rejected\" >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake git: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err := (GitCloner{}).Clone(context.Background(), Clone{
+		URL:       "https://github.com/zon/octoba",
+		Directory: filepath.Join(t.TempDir(), "octoba"),
+		Transport: config.HTTPSTransport,
+		Host:      "github.com",
+		Token:     "\n  " + token + " \n",
+	})
+	if err == nil {
+		t.Fatal("Clone() error = nil, want a clone failure")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("Clone() error = %q, want the token redacted", err)
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Errorf("Clone() error = %q, want a redaction marker", err)
 	}
 }
 

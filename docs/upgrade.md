@@ -32,9 +32,9 @@ octoba apply
 
 The CRD is alpha and may change fields. Re-running `octoba apply` rewrites each `OctobaConfig` and waits for `Ready`. See [OctobaConfig](design/octoba-config.md#alpha).
 
-When the cluster receives GitHub webhooks and the chart has `webhooks.enabled: true`, the controller adds the webhook subjects after it reconciles the `webhooks` ConfigMap. You do not run a command.
+When the cluster receives GitHub webhooks and the chart has `webhooks.enabled: true`, the controller adds the webhook subjects from the repository configs to the stream and writes their routes to the `webhook-routes` ConfigMap. Re-apply every repository config so the controller receives its webhook routes.
 
-Use the new release version without `v` as the chart version and image tag. See [Helm](design/helm.md), [Webhooks](design/webhooks.md#subjects), and [Cluster Config](design/cluster-config.md#connection).
+Use the new release version without `v` as the chart version and image tag. See [Helm](design/helm.md), [Webhooks](design/webhooks.md#routing), and [Cluster Config](design/cluster-config.md#connection).
 
 ### 3. Rebuild work images for a new major version
 
@@ -64,6 +64,8 @@ A schedule needs the Argo `CronWorkflow` CRD. Install Argo Workflows with that C
 
 Add `schemas` to name JSON Schema documents. A trigger may set `input.schema` to validate its source body, and an output may set `schema` to validate its body. Each name must exist in `schemas`. See [Schema](design/schema.md), [Input](design/config.md#input), and [Output](design/config.md#output).
 
+Add `webhooks` entries to route GitHub events to exact NATS subjects. Each map key is the target subject. Move any repo `events` and `filters` from the chart `webhooks.repos` values into this map. The chart webhooks config keeps only the TLS Secret and each repo URI and secret. See [Config Webhooks](design/config.md#webhooks), [Webhooks Config](design/webhooks-config.md), and [Webhooks](design/webhooks.md#routing).
+
 ## Command Changes
 
 `octoba validate <subject> [<file>]` now reads the work ConfigMap and requires `<subject>` to name one of the workflow outputs. It accepts an optional file and reads standard input when the file is absent or `-`. See [Validate](design/commands.md#octoba-validate-subject-file).
@@ -72,4 +74,4 @@ Add `schemas` to name JSON Schema documents. A trigger may set `input.schema` to
 
 ## Flag Changes
 
-`octoba apply` no longer accepts `--image-repository`, `--image-tag`, or `--nats-url`. Set the workflow image in `.octoba/config.yaml` with the [Config Image](design/config.md#image) fields. `octoba apply` writes the `OctobaConfig` and waits for `Ready`. Octoba removes the `octoba webhooks` command. The controller adds the webhook subjects. `octoba bootstrap` no longer takes image flags or changes resources. It checks the NATS Secret and stream.
+`octoba apply` no longer accepts `--image-repository`, `--image-tag`, or `--nats-url`. Set the workflow image in `.octoba/config.yaml` with the [Config Image](design/config.md#image) fields. `octoba apply` writes the `OctobaConfig` and waits for `Ready`. Octoba removes the `octoba webhooks` command. The controller adds the webhook subjects from repository configs and writes the webhook routes. `octoba bootstrap` no longer takes image flags or changes resources. It checks the NATS Secret and stream.

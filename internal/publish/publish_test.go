@@ -5,10 +5,13 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
@@ -289,6 +292,77 @@ func TestRunUsesConfiguredPublishImage(t *testing.T) {
 	}
 }
 
+func TestRunRejectsConflictingPublishImageAcrossMatches(t *testing.T) {
+	first := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	first.Name = "repo-11111111"
+	first.Spec.PublishImage = &config.Image{Repository: "ghcr.io/zon/octoba", Tag: "1.0.0"}
+	second := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	second.Name = "repo-22222222"
+	second.Spec.PublishImage = &config.Image{Repository: "ghcr.io/zon/octoba", Tag: "2.0.0"}
+	client, dynamicClient := newPublishClients(t, first, second)
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want a publishImage conflict")
+	}
+	for _, want := range []string{"orders.created", first.Name, second.Name, "publishImage"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to name %q", err, want)
+		}
+	}
+	if workflows := createdWorkflows(t, dynamicClient); len(workflows) != 0 {
+		t.Errorf("created workflows = %d, want none", len(workflows))
+	}
+}
+
+func TestRunRejectsConflictingOctobaNamespaceAcrossMatches(t *testing.T) {
+	first := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	first.Name = "repo-11111111"
+	second := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	second.Name = "repo-22222222"
+	second.Spec.OctobaNamespace = "other"
+	client, dynamicClient := newPublishClients(t, first, second)
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+	})
+	if err == nil {
+		t.Fatal("Run() error = nil, want an octobaNamespace conflict")
+	}
+	for _, want := range []string{"orders.created", first.Name, second.Name, "octobaNamespace"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to name %q", err, want)
+		}
+	}
+	if workflows := createdWorkflows(t, dynamicClient); len(workflows) != 0 {
+		t.Errorf("created workflows = %d, want none", len(workflows))
+	}
+}
+
+func TestRunAllowsMatchingConfigsWithSamePublishSettings(t *testing.T) {
+	first := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	first.Name = "repo-11111111"
+	second := testPublishConfig(publishTrigger("orders-created", "orders.created"))
+	second.Name = "repo-22222222"
+	client, dynamicClient := newPublishClients(t, first, second)
+
+	err := Run(Args{Namespace: "orders", Subject: "orders.created"}, Runtime{
+		Client:  client,
+		Dynamic: dynamicClient,
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	workflows := createdWorkflows(t, dynamicClient)
+	if len(workflows) != 1 {
+		t.Fatalf("created workflows = %d, want 1", len(workflows))
+	}
+}
+
 func TestRunOmitsPayloadWhenFileIsAbsent(t *testing.T) {
 	cfg := testPublishConfig(publishTrigger("orders-created", "orders.created"))
 	client, dynamicClient := newPublishClients(t, cfg)
@@ -547,7 +621,7 @@ func TestSendPublishesEmptyPayload(t *testing.T) {
 	err := Send(context.Background(), "orders.created", nil, MessageRuntime{
 		Getenv:        func(name string) string { return env[name] },
 		CredentialDir: dir,
-		Connect: func(work.Settings, *corev1.Secret) (MessageClient, error) {
+		Connect: func(context.Context, work.Settings, *corev1.Secret) (MessageClient, error) {
 			return fakeClient, nil
 		},
 	})
@@ -562,6 +636,69 @@ func TestSendPublishesEmptyPayload(t *testing.T) {
 	}
 	if !fakeClient.closed {
 		t.Error("NATS client was not closed")
+	}
+}
+
+func TestSendStopsConnectingWhenContextEnds(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+
+	dir := t.TempDir()
+	if err := writeCredential(t, dir, "token", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		bootstrap.EnvNATSURL:    "nats://" + address,
+		bootstrap.EnvNATSAuth:   string(bootstrap.AuthToken),
+		bootstrap.EnvNATSTLS:    "false",
+		bootstrap.EnvNATSStream: "orders",
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	started := time.Now()
+	err = Send(ctx, "orders.created", nil, MessageRuntime{
+		Getenv:        func(name string) string { return env[name] },
+		CredentialDir: dir,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Send() error = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Errorf("Send() took %s, want it to stop when the context ends", elapsed)
+	}
+}
+
+func TestSendPassesContextToConnect(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeCredential(t, dir, "token", "secret"); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		bootstrap.EnvNATSURL:    "nats://nats:4222",
+		bootstrap.EnvNATSAuth:   string(bootstrap.AuthToken),
+		bootstrap.EnvNATSTLS:    "false",
+		bootstrap.EnvNATSStream: "orders",
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	fakeClient := &fakeMessageClient{}
+	err := Send(ctx, "orders.created", nil, MessageRuntime{
+		Getenv:        func(name string) string { return env[name] },
+		CredentialDir: dir,
+		Connect: func(connectCtx context.Context, _ work.Settings, _ *corev1.Secret) (MessageClient, error) {
+			if !errors.Is(connectCtx.Err(), context.Canceled) {
+				t.Errorf("Connect context error = %v, want context.Canceled", connectCtx.Err())
+			}
+			return fakeClient, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Send() error = %v", err)
 	}
 }
 
@@ -580,7 +717,7 @@ func TestRunMessageDecodesPayload(t *testing.T) {
 	err := RunMessage(context.Background(), "orders.created", encodePayload([]byte(`{"order":1}`)), MessageRuntime{
 		Getenv:        func(name string) string { return env[name] },
 		CredentialDir: dir,
-		Connect: func(work.Settings, *corev1.Secret) (MessageClient, error) {
+		Connect: func(context.Context, work.Settings, *corev1.Secret) (MessageClient, error) {
 			return fakeClient, nil
 		},
 	})

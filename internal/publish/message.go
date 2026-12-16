@@ -22,7 +22,7 @@ type MessageClient interface {
 type MessageRuntime struct {
 	Getenv        func(string) string
 	CredentialDir string
-	Connect       func(work.Settings, *corev1.Secret) (MessageClient, error)
+	Connect       func(context.Context, work.Settings, *corev1.Secret) (MessageClient, error)
 }
 
 func (r MessageRuntime) withDefaults() MessageRuntime {
@@ -33,8 +33,8 @@ func (r MessageRuntime) withDefaults() MessageRuntime {
 		r.CredentialDir = work.CredentialDir
 	}
 	if r.Connect == nil {
-		r.Connect = func(settings work.Settings, secret *corev1.Secret) (MessageClient, error) {
-			client, err := work.Connect(settings, secret)
+		r.Connect = func(ctx context.Context, settings work.Settings, secret *corev1.Secret) (MessageClient, error) {
+			client, err := work.ConnectContext(ctx, settings, secret)
 			if err != nil {
 				return nil, err
 			}
@@ -79,7 +79,7 @@ func Send(ctx context.Context, subject string, data []byte, runtime MessageRunti
 	if err != nil {
 		return err
 	}
-	client, err := runtime.Connect(settings, secret)
+	client, err := runtime.Connect(ctx, settings, secret)
 	if err != nil {
 		return fmt.Errorf("publish message to subject %q: connect to NATS: %w", subject, err)
 	}

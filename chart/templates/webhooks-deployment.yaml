@@ -25,10 +25,20 @@ spec:
       labels:
         {{- include "octoba.webhooksLabels" . | nindent 8 }}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       volumes:
         - name: config
-          configMap:
-            name: webhooks
+          projected:
+            sources:
+              - configMap:
+                  name: webhooks
+              - configMap:
+                  name: webhook-routes
+                  optional: true
         - name: nats
           secret:
             secretName: {{ .Values.nats.secret }}
@@ -44,6 +54,11 @@ spec:
         - name: webhooks
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           command: ["octoba", "gateway"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: https
               containerPort: 8443

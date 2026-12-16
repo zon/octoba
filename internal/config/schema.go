@@ -181,7 +181,11 @@ func resolveSchemaFile(file, root string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve file path %q: %w", file, err)
 	}
-	realRoot, err := filepath.EvalSymlinks(root)
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("resolve repository root: %w", err)
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
 	if err != nil {
 		return "", fmt.Errorf("resolve repository root: %w", err)
 	}

@@ -8,7 +8,7 @@ Consume the stream and create Argo Workflows for each trigger in an [`OctobaConf
 
 ### Requirement: Controller Service
 
-`octoba controller` SHALL run the cluster-wide controller and dispatch service. It SHALL watch `OctobaConfig` resources across every namespace and process only those in a `repoNamespaces` entry. It SHALL watch the `cluster` ConfigMap and the `webhooks` ConfigMap.
+`octoba controller` SHALL run the cluster-wide controller and dispatch service. It SHALL watch `OctobaConfig` resources across every namespace and process only those in a `repoNamespaces` entry. It SHALL watch the `cluster` ConfigMap.
 
 It SHALL reconcile on startup, on every watch event, on NATS reconnect, and on a periodic interval. See [NATS Connection](nats-connection.md) for startup and reconnect behavior.
 

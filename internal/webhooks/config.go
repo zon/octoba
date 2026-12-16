@@ -2,7 +2,7 @@
 package webhooks
 
 import (
-	"errors"
+	"bytes"
 	"fmt"
 	"os"
 	"strings"
@@ -10,6 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 )
 
 // Config is the webhook gateway configuration.
@@ -27,10 +28,8 @@ type TLS struct {
 
 // Repo is one repository the gateway accepts events for.
 type Repo struct {
-	URI     string   `yaml:"uri"`
-	Events  []string `yaml:"events,omitempty"`
-	Filters Filters  `yaml:"filters,omitempty"`
-	Secret  string   `yaml:"secret"`
+	URI    string `yaml:"uri"`
+	Secret string `yaml:"secret"`
 }
 
 // Filters condition an event on JSON body properties.
@@ -84,7 +83,9 @@ func LoadConfigMap(configMap *corev1.ConfigMap) (*Config, error) {
 
 func loadConfig(source string, data []byte) (*Config, error) {
 	var config Config
-	if err := yaml.Unmarshal(data, &config); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&config); err != nil {
 		return nil, &Error{File: source, Message: fmt.Sprintf("parse config: %v", err)}
 	}
 	config.File = source
@@ -137,55 +138,11 @@ func (c *Config) validateRepo(index int, seen map[string]int) error {
 	if repo.Secret == "" {
 		return c.error(field+".secret", "required")
 	}
-
-	events, err := c.normalizeEvents(repo.Events, field+".events")
-	if err != nil {
-		return err
-	}
-	repo.Events = events
-
-	return c.validateFilters(field+".filters", repo.Filters)
-}
-
-func (c *Config) validateFilters(field string, filters Filters) error {
-	if err := c.validateFilterEntries(field+".require", filters.Require); err != nil {
-		return err
-	}
-	return c.validateFilterEntries(field+".reject", filters.Reject)
-}
-
-func (c *Config) validateFilterEntries(field string, entries []Filter) error {
-	for index := range entries {
-		if err := c.validateFilter(fmt.Sprintf("%s[%d]", field, index), &entries[index]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *Config) validateFilter(field string, filter *Filter) error {
-	if err := validateFilterPath(filter.Path); err != nil {
-		return c.error(field+".path", err.Error())
-	}
-	if len(filter.Values) == 0 {
-		return c.error(field+".values", "required")
-	}
-	for index, value := range filter.Values {
-		if value == "" {
-			return c.error(fmt.Sprintf("%s.values[%d]", field, index), "value is empty")
-		}
-	}
-	return nil
-}
-
-func validateFilterPath(path string) error {
-	if path == "" {
-		return errors.New("required")
-	}
-	for _, segment := range strings.Split(path, ".") {
-		if segment == "" {
-			return fmt.Errorf("path %q has an empty segment", path)
-		}
+	if errs := validation.IsDNS1123Subdomain(repo.Secret); len(errs) > 0 {
+		return c.error(
+			field+".secret",
+			fmt.Sprintf("invalid secret name %q: %s", repo.Secret, strings.Join(errs, ", ")),
+		)
 	}
 	return nil
 }
@@ -194,41 +151,39 @@ func (c *Config) error(field, message string) *Error {
 	return &Error{File: c.File, Field: field, Message: message}
 }
 
+// NormalizeURI removes the scheme, trailing slash, and .git suffix and
+// lowercases a repository URI.
+func NormalizeURI(raw string) (string, error) {
+	return normalizeURI(raw)
+}
+
 func normalizeURI(raw string) (string, error) {
 	uri := strings.TrimSpace(raw)
-	if index := strings.Index(uri, "://"); index >= 0 {
-		uri = uri[index+len("://"):]
+	if scheme, rest, ok := strings.Cut(uri, "://"); ok {
+		if scheme == "" || strings.Contains(scheme, "/") {
+			return "", fmt.Errorf("invalid URI %q: malformed scheme", raw)
+		}
+		uri = rest
+	}
+	if strings.Contains(uri, "://") {
+		return "", fmt.Errorf("invalid URI %q: malformed scheme", raw)
 	}
 	uri = strings.ToLower(uri)
 	uri = strings.TrimRight(uri, "/")
 	uri = strings.TrimSuffix(uri, ".git")
+	uri = strings.TrimRight(uri, "/")
 
 	host, path, found := strings.Cut(uri, "/")
 	if host == "" {
 		return "", fmt.Errorf("invalid URI %q: missing host", raw)
 	}
+	if strings.HasSuffix(host, ":") || strings.IndexFunc(host, unicode.IsSpace) >= 0 {
+		return "", fmt.Errorf("invalid URI %q: invalid host", raw)
+	}
 	if !found || path == "" {
 		return "", fmt.Errorf("invalid URI %q: missing path", raw)
 	}
 	return uri, nil
-}
-
-func (c *Config) normalizeEvents(events []string, field string) ([]string, error) {
-	normalized := make([]string, 0, len(events))
-	seen := make(map[string]struct{}, len(events))
-
-	for index, event := range events {
-		name := strings.ToLower(event)
-		if err := validateEvent(name); err != nil {
-			return nil, c.error(fmt.Sprintf("%s[%d]", field, index), err.Error())
-		}
-		if _, ok := seen[name]; ok {
-			continue
-		}
-		seen[name] = struct{}{}
-		normalized = append(normalized, name)
-	}
-	return normalized, nil
 }
 
 func validateEvent(name string) error {

@@ -177,7 +177,7 @@ func RenderWorkflowResources(
 		if err != nil {
 			return nil, fmt.Errorf("%s: workflow %q: %w", cfg.File, workflow.Name, err)
 		}
-		configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, identity, cfg.Name)
+		configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, identity, cfg.Name, workflowSchemas(cfg, workflow))
 		if err != nil {
 			return nil, fmt.Errorf("%s: workflow %q: %w", cfg.File, workflow.Name, err)
 		}
@@ -259,7 +259,7 @@ func RenderWorkflowTemplate(
 }
 
 // RenderWorkConfigMap renders the work ConfigMap for one workflow.
-func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity repository.Identity, configName string) (*corev1.ConfigMap, error) {
+func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity repository.Identity, configName string, schemas map[string]map[string]any) (*corev1.ConfigMap, error) {
 	labels := ResourceLabels(identity, configName)
 	labels[ComponentLabel] = WorkComponent
 
@@ -272,6 +272,8 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 		Command:    command,
 		Args:       args,
 		Repos:      workflow.Repos,
+		Input:      workflow.Input,
+		Schemas:    schemas,
 		Out:        workflow.Out,
 		DeadLetter: workflow.DeadLetter,
 		Attempts:   attempts,
@@ -289,6 +291,29 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 		},
 		Data: map[string]string{WorkConfigMapKey: string(data)},
 	}, nil
+}
+
+func workflowSchemas(cfg *config.Config, workflow *config.Workflow) map[string]map[string]any {
+	names := make(map[string]struct{})
+	if workflow.Input != nil && workflow.Input.Schema != "" {
+		names[workflow.Input.Schema] = struct{}{}
+	}
+	for _, output := range workflow.Out {
+		if output.Schema != "" {
+			names[output.Schema] = struct{}{}
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+
+	schemas := make(map[string]map[string]any, len(names))
+	for name := range names {
+		if entry := cfg.Schemas[name]; entry != nil && entry.Document != nil {
+			schemas[name] = entry.Document
+		}
+	}
+	return schemas
 }
 
 func workCommand(workflow *config.Workflow) ([]string, []string) {

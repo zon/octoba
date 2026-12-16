@@ -18,7 +18,7 @@ import (
 
 // GatewayCmd runs the webhook gateway.
 type GatewayCmd struct {
-	ConfigDir     string      `name:"config-dir" aliases:"config" default:"/etc/octoba" help:"Directory holding webhooks.yaml."`
+	ConfigDir     string      `name:"config-dir" aliases:"config" default:"/etc/octoba" help:"Directory holding webhooks.yaml and routes.yaml."`
 	CredentialDir string      `name:"credential-dir" aliases:"nats,nats-dir" default:"/etc/octoba/nats" help:"Directory holding the NATS credential."`
 	TLSDir        string      `name:"tls-dir" aliases:"tls" default:"/etc/octoba/tls" help:"Directory holding tls.crt and tls.key."`
 	SecretDir     string      `name:"secret-dir" aliases:"repos,repos-dir,secret,secrets" default:"/etc/octoba/repos" help:"Directory holding repo Secrets."`
@@ -99,8 +99,6 @@ func (c *GatewayCmd) serveGateway(
 		return err
 	}
 	defer connected.Close()
-	client.Store(connected)
-	defer client.Store(nil)
 
 	payloadLimit := settings.PayloadLimit
 	if payloadLimit <= 0 {
@@ -124,6 +122,9 @@ func (c *GatewayCmd) serveGateway(
 		return fmt.Errorf("listen on %q: %w", c.Listen, err)
 	}
 	defer listener.Close()
+
+	client.Store(connected)
+	defer client.Store(nil)
 
 	return serveUntilConnectionCloses(ctx, connected.Closed, func(ctx context.Context) error {
 		return gateway.Serve(ctx, listener)

@@ -23,8 +23,24 @@ func ApplyService(ctx context.Context, services typedcorev1.ServiceInterface, de
 		return nil
 	}
 
-	desired.ResourceVersion = existing.ResourceVersion
-	if _, err := services.Update(ctx, desired, metav1.UpdateOptions{}); err != nil {
+	updated := desired.DeepCopy()
+	updated.ResourceVersion = existing.ResourceVersion
+	if updated.Spec.ClusterIP == "" {
+		updated.Spec.ClusterIP = existing.Spec.ClusterIP
+	}
+	if len(updated.Spec.ClusterIPs) == 0 {
+		updated.Spec.ClusterIPs = existing.Spec.ClusterIPs
+	}
+	if len(updated.Spec.IPFamilies) == 0 {
+		updated.Spec.IPFamilies = existing.Spec.IPFamilies
+	}
+	if updated.Spec.IPFamilyPolicy == nil {
+		updated.Spec.IPFamilyPolicy = existing.Spec.IPFamilyPolicy
+	}
+	if updated.Spec.HealthCheckNodePort == 0 {
+		updated.Spec.HealthCheckNodePort = existing.Spec.HealthCheckNodePort
+	}
+	if _, err := services.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update Service %q: %w", desired.Name, err)
 	}
 	return nil

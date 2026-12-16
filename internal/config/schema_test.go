@@ -98,6 +98,32 @@ triggers:
 	}
 }
 
+func TestLoadReadsSchemaFileWithRelativeRoot(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, ".octoba/config.yaml", `namespace: shop
+schemas:
+  invoice: .octoba/schemas/invoice.json
+triggers:
+  orders.created:
+    command: [run]
+`)
+	writeFile(t, root, ".octoba/schemas/invoice.json", `{"type": "object"}`)
+	t.Chdir(root)
+
+	set, err := Load(".")
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+
+	schema := set.Configs[0].Schemas["invoice"]
+	if schema == nil {
+		t.Fatal("schema invoice = nil, want the file document")
+	}
+	if got := schema.Document["type"]; got != "object" {
+		t.Errorf("schema type = %v, want object", got)
+	}
+}
+
 func TestLoadReadsSchemaFile(t *testing.T) {
 	tests := []struct {
 		name     string
