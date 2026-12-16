@@ -147,8 +147,19 @@ repos:
 
 	volumes := volumesByName(podSpec.Volumes)
 	configVolume, ok := volumes["config"]
-	if !ok || configVolume.ConfigMap == nil || configVolume.ConfigMap.Name != ConfigMapName {
-		t.Errorf("config volume = %+v, want ConfigMap %q", configVolume, ConfigMapName)
+	if !ok || configVolume.Projected == nil || len(configVolume.Projected.Sources) != 2 {
+		t.Errorf("config volume = %+v, want a projected volume with two ConfigMap sources", configVolume)
+	} else {
+		webhooksSource := configVolume.Projected.Sources[0].ConfigMap
+		if webhooksSource == nil || webhooksSource.Name != ConfigMapName {
+			t.Errorf("config projection source = %+v, want ConfigMap %q", webhooksSource, ConfigMapName)
+		}
+		routesSource := configVolume.Projected.Sources[1].ConfigMap
+		if routesSource == nil || routesSource.Name != RoutesConfigMapName {
+			t.Errorf("routes projection source = %+v, want ConfigMap %q", routesSource, RoutesConfigMapName)
+		} else if routesSource.Optional == nil || !*routesSource.Optional {
+			t.Errorf("routes projection source optional = %v, want true", routesSource.Optional)
+		}
 	}
 	natsVolume, ok := volumes["nats"]
 	if !ok || natsVolume.Secret == nil || natsVolume.Secret.SecretName != nats.Secret {
@@ -162,18 +173,12 @@ repos:
 	} else {
 		assertSecretDefaultMode(t, tlsVolume.Secret)
 	}
-	routesVolume, ok := volumes["routes"]
-	if !ok || routesVolume.ConfigMap == nil || routesVolume.ConfigMap.Name != RoutesConfigMapName {
-		t.Errorf("routes volume = %+v, want ConfigMap %q", routesVolume, RoutesConfigMapName)
-	}
-
 	mounts := mountsByPath(container.VolumeMounts)
 	assertMount(t, mounts, "/etc/octoba", "config")
 	assertMount(t, mounts, "/etc/octoba/nats", "nats")
 	assertMount(t, mounts, "/etc/octoba/tls", "tls")
-	assertMount(t, mounts, RoutesMountPath, "routes")
-	if got := mounts[RoutesMountPath].SubPath; got != RoutesConfigMapKey {
-		t.Errorf("routes mount subPath = %q, want %q", got, RoutesConfigMapKey)
+	if _, ok := mounts[RoutesMountPath]; ok {
+		t.Errorf("routes are mounted separately at %q, want them projected into %q", RoutesMountPath, ConfigMountPath)
 	}
 	assertRepoMount(t, mounts, volumes, "/etc/octoba/repos/octoba-webhooks", "octoba-webhooks")
 	assertRepoMount(t, mounts, volumes, "/etc/octoba/repos/third-hook", "third-hook")

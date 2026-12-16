@@ -409,8 +409,8 @@ func TestRenderWebhooks(t *testing.T) {
 
 	resources := render(t, values, "cert-manager.io/v1")
 
-	configMap := configMap(t, resources, releaseNamespace, "webhooks")
-	assertWebhookLabels(t, configMap.Labels, false)
+	webhooksConfigMap := configMap(t, resources, releaseNamespace, "webhooks")
+	assertWebhookLabels(t, webhooksConfigMap.Labels, false)
 	var webhookConfig struct {
 		TLS struct {
 			Secret string `yaml:"secret"`
@@ -420,8 +420,8 @@ func TestRenderWebhooks(t *testing.T) {
 			Secret string `yaml:"secret"`
 		} `yaml:"repos"`
 	}
-	if err := yaml.Unmarshal([]byte(configMap.Data["webhooks.yaml"]), &webhookConfig); err != nil {
-		t.Fatalf("decode webhooks.yaml: %v\n%s", err, configMap.Data["webhooks.yaml"])
+	if err := yaml.Unmarshal([]byte(webhooksConfigMap.Data["webhooks.yaml"]), &webhookConfig); err != nil {
+		t.Fatalf("decode webhooks.yaml: %v\n%s", err, webhooksConfigMap.Data["webhooks.yaml"])
 	}
 	if webhookConfig.TLS.Secret != "octoba-webhooks-tls" {
 		t.Errorf("tls.secret = %q", webhookConfig.TLS.Secret)
@@ -434,6 +434,11 @@ func TestRenderWebhooks(t *testing.T) {
 	}
 	if webhookConfig.Repos[1].URI != "github.com/zon/billing" || webhookConfig.Repos[1].Secret != "octoba-webhooks" {
 		t.Errorf("repos[1] = %+v", webhookConfig.Repos[1])
+	}
+	routesConfigMap := configMap(t, resources, releaseNamespace, "webhook-routes")
+	assertWebhookLabels(t, routesConfigMap.Labels, false)
+	if got := routesConfigMap.Data["routes.yaml"]; got != "routes: []\n" {
+		t.Errorf("routes.yaml = %q, want empty routes", got)
 	}
 
 	controllerDeployment := deployment(t, resources, releaseNamespace, "controller")
@@ -488,14 +493,14 @@ func TestRenderWebhooks(t *testing.T) {
 	if !hasVolumeMount(container.VolumeMounts, "repo-0", "/etc/octoba/repos/octoba-webhooks") {
 		t.Errorf("missing repo Secret mount: %v", container.VolumeMounts)
 	}
-	if !hasConfigMapVolume(deployment.Spec.Template.Spec.Volumes, "routes", "webhook-routes") {
-		t.Errorf("missing routes ConfigMap volume: %v", deployment.Spec.Template.Spec.Volumes)
+	if !hasProjectedConfigMap(deployment.Spec.Template.Spec.Volumes, "config", "webhooks", false) {
+		t.Errorf("missing webhooks ConfigMap projection: %v", deployment.Spec.Template.Spec.Volumes)
 	}
-	if !hasVolumeMountPath(container.VolumeMounts, "routes", "/etc/octoba/routes.yaml", "routes.yaml") {
-		t.Errorf("missing routes ConfigMap mount: %v", container.VolumeMounts)
+	if !hasProjectedConfigMap(deployment.Spec.Template.Spec.Volumes, "config", "webhook-routes", true) {
+		t.Errorf("missing optional routes ConfigMap projection: %v", deployment.Spec.Template.Spec.Volumes)
 	}
-	if got := len(container.VolumeMounts); got != 5 {
-		t.Errorf("volume mounts = %d, want 5 (one repo Secret and routes)", got)
+	if got := len(container.VolumeMounts); got != 4 {
+		t.Errorf("volume mounts = %d, want 4 (one repo Secret)", got)
 	}
 
 	service := serviceFixture(t, resources, releaseNamespace, "webhooks")
@@ -1053,21 +1058,18 @@ func hasVolumeMount(mounts []corev1.VolumeMount, name, path string) bool {
 	return false
 }
 
-func hasVolumeMountPath(mounts []corev1.VolumeMount, name, path, subPath string) bool {
-	for _, mount := range mounts {
-		if mount.Name == name && mount.MountPath == path && mount.SubPath == subPath {
-			return true
-		}
-	}
-	return false
-}
-
-func hasConfigMapVolume(volumes []corev1.Volume, name, configMap string) bool {
+func hasProjectedConfigMap(volumes []corev1.Volume, name, configMap string, optional bool) bool {
 	for _, volume := range volumes {
-		if volume.Name != name || volume.ConfigMap == nil {
+		if volume.Name != name || volume.Projected == nil {
 			continue
 		}
-		return volume.ConfigMap.Name == configMap
+		for _, source := range volume.Projected.Sources {
+			if source.ConfigMap == nil || source.ConfigMap.Name != configMap {
+				continue
+			}
+			isOptional := source.ConfigMap.Optional != nil && *source.ConfigMap.Optional
+			return isOptional == optional
+		}
 	}
 	return false
 }

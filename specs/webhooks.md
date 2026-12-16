@@ -8,13 +8,13 @@ Deploy the webhook gateway with the Helm chart and turn signed GitHub webhook re
 
 ### Requirement: Gateway Deployment
 
-The Helm chart SHALL deploy the webhook gateway when `webhooks.enabled` is true. It SHALL create the `webhooks` ConfigMap, Deployment, and Service in the Octoba namespace. It SHALL use `image.repository` and `image.tag`.
+The Helm chart SHALL deploy the webhook gateway when `webhooks.enabled` is true. It SHALL create the `webhooks` and `webhook-routes` ConfigMaps, Deployment, and Service in the Octoba namespace. It SHALL initialize `webhook-routes` with empty routes so the gateway starts before the first config. It SHALL use `image.repository` and `image.tag`.
 
-The chart SHALL render `webhooks.tls.secret` and `webhooks.repos` into the ConfigMap under the `webhooks.yaml` key.
+The chart SHALL render `webhooks.tls.secret` and `webhooks.repos` into the `webhooks` ConfigMap under the `webhooks.yaml` key.
 
 The Deployment SHALL run one replica with the `Recreate` strategy whose container runs `octoba gateway`. The Service SHALL expose port 443 to container port 8443.
 
-The Deployment SHALL mount the config ConfigMap at `/etc/octoba` so the config is read at `/etc/octoba/webhooks.yaml`, the controller-managed `webhook-routes` ConfigMap at `/etc/octoba/routes.yaml`, the source NATS Secret at `/etc/octoba/nats`, the TLS Secret at `/etc/octoba/tls`, and each repo Secret at `/etc/octoba/repos/<secret>`. It SHALL render the NATS connection, stream, and payload limit from the chart values into the environment. It MUST NOT copy a secret value into the ConfigMap or environment.
+The Deployment SHALL project the config ConfigMap and the controller-managed `webhook-routes` ConfigMap into `/etc/octoba` so the config is read at `/etc/octoba/webhooks.yaml` and the routes at `/etc/octoba/routes.yaml`. It SHALL mount the source NATS Secret at `/etc/octoba/nats`, the TLS Secret at `/etc/octoba/tls`, and each repo Secret at `/etc/octoba/repos/<secret>`. It SHALL render the NATS connection, stream, and payload limit from the chart values into the environment. It MUST NOT copy a secret value into the ConfigMap or environment.
 
 The `webhooks` ConfigMap, Deployment, and Service SHALL carry `app.kubernetes.io/managed-by: Helm` and `app.kubernetes.io/component: webhooks`. The Deployment and Service SHALL select pods with `app.kubernetes.io/name: webhooks` in addition to those labels.
 
@@ -22,7 +22,8 @@ The `webhooks` ConfigMap, Deployment, and Service SHALL carry `app.kubernetes.io
 
 - GIVEN `webhooks.enabled: true` and a valid webhook config
 - WHEN the chart installs
-- THEN the Octoba namespace holds the `webhooks` ConfigMap, Deployment, and Service
+- THEN the Octoba namespace holds the `webhooks` and `webhook-routes` ConfigMaps, Deployment, and Service
+- AND the `webhook-routes` ConfigMap holds empty routes
 - AND the Deployment runs one replica of `octoba gateway`
 - AND the config is stored under `webhooks.yaml`
 

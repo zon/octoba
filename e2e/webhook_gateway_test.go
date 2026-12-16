@@ -5,12 +5,14 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/dispatcher"
 	"github.com/zon/octoba/internal/repository"
 	"github.com/zon/octoba/internal/webhooks"
@@ -100,18 +102,32 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 	waitForWebhookGateway(t, ctx, octobaNamespace)
 	url := startServicePortForward(t, ctx, octobaNamespace, webhooks.ServiceName, webhooks.ServicePort)
 
-	body := []byte(`{"repository":{"html_url":"https://github.com/zon/octoba-e2e"},"ref":"refs/heads/main"}`)
-	headers := webhookGatewayPushHeaders(webhookGatewayE2EDelivery)
-	if status := postSignedWebhook(t, url, webhookGatewayE2ESecret, body, headers); status != http.StatusAccepted {
-		t.Fatalf("webhook status = %d, want %d", status, http.StatusAccepted)
-	}
-
 	connection := server.connect(t)
 	jetstream, err := connection.JetStream()
 	if err != nil {
 		t.Fatalf("create JetStream client: %v", err)
 	}
-	stored := getWebhookWorkMessage(t, jetstream, stream, webhookGatewayE2ESubject)
+
+	body := []byte(`{"repository":{"html_url":"https://github.com/zon/octoba-e2e"},"ref":"refs/heads/main"}`)
+	headers := webhookGatewayPushHeaders(webhookGatewayE2EDelivery)
+	var stored *nats.RawStreamMsg
+	err = wait.PollUntilContextTimeout(ctx, dispatchPollInterval, webhooksE2ETimeout, true, func(context.Context) (bool, error) {
+		if status := postSignedWebhook(t, url, webhookGatewayE2ESecret, body, headers); status != http.StatusAccepted {
+			return false, fmt.Errorf("webhook status = %d, want %d", status, http.StatusAccepted)
+		}
+		message, err := jetstream.GetLastMsg(stream, webhookGatewayE2ESubject)
+		if errors.Is(err, nats.ErrMsgNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		stored = message
+		return true, nil
+	})
+	if err != nil {
+		t.Fatalf("wait for webhook message: %v", err)
+	}
 	if stored.Subject != webhookGatewayE2ESubject {
 		t.Errorf("stored subject = %q, want %q", stored.Subject, webhookGatewayE2ESubject)
 	}

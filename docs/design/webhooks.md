@@ -20,7 +20,7 @@ The gateway terminates TLS on port 8443, and the Service exposes port 443. It re
 
 A repository config lists webhooks. Each webhook has events, filters, and a target subject. See [Config Webhooks](config.md#webhooks). The config's `octoba.io/repo` annotation names the GitHub repository.
 
-The [controller](controller.md#webhooks) validates the webhooks for every config. It writes the routes to the `webhook-routes` ConfigMap in the Octoba namespace under the `routes.yaml` key. A route holds the normalized repository URI and the webhook list for that repository. The gateway reloads the routes when the mounted file changes.
+The [controller](controller.md#webhooks) validates the webhooks for every config. It writes the routes to the `webhook-routes` ConfigMap in the Octoba namespace under the `routes.yaml` key. The chart creates the ConfigMap empty so the gateway starts before the first config. A route holds the normalized repository URI and the webhook list for that repository. The gateway reloads the routes when the mounted file changes.
 
 The gateway finds the repository secret in the [webhooks config](webhooks-config.md#repos). It uses the routes for the same normalized repository URI. It ignores routes for a repository with no webhook config entry.
 

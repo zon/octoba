@@ -27,11 +27,13 @@ spec:
     spec:
       volumes:
         - name: config
-          configMap:
-            name: webhooks
-        - name: routes
-          configMap:
-            name: webhook-routes
+          projected:
+            sources:
+              - configMap:
+                  name: webhooks
+              - configMap:
+                  name: webhook-routes
+                  optional: true
         - name: nats
           secret:
             secretName: {{ .Values.nats.secret }}
@@ -69,10 +71,6 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/octoba
-              readOnly: true
-            - name: routes
-              mountPath: /etc/octoba/routes.yaml
-              subPath: routes.yaml
               readOnly: true
             - name: nats
               mountPath: /etc/octoba/nats

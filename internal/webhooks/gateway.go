@@ -23,7 +23,7 @@ const (
 	// KeyFile is the TLS private key file under the TLS directory.
 	KeyFile = "tls.key"
 	// DefaultReloadInterval is how often the gateway reloads its mounted files.
-	DefaultReloadInterval = time.Minute
+	DefaultReloadInterval = 5 * time.Second
 )
 
 const (

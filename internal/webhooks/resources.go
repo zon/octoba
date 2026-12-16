@@ -46,7 +46,6 @@ const (
 
 const (
 	configVolumeName = "config"
-	routesVolumeName = "routes"
 	natsVolumeName   = "nats"
 	tlsVolumeName    = "tls"
 	repoVolumePrefix = "repo-"
@@ -208,20 +207,25 @@ func RenderService(namespace string) *corev1.Service {
 }
 
 func gatewayVolumes(config *Config, natsSecret string, secretMode *int32) ([]corev1.Volume, []corev1.VolumeMount) {
+	optionalRoutes := true
 	volumes := []corev1.Volume{
 		{
 			Name: configVolumeName,
 			VolumeSource: corev1.VolumeSource{
-				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{Name: ConfigMapName},
-				},
-			},
-		},
-		{
-			Name: routesVolumeName,
-			VolumeSource: corev1.VolumeSource{
-				ConfigMap: &corev1.ConfigMapVolumeSource{
-					LocalObjectReference: corev1.LocalObjectReference{Name: RoutesConfigMapName},
+				Projected: &corev1.ProjectedVolumeSource{
+					Sources: []corev1.VolumeProjection{
+						{
+							ConfigMap: &corev1.ConfigMapProjection{
+								LocalObjectReference: corev1.LocalObjectReference{Name: ConfigMapName},
+							},
+						},
+						{
+							ConfigMap: &corev1.ConfigMapProjection{
+								LocalObjectReference: corev1.LocalObjectReference{Name: RoutesConfigMapName},
+								Optional:             &optionalRoutes,
+							},
+						},
+					},
 				},
 			},
 		},
@@ -240,7 +244,6 @@ func gatewayVolumes(config *Config, natsSecret string, secretMode *int32) ([]cor
 	}
 	mounts := []corev1.VolumeMount{
 		{Name: configVolumeName, MountPath: ConfigMountPath, ReadOnly: true},
-		{Name: routesVolumeName, MountPath: RoutesMountPath, SubPath: RoutesConfigMapKey, ReadOnly: true},
 		{Name: natsVolumeName, MountPath: NATSSecretMountPath, ReadOnly: true},
 		{Name: tlsVolumeName, MountPath: TLSSecretMountPath, ReadOnly: true},
 	}

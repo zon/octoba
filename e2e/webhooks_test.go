@@ -271,8 +271,7 @@ func assertWebhooksResources(
 
 	volumes := webhooksVolumes(container.VolumeMounts, deployment.Spec.Template.Spec.Volumes)
 	mounts := webhooksMounts(container.VolumeMounts)
-	assertWebhooksMount(t, mounts, volumes, webhooks.ConfigMountPath, webhooks.ConfigMapName, "")
-	assertWebhooksMount(t, mounts, volumes, webhooks.RoutesMountPath, webhooks.RoutesConfigMapName, "")
+	assertWebhooksProjectedConfig(t, mounts, volumes)
 	assertWebhooksMount(t, mounts, volumes, webhooks.NATSSecretMountPath, "", expectation.natsSecret)
 	assertWebhooksMount(t, mounts, volumes, webhooks.TLSSecretMountPath, "", webhooksE2ETLSSecret)
 	assertWebhooksMount(
@@ -342,6 +341,42 @@ func webhooksVolumes(
 		}
 	}
 	return byName
+}
+
+func assertWebhooksProjectedConfig(
+	t *testing.T,
+	mounts map[string]corev1.VolumeMount,
+	volumes map[string]corev1.Volume,
+) {
+	t.Helper()
+
+	mount, ok := mounts[webhooks.ConfigMountPath]
+	if !ok {
+		t.Fatalf("webhooks container has no %q mount", webhooks.ConfigMountPath)
+	}
+	if !mount.ReadOnly {
+		t.Errorf("webhooks mount %q is not read-only", webhooks.ConfigMountPath)
+	}
+	volume, ok := volumes[mount.Name]
+	if !ok {
+		t.Fatalf("webhooks mount %q refers to missing volume %q", webhooks.ConfigMountPath, mount.Name)
+	}
+	if volume.Projected == nil {
+		t.Fatalf("webhooks volume %q = %+v, want a projected volume", mount.Name, volume.VolumeSource)
+	}
+	sources := map[string]*bool{}
+	for _, source := range volume.Projected.Sources {
+		if source.ConfigMap != nil {
+			optional := source.ConfigMap.Optional != nil && *source.ConfigMap.Optional
+			sources[source.ConfigMap.Name] = &optional
+		}
+	}
+	if optional, ok := sources[webhooks.ConfigMapName]; !ok || *optional {
+		t.Errorf("webhooks config projection = %+v, want required ConfigMap %q", volume.Projected.Sources, webhooks.ConfigMapName)
+	}
+	if optional, ok := sources[webhooks.RoutesConfigMapName]; !ok || !*optional {
+		t.Errorf("webhooks routes projection = %+v, want optional ConfigMap %q", volume.Projected.Sources, webhooks.RoutesConfigMapName)
+	}
 }
 
 func assertWebhooksMount(
