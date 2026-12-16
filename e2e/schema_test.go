@@ -376,8 +376,8 @@ func assertSchemaHeaderOnlyDeadLetter(
 	if got := deadLetter.Header.Get(schemaE2EInputDeadLetterBodyHeader); got != "true" {
 		t.Errorf("%s = %q, want true", schemaE2EInputDeadLetterBodyHeader, got)
 	}
-	if got := deadLetter.Header.Get("Octoba-Phase"); got != "work" {
-		t.Errorf("Octoba-Phase = %q, want work", got)
+	if got := deadLetter.Header.Get("Octoba-Phase"); got != "input" {
+		t.Errorf("Octoba-Phase = %q, want input", got)
 	}
 	if got := deadLetter.Header.Get("Octoba-Subject"); got != sourceSubject {
 		t.Errorf("Octoba-Subject = %q, want %q", got, sourceSubject)

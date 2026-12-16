@@ -264,6 +264,12 @@ func TestLoadRejectsInvalidRepoURI(t *testing.T) {
 		{name: "missing host", uri: "/zon/octoba", wantErr: "missing host"},
 		{name: "URL missing host", uri: "https:///zon/octoba", wantErr: "missing host"},
 		{name: "URL missing path", uri: "https://github.com/", wantErr: "missing path"},
+		{name: "HTTPS userinfo", uri: "https://user:token@github.com/zon/octoba", wantErr: "userinfo is not allowed"},
+		{name: "SSH userinfo", uri: "ssh://user@github.com/zon/octoba", wantErr: "userinfo is not allowed"},
+		{name: "SSH password", uri: "ssh://git:token@github.com/zon/octoba", wantErr: "userinfo is not allowed"},
+		{name: "HTTPS query", uri: "https://github.com/zon/octoba?token=secret", wantErr: "query is not allowed"},
+		{name: "SSH query", uri: "ssh://git@github.com/zon/octoba?token=secret", wantErr: "query is not allowed"},
+		{name: "HTTPS fragment", uri: "https://github.com/zon/octoba#main", wantErr: "fragment is not allowed"},
 	}
 
 	for _, tt := range tests {

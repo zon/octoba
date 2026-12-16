@@ -154,6 +154,7 @@ func TestReconcileResetsActivationSequencesWhenStreamEpochChanges(t *testing.T) 
 		},
 	}
 	cfg.Status.Epoch = "2026-12-02T12:00:00Z"
+	cfg.Status.Resume = 101
 	cfg.Status.Patterns = map[string]map[string]uint64{
 		"orders-created": {"orders.created": 40},
 		"orders-manual":  {"orders.manual": 101},
@@ -170,6 +171,9 @@ func TestReconcileResetsActivationSequencesWhenStreamEpochChanges(t *testing.T) 
 
 	if status.last.Status.Epoch != "2026-12-03T12:00:00Z" {
 		t.Errorf("epoch = %q, want the recreated stream epoch", status.last.Status.Epoch)
+	}
+	if status.last.Status.Resume != 0 {
+		t.Errorf("resume = %d, want 0 after the stream epoch changes", status.last.Status.Resume)
 	}
 	for name, pattern := range map[string]string{
 		"orders-created": "orders.created",
@@ -321,6 +325,26 @@ func TestConfigStreamSubjectsIncludesScheduleOutputsAndDeadLetters(t *testing.T)
 
 	got := ConfigStreamSubjects(cfg)
 	want := []string{"reports.audit", "reports.done", "reports.failed"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ConfigStreamSubjects() = %v, want %v", got, want)
+	}
+}
+
+func TestConfigStreamSubjectsIncludesExactWebhookSubjects(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = nil
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{
+		{Subject: "github.zon/orders.pr-comment"},
+		{Subject: "github.zon/orders.push", Events: []string{"push"}},
+		{Subject: "github.zon/orders.pr-comment"},
+	}
+
+	got := ConfigStreamSubjects(cfg)
+	want := []string{
+		"github.zon/orders.pr-comment",
+		"github.zon/orders.push",
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("ConfigStreamSubjects() = %v, want %v", got, want)
 	}

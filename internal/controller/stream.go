@@ -32,6 +32,9 @@ func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 	for index := range cfg.Spec.Schedule {
 		addWorkflowStreamSubjects(seen, &cfg.Spec.Schedule[index])
 	}
+	for index := range cfg.Spec.Webhooks {
+		addStreamSubject(seen, cfg.Spec.Webhooks[index].Subject)
+	}
 
 	required := make([]string, 0, len(seen))
 	for subject := range seen {
@@ -88,6 +91,7 @@ func recordActivation(cfg *apply.OctobaConfig, info *nats.StreamInfo, registered
 	previous := cfg.Status.Patterns
 	if !apply.SameStreamEpoch(cfg.Status.Epoch, info.Created) {
 		previous = nil
+		cfg.Status.Resume = 0
 	}
 
 	workflows := make(map[string][]string, len(cfg.Spec.Triggers))

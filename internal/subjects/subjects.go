@@ -46,6 +46,27 @@ func ValidatePattern(pattern string) error {
 	return nil
 }
 
+// ValidateSubject reports whether subject is a valid exact NATS subject.
+// An exact subject is dot-separated non-empty tokens with no wildcards or
+// whitespace.
+func ValidateSubject(subject string) error {
+	if subject == "" {
+		return fmt.Errorf("subject is empty")
+	}
+	if strings.ContainsAny(subject, "*>") {
+		return fmt.Errorf("subject %q must be exact and cannot contain wildcards", subject)
+	}
+	for _, token := range strings.Split(subject, ".") {
+		if token == "" {
+			return fmt.Errorf("subject %q has an empty token", subject)
+		}
+		if strings.IndexFunc(token, unicode.IsSpace) >= 0 {
+			return fmt.Errorf("subject %q contains whitespace", subject)
+		}
+	}
+	return nil
+}
+
 // Match reports whether subject matches pattern.
 func Match(pattern, subject string) bool {
 	if ValidatePattern(pattern) != nil || !validSubject(subject) {

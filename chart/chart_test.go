@@ -96,7 +96,7 @@ func TestRenderSharedResources(t *testing.T) {
 	assertChartLabels(t, resources)
 }
 
-func TestChartVersionIsPatchBump(t *testing.T) {
+func TestChartVersionMatchesVersionFile(t *testing.T) {
 	data, err := os.ReadFile("Chart.yaml")
 	if err != nil {
 		t.Fatalf("read Chart.yaml: %v", err)
@@ -107,8 +107,13 @@ func TestChartVersionIsPatchBump(t *testing.T) {
 	if err := yaml.Unmarshal(data, &metadata); err != nil {
 		t.Fatalf("decode Chart.yaml: %v", err)
 	}
-	if got := metadata.Version; got != "0.1.1" {
-		t.Errorf("chart version = %q, want 0.1.1", got)
+	version, err := os.ReadFile("../VERSION")
+	if err != nil {
+		t.Fatalf("read VERSION: %v", err)
+	}
+	want := strings.TrimSpace(string(version))
+	if got := metadata.Version; got != want {
+		t.Errorf("chart version = %q, want %q", got, want)
 	}
 }
 
@@ -247,11 +252,6 @@ func TestRenderRepoResources(t *testing.T) {
 		if len(workflow.Subjects) != 1 || workflow.Subjects[0].Kind != rbacv1.ServiceAccountKind || workflow.Subjects[0].Name != "default" || workflow.Subjects[0].Namespace != namespace {
 			t.Errorf("%s workflow subjects = %+v, want default in %s", namespace, workflow.Subjects, namespace)
 		}
-
-		secret := secret(t, resources, namespace, "octoba-nats")
-		if secret.Name != "octoba-nats" {
-			t.Errorf("%s secret = %q, want octoba-nats", namespace, secret.Name)
-		}
 	}
 
 	if got := count(resources, "RoleBinding", "dispatcher"); got != 0 {
@@ -260,8 +260,8 @@ func TestRenderRepoResources(t *testing.T) {
 	if got := count(resources, "RoleBinding", "workflow"); got != 2 {
 		t.Errorf("workflow RoleBindings = %d, want 2", got)
 	}
-	if got := count(resources, "Secret", "octoba-nats"); got != 2 {
-		t.Errorf("octoba-nats Secrets = %d, want 2", got)
+	if got := count(resources, "Secret", "octoba-nats"); got != 0 {
+		t.Errorf("octoba-nats Secrets without source = %d, want 0", got)
 	}
 }
 
@@ -303,6 +303,52 @@ func TestRenderCopiesNATSSecretToEveryRepoNamespace(t *testing.T) {
 		t.Errorf("octoba-nats Secrets = %d, want 2 for two unique namespaces", got)
 	}
 	assertChartLabels(t, resources)
+}
+
+func TestRenderCopiedNATSSecretIsOpaque(t *testing.T) {
+	values := baseValues("shop")
+	source := natsSecretObject(releaseNamespace, "nats", map[string]any{"username": "b2N0b2Jh"})
+	source.Object["type"] = "kubernetes.io/basic-auth"
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+		source,
+	)
+
+	resources, err := renderWithProvider(values, provider)
+	if err != nil {
+		t.Fatalf("render chart: %v", err)
+	}
+	if got := secret(t, resources, "shop", "octoba-nats").Type; got != corev1.SecretTypeOpaque {
+		t.Errorf("copied secret type = %q, want Opaque", got)
+	}
+}
+
+func TestRenderSkipsNATSSecretCopiesWithoutSource(t *testing.T) {
+	resources := render(t, baseValues("shop"))
+	if got := count(resources, "Secret", "octoba-nats"); got != 0 {
+		t.Errorf("octoba-nats Secrets without source = %d, want 0", got)
+	}
+}
+
+func TestRenderRequiresNATSSecret(t *testing.T) {
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+	)
+
+	_, err := renderWithProvider(baseValues("shop"), provider)
+	if err == nil {
+		t.Fatal("render succeeded with a missing NATS secret")
+	}
+	if !strings.Contains(err.Error(), "nats.secret") {
+		t.Errorf("error = %v, want it to name nats.secret", err)
+	}
+	if !strings.Contains(err.Error(), "nats") {
+		t.Errorf("error = %v, want it to name the missing secret", err)
+	}
 }
 
 func TestRenderRefreshesNATSSecretCopies(t *testing.T) {
@@ -352,7 +398,6 @@ func TestRenderWebhooks(t *testing.T) {
 		"repos": []any{
 			map[string]any{
 				"uri":    "github.com/zon/octoba",
-				"events": []any{"push", "issues"},
 				"secret": "octoba-webhooks",
 			},
 			map[string]any{
@@ -364,20 +409,19 @@ func TestRenderWebhooks(t *testing.T) {
 
 	resources := render(t, values, "cert-manager.io/v1")
 
-	configMap := configMap(t, resources, releaseNamespace, "webhooks")
-	assertWebhookLabels(t, configMap.Labels, false)
+	webhooksConfigMap := configMap(t, resources, releaseNamespace, "webhooks")
+	assertWebhookLabels(t, webhooksConfigMap.Labels, false)
 	var webhookConfig struct {
 		TLS struct {
 			Secret string `yaml:"secret"`
 		} `yaml:"tls"`
 		Repos []struct {
-			URI    string   `yaml:"uri"`
-			Events []string `yaml:"events"`
-			Secret string   `yaml:"secret"`
+			URI    string `yaml:"uri"`
+			Secret string `yaml:"secret"`
 		} `yaml:"repos"`
 	}
-	if err := yaml.Unmarshal([]byte(configMap.Data["webhooks.yaml"]), &webhookConfig); err != nil {
-		t.Fatalf("decode webhooks.yaml: %v\n%s", err, configMap.Data["webhooks.yaml"])
+	if err := yaml.Unmarshal([]byte(webhooksConfigMap.Data["webhooks.yaml"]), &webhookConfig); err != nil {
+		t.Fatalf("decode webhooks.yaml: %v\n%s", err, webhooksConfigMap.Data["webhooks.yaml"])
 	}
 	if webhookConfig.TLS.Secret != "octoba-webhooks-tls" {
 		t.Errorf("tls.secret = %q", webhookConfig.TLS.Secret)
@@ -388,11 +432,13 @@ func TestRenderWebhooks(t *testing.T) {
 	if webhookConfig.Repos[0].URI != "github.com/zon/octoba" || webhookConfig.Repos[0].Secret != "octoba-webhooks" {
 		t.Errorf("repos[0] = %+v", webhookConfig.Repos[0])
 	}
-	if len(webhookConfig.Repos[0].Events) != 2 || webhookConfig.Repos[0].Events[0] != "push" {
-		t.Errorf("repos[0].events = %v", webhookConfig.Repos[0].Events)
+	if webhookConfig.Repos[1].URI != "github.com/zon/billing" || webhookConfig.Repos[1].Secret != "octoba-webhooks" {
+		t.Errorf("repos[1] = %+v", webhookConfig.Repos[1])
 	}
-	if len(webhookConfig.Repos[1].Events) != 0 {
-		t.Errorf("repos[1].events = %v, want empty", webhookConfig.Repos[1].Events)
+	routesConfigMap := configMap(t, resources, releaseNamespace, "webhook-routes")
+	assertWebhookLabels(t, routesConfigMap.Labels, false)
+	if got := routesConfigMap.Data["routes.yaml"]; got != "routes: []\n" {
+		t.Errorf("routes.yaml = %q, want empty routes", got)
 	}
 
 	controllerDeployment := deployment(t, resources, releaseNamespace, "controller")
@@ -447,6 +493,12 @@ func TestRenderWebhooks(t *testing.T) {
 	if !hasVolumeMount(container.VolumeMounts, "repo-0", "/etc/octoba/repos/octoba-webhooks") {
 		t.Errorf("missing repo Secret mount: %v", container.VolumeMounts)
 	}
+	if !hasProjectedConfigMap(deployment.Spec.Template.Spec.Volumes, "config", "webhooks", false) {
+		t.Errorf("missing webhooks ConfigMap projection: %v", deployment.Spec.Template.Spec.Volumes)
+	}
+	if !hasProjectedConfigMap(deployment.Spec.Template.Spec.Volumes, "config", "webhook-routes", true) {
+		t.Errorf("missing optional routes ConfigMap projection: %v", deployment.Spec.Template.Spec.Volumes)
+	}
 	if got := len(container.VolumeMounts); got != 4 {
 		t.Errorf("volume mounts = %d, want 4 (one repo Secret)", got)
 	}
@@ -487,80 +539,6 @@ func TestRenderWebhooks(t *testing.T) {
 	assertChartLabels(t, resources)
 }
 
-func TestRenderWebhookFilters(t *testing.T) {
-	type filter struct {
-		Path   string   `yaml:"path"`
-		Values []string `yaml:"values"`
-	}
-
-	values := baseValues("shop")
-	values["webhooks"] = map[string]any{
-		"enabled": true,
-		"tls": map[string]any{
-			"secret":   "octoba-webhooks-tls",
-			"dnsNames": []any{"webhooks.example.com"},
-		},
-		"repos": []any{
-			map[string]any{
-				"uri":    "github.com/zon/octoba",
-				"secret": "octoba-webhooks",
-				"filters": map[string]any{
-					"require": []any{
-						map[string]any{"path": "ref", "values": []any{"refs/heads/main"}},
-						map[string]any{"path": "pull_request.base.ref", "values": []any{"main", "release"}},
-					},
-					"reject": []any{
-						map[string]any{"path": "sender.login", "values": []any{"dependabot[bot]", "renovate[bot]"}},
-					},
-				},
-			},
-			map[string]any{
-				"uri":    "github.com/zon/billing",
-				"secret": "octoba-webhooks",
-				"filters": map[string]any{
-					"require": []any{},
-					"reject":  []any{},
-				},
-			},
-		},
-	}
-
-	resources := render(t, values)
-
-	configMap := configMap(t, resources, releaseNamespace, "webhooks")
-	var webhookConfig struct {
-		Repos []struct {
-			Filters struct {
-				Require []filter `yaml:"require"`
-				Reject  []filter `yaml:"reject"`
-			} `yaml:"filters"`
-		} `yaml:"repos"`
-	}
-	if err := yaml.Unmarshal([]byte(configMap.Data["webhooks.yaml"]), &webhookConfig); err != nil {
-		t.Fatalf("decode webhooks.yaml: %v\n%s", err, configMap.Data["webhooks.yaml"])
-	}
-	if len(webhookConfig.Repos) != 2 {
-		t.Fatalf("repos = %d, want 2", len(webhookConfig.Repos))
-	}
-
-	wantRequire := []filter{
-		{Path: "ref", Values: []string{"refs/heads/main"}},
-		{Path: "pull_request.base.ref", Values: []string{"main", "release"}},
-	}
-	if got := webhookConfig.Repos[0].Filters.Require; !reflect.DeepEqual(got, wantRequire) {
-		t.Errorf("repos[0].filters.require = %#v, want %#v", got, wantRequire)
-	}
-	wantReject := []filter{
-		{Path: "sender.login", Values: []string{"dependabot[bot]", "renovate[bot]"}},
-	}
-	if got := webhookConfig.Repos[0].Filters.Reject; !reflect.DeepEqual(got, wantReject) {
-		t.Errorf("repos[0].filters.reject = %#v, want %#v", got, wantReject)
-	}
-	if got := webhookConfig.Repos[1].Filters; len(got.Require) != 0 || len(got.Reject) != 0 {
-		t.Errorf("repos[1].filters = %#v, want empty", got)
-	}
-}
-
 func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 	values := baseValues("shop")
 	values["webhooks"] = map[string]any{
@@ -588,7 +566,10 @@ func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 		t.Error("certManager.enabled false created a Certificate")
 	}
 
-	values["certManager"] = map[string]any{"enabled": true}
+	values["certManager"] = map[string]any{
+		"enabled":   true,
+		"issuerRef": map[string]any{"name": "letsencrypt-prod"},
+	}
 	if _, err := renderError(values); err == nil || !strings.Contains(err.Error(), "cert-manager") {
 		t.Errorf("true without the cert-manager API: error = %v, want it to name cert-manager", err)
 	}
@@ -603,11 +584,34 @@ func TestCertificateAutoOnlyWithAPIPresent(t *testing.T) {
 	}
 }
 
+func TestCertificateRequiresDNSNames(t *testing.T) {
+	values := baseValues("shop")
+	values["webhooks"] = map[string]any{
+		"enabled": true,
+		"tls": map[string]any{
+			"secret":   "octoba-webhooks-tls",
+			"dnsNames": []any{},
+		},
+		"repos": []any{map[string]any{"uri": "github.com/zon/octoba", "secret": "octoba-webhooks"}},
+	}
+
+	if _, err := renderError(values, "cert-manager.io/v1"); err == nil || !strings.Contains(err.Error(), "webhooks.tls.dnsNames") {
+		t.Errorf("empty dnsNames with the cert-manager API: error = %v, want it to name webhooks.tls.dnsNames", err)
+	}
+
+	values["certManager"] = map[string]any{"enabled": false}
+	resources := render(t, values, "cert-manager.io/v1")
+	if hasKind(resources, "Certificate") {
+		t.Error("certManager.enabled false created a Certificate with empty dnsNames")
+	}
+}
+
 func TestRenderRejectsMissingValues(t *testing.T) {
 	tests := []struct {
-		name   string
-		mutate func(map[string]any)
-		want   string
+		name        string
+		mutate      func(map[string]any)
+		apiVersions []string
+		want        string
 	}{
 		{
 			name:   "missing URL",
@@ -686,6 +690,15 @@ func TestRenderRejectsMissingValues(t *testing.T) {
 			want: "webhooks.tls.secret",
 		},
 		{
+			name: "missing certificate issuer name",
+			mutate: enableWebhooks(func(values map[string]any) {
+				values["certManager"].(map[string]any)["enabled"] = true
+				values["certManager"].(map[string]any)["issuerRef"].(map[string]any)["name"] = ""
+			}),
+			apiVersions: []string{"cert-manager.io/v1"},
+			want:        "certManager.issuerRef.name",
+		},
+		{
 			name: "missing webhook repo URI",
 			mutate: enableWebhooks(func(values map[string]any) {
 				values["webhooks"].(map[string]any)["repos"].([]any)[0].(map[string]any)["uri"] = ""
@@ -709,115 +722,13 @@ func TestRenderRejectsMissingValues(t *testing.T) {
 			}),
 			want: "duplicate",
 		},
-		{
-			name: "invalid webhook event",
-			mutate: enableWebhooks(func(values map[string]any) {
-				values["webhooks"].(map[string]any)["repos"] = []any{
-					map[string]any{"uri": "github.com/zon/octoba", "secret": "webhook", "events": []any{"pull_request.opened"}},
-				}
-			}),
-			want: "events",
-		},
-		{
-			name: "webhook filters not an object",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = "ref"
-			}),
-			want: "webhooks.repos[0].filters",
-		},
-		{
-			name: "webhook require not a list",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{"require": "ref"}
-			}),
-			want: "webhooks.repos[0].filters.require",
-		},
-		{
-			name: "webhook reject not a list",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{"reject": "sender.login"}
-			}),
-			want: "webhooks.repos[0].filters.reject",
-		},
-		{
-			name: "webhook filter entry not an object",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{
-					"require": []any{"ref"},
-				}
-			}),
-			want: "webhooks.repos[0].filters.require[0]",
-		},
-		{
-			name: "webhook filter missing path",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{
-					"require": []any{map[string]any{"values": []any{"refs/heads/main"}}},
-				}
-			}),
-			want: "webhooks.repos[0].filters.require[0].path",
-		},
-		{
-			name: "webhook filter empty path",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{
-					"require": []any{map[string]any{"path": "", "values": []any{"refs/heads/main"}}},
-				}
-			}),
-			want: "webhooks.repos[0].filters.require[0].path",
-		},
-		{
-			name: "webhook filter empty path segment",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{
-					"reject": []any{map[string]any{"path": "sender..login", "values": []any{"dependabot[bot]"}}},
-				}
-			}),
-			want: "webhooks.repos[0].filters.reject[0].path",
-		},
-		{
-			name: "webhook filter missing values",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{
-					"require": []any{map[string]any{"path": "ref"}},
-				}
-			}),
-			want: "webhooks.repos[0].filters.require[0].values",
-		},
-		{
-			name: "webhook filter empty values",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{
-					"require": []any{map[string]any{"path": "ref", "values": []any{}}},
-				}
-			}),
-			want: "webhooks.repos[0].filters.require[0].values",
-		},
-		{
-			name: "webhook filter empty value",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{
-					"require": []any{map[string]any{"path": "ref", "values": []any{"refs/heads/main", ""}}},
-				}
-			}),
-			want: "webhooks.repos[0].filters.require[0].values[1]",
-		},
-		{
-			name: "webhook filter values not a list",
-			mutate: enableWebhooks(func(values map[string]any) {
-				webhookRepo(values)["filters"] = map[string]any{
-					"require": []any{map[string]any{"path": "ref", "values": "refs/heads/main"}},
-				}
-			}),
-			want: "webhooks.repos[0].filters.require[0].values",
-		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			values := baseValues("shop")
 			tt.mutate(values)
-			_, err := renderError(values)
+			_, err := renderError(values, tt.apiVersions...)
 			if err == nil {
 				t.Fatal("expected an error")
 			}
@@ -885,6 +796,26 @@ func TestRenderRequiresExistingNamespaces(t *testing.T) {
 	}
 }
 
+func TestRenderRequiresNATSSecret(t *testing.T) {
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+		natsSecretObject(releaseNamespace, "other-nats", map[string]any{"username": "b2N0b2Jh"}),
+	)
+
+	_, err := renderWithProvider(baseValues("shop"), provider)
+	if err == nil {
+		t.Fatal("render succeeded with a missing NATS secret")
+	}
+	if !strings.Contains(err.Error(), "nats.secret") {
+		t.Errorf("error = %v, want it to name nats.secret", err)
+	}
+	if !strings.Contains(err.Error(), "nats") {
+		t.Errorf("error = %v, want it to name the missing secret", err)
+	}
+}
+
 func baseValues(namespaces ...string) map[string]any {
 	repoNamespaces := make([]any, 0, len(namespaces))
 	for _, namespace := range namespaces {
@@ -931,10 +862,6 @@ func enableWebhooks(mutate func(map[string]any)) func(map[string]any) {
 		}
 		mutate(values)
 	}
-}
-
-func webhookRepo(values map[string]any) map[string]any {
-	return values["webhooks"].(map[string]any)["repos"].([]any)[0].(map[string]any)
 }
 
 func render(t *testing.T, values map[string]any, apiVersions ...string) map[string]*unstructured.Unstructured {
@@ -1146,6 +1073,22 @@ func hasVolumeMount(mounts []corev1.VolumeMount, name, path string) bool {
 	for _, mount := range mounts {
 		if mount.Name == name && mount.MountPath == path {
 			return true
+		}
+	}
+	return false
+}
+
+func hasProjectedConfigMap(volumes []corev1.Volume, name, configMap string, optional bool) bool {
+	for _, volume := range volumes {
+		if volume.Name != name || volume.Projected == nil {
+			continue
+		}
+		for _, source := range volume.Projected.Sources {
+			if source.ConfigMap == nil || source.ConfigMap.Name != configMap {
+				continue
+			}
+			isOptional := source.ConfigMap.Optional != nil && *source.ConfigMap.Optional
+			return isOptional == optional
 		}
 	}
 	return false

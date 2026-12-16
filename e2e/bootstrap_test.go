@@ -483,8 +483,8 @@ func addStream(t *testing.T, server *natsServer, prefix string) string {
 	if err != nil {
 		t.Fatalf("create JetStream client: %v", err)
 	}
-	// Start with no subjects. The repository or webhooks config under test
-	// adds the exact subjects, so they cannot overlap an existing wildcard.
+	// Start with no subjects. The repository config under test adds the exact
+	// subjects, so they cannot overlap an existing wildcard.
 	if _, err := jetstream.AddStream(&nats.StreamConfig{
 		Name:       name,
 		Retention:  nats.LimitsPolicy,

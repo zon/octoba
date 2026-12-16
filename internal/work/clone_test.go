@@ -374,7 +374,7 @@ func TestCloneSpecsPinnedInstallation(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/7890/access_tokens":
 			tokenCalls.Add(1)
-			_, _ = fmt.Fprint(w, `{"token":"pinned-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"pinned-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		case r.Method == http.MethodGet:
 			lookupCalls.Add(1)
 			w.WriteHeader(http.StatusNotFound)
@@ -444,7 +444,7 @@ func TestCloneSpecsResolvedInstallation(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"id":456}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/456/access_tokens":
 			tokenCalls.Add(1)
-			_, _ = fmt.Fprint(w, `{"token":"resolved-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"resolved-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -491,7 +491,7 @@ func TestCloneSpecsMixedTransports(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		_, _ = fmt.Fprint(w, `{"token":"https-token"}`)
+		_, _ = fmt.Fprint(w, `{"token":"https-token","expires_at":"2026-12-02T13:00:00Z"}`)
 	}))
 	defer server.Close()
 
@@ -651,6 +651,33 @@ func TestCloneSpecsTokenExchangeFailure(t *testing.T) {
 		!strings.Contains(err.Error(), "mint installation token") ||
 		!strings.Contains(err.Error(), "401") {
 		t.Fatalf("cloneSpecs() error = %v, want a token exchange error", err)
+	}
+}
+
+func TestGitClonerRedactsTrimmedToken(t *testing.T) {
+	const token = "installation-token-secret"
+	binDir := t.TempDir()
+	script := "#!/bin/sh\necho \"fatal: token " + token + " rejected\" >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "git"), []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake git: %v", err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	err := (GitCloner{}).Clone(context.Background(), Clone{
+		URL:       "https://github.com/zon/octoba",
+		Directory: filepath.Join(t.TempDir(), "octoba"),
+		Transport: config.HTTPSTransport,
+		Host:      "github.com",
+		Token:     "\n  " + token + " \n",
+	})
+	if err == nil {
+		t.Fatal("Clone() error = nil, want a clone failure")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("Clone() error = %q, want the token redacted", err)
+	}
+	if !strings.Contains(err.Error(), "***") {
+		t.Errorf("Clone() error = %q, want a redaction marker", err)
 	}
 }
 

@@ -17,6 +17,7 @@ const (
 	// DeadLetterPhaseDispatch is the dead-letter phase for dispatch failures.
 	DeadLetterPhaseDispatch = "dispatch"
 
+	deadLetterMessageKind      = "dead-letter"
 	deadLetterHeaderPrefix     = "Octoba-"
 	deadLetterBodyMissing      = "Octoba-Body-Missing"
 	deadLetterErrorHeaderLimit = 1024
@@ -159,6 +160,7 @@ func deadLetterHeaderValue(value string) string {
 
 func dispatchDeadLetterID(deadLetter DispatchDeadLetter) string {
 	value := strings.Join([]string{
+		deadLetterMessageKind,
 		deadLetter.Stream,
 		deadLetter.Config.Epoch,
 		strconv.FormatUint(deadLetter.Message.Sequence, 10),
