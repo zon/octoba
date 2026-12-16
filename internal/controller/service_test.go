@@ -499,6 +499,7 @@ func TestControllerRunReloadsRepoNamespaces(t *testing.T) {
 		},
 		storedConfig(t, orders), storedConfig(t, added),
 	)
+	preserveGenerationOnStatusUpdate(dynamicClient)
 	messages := newLifecycleMessageStream()
 	service := &DispatchService{
 		Messages:   messages,
@@ -1272,6 +1273,44 @@ func assertObservedGeneration(
 			want,
 		)
 	}
+}
+
+// preserveGenerationOnStatusUpdate makes the fake dynamic client match the
+// Kubernetes status subresource: status writes update only status and cannot
+// overwrite spec or metadata written concurrently by another client.
+func preserveGenerationOnStatusUpdate(client *dynamicfake.FakeDynamicClient) {
+	client.PrependReactor("update", "octobaconfigs", func(action ktesting.Action) (bool, runtime.Object, error) {
+		update, ok := action.(ktesting.UpdateAction)
+		if !ok || update.GetSubresource() != "status" {
+			return false, nil, nil
+		}
+		incoming, ok := update.GetObject().(*unstructured.Unstructured)
+		if !ok {
+			return false, nil, nil
+		}
+		current, err := client.Tracker().Get(
+			octobaConfigResource,
+			update.GetNamespace(),
+			incoming.GetName(),
+		)
+		if err != nil {
+			return true, nil, err
+		}
+		merged := current.DeepCopyObject().(*unstructured.Unstructured)
+		if status, ok := incoming.Object["status"]; ok {
+			merged.Object["status"] = status
+		} else {
+			delete(merged.Object, "status")
+		}
+		if err := client.Tracker().Update(
+			octobaConfigResource,
+			merged,
+			update.GetNamespace(),
+		); err != nil {
+			return true, nil, err
+		}
+		return true, merged, nil
+	})
 }
 
 func updateConfigGeneration(
