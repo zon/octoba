@@ -81,8 +81,6 @@ The prod release workflow runs on a push to `main`. The dev release workflow run
 
 The release names the published image and chart. The workflow authenticates to GHCR with the repository `GITHUB_TOKEN`. It pins every action by commit SHA.
 
-The nightly schedule runs the kind suite and publishes nothing. See [Testing](../testing.md).
-
 ## Promotion
 
 Promote a dev release to prod by merging `dev` into `main`:

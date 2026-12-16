@@ -182,7 +182,7 @@ The repository SHALL have a `dev` branch and a `main` branch. An hourly schedule
 * Package and push the Helm chart to GHCR
 * Create the Git tag and GitHub release for the pushed commit after the push succeeds
 
-The release SHALL name the published image and chart. The pipeline SHALL authenticate to GHCR with the repository `GITHUB_TOKEN` and pin every action by commit SHA. The nightly schedule SHALL run the kind suite and publish nothing. See [Testing](../docs/testing.md).
+The release SHALL name the published image and chart. The pipeline SHALL authenticate to GHCR with the repository `GITHUB_TOKEN` and pin every action by commit SHA. See [Testing](../docs/testing.md).
 
 #### Scenario: Dev build publishes a dev release
 - GIVEN a `dev` tip with no dev tag, `VERSION` set to `1.3.0`, and the newest dev tag `v1.3.0-d41`, that passes the kind suite and the scan
@@ -225,12 +225,6 @@ The release SHALL name the published image and chart. The pipeline SHALL authent
 - WHEN the pipeline runs
 - THEN it does not push the image
 - AND it does not create a release
-
-#### Scenario: Nightly suite
-- GIVEN the nightly schedule
-- WHEN it runs
-- THEN it runs the kind suite
-- AND it does not push an image or create a release
 
 ### Requirement: Promotion
 

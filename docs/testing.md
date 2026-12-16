@@ -9,7 +9,7 @@ Test each behavior at the lowest layer that can prove it. Most tests should run 
 | Unit | Config, naming, subject matching, start position, outputs, dead letters | Nothing | `just test-unit` | Every change |
 | Seam | Controller state machine, `work`, webhooks, `validate` | Fakes | `just test-seam` | Every change |
 | Integration | Kubernetes and NATS behavior | API server, NATS server | `just test-integration` | Pull requests |
-| End to end | Deployed components | kind, Argo Workflows | `just test-e2e` | Dev, main, and nightly |
+| End to end | Deployed components | kind, Argo Workflows | `just test-e2e` | Dev and main |
 
 Each command runs its layer and the layers below it. `just test` runs the fast layers. `just test-all` runs every layer.
 
@@ -98,7 +98,7 @@ go vet ./...
 staticcheck ./...
 ```
 
-Run `just test-e2e` and longer fuzz targets on main, dev, and nightly. Use short fuzz runs on pull requests.
+Run `just test-e2e` and longer fuzz targets on main and dev. Use short fuzz runs on pull requests.
 
 Treat coverage as a signal for the controller and apply conversion. Do not set a global coverage target.
 

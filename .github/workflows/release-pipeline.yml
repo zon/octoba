@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       mode:
-        description: "Release mode: dev, prod, or nightly"
+        description: "Release mode: dev or prod"
         required: true
         type: string
       branch:
@@ -42,19 +42,6 @@ jobs:
         run: |
           branch="$BRANCH"
           sha="$(git rev-parse HEAD)"
-          if [[ "$MODE" == "nightly" ]]; then
-            {
-              echo "build=true"
-              echo "branch=$branch"
-              echo "sha=$sha"
-              echo "publish=false"
-              echo "prerelease=false"
-              echo "image-tag=nightly"
-              echo "channel-tag=nightly"
-              echo "version=nightly"
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           app_version="$(tr -d '[:space:]' < VERSION)"
           semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
           if [[ ! "$app_version" =~ $semver ]]; then
