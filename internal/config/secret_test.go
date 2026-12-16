@@ -205,6 +205,30 @@ func TestLoadRejectsInvalidSecretMounts(t *testing.T) {
 			contains:  []string{"destFile", "destDir"},
 		},
 		{
+			name: "secret name is dot",
+			config: `secrets:
+  - name: "."
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"destination"},
+		},
+		{
+			name: "secret name is dot dot",
+			config: `secrets:
+  - name: ".."
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"destination"},
+		},
+		{
+			name: "secret name escapes default directory",
+			config: `secrets:
+  - name: ../../etc/octoba
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"../../etc/octoba", "destination"},
+		},
+		{
 			name: "workflow both destinations",
 			config: `triggers:
   orders.created:
@@ -394,6 +418,42 @@ triggers:
 `,
 			wantField: "triggers.orders.created.secrets[0]",
 			contains:  []string{"mapping"},
+		},
+		{
+			name: "destination shadows built-in mounts",
+			config: `secrets:
+  - name: shared
+    destDir: /etc/octoba
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"/etc/octoba", "reserved"},
+		},
+		{
+			name: "destination shadows default secret directory",
+			config: `secrets:
+  - name: shared
+    destDir: /etc/octoba/secrets
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"/etc/octoba/secrets", "reserved"},
+		},
+		{
+			name: "destination shadows /etc",
+			config: `secrets:
+  - name: shared
+    destDir: /etc
+`,
+			wantField: "secrets[0]",
+			contains:  []string{"/etc", "reserved"},
+		},
+		{
+			name: "root destination",
+			config: `secrets:
+  - name: shared
+    destDir: /
+`,
+			wantField: "secrets[0]",
+			contains:  []string{`"/"`, "reserved"},
 		},
 	}
 

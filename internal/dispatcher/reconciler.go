@@ -110,7 +110,7 @@ func (r *Reconciler) reconcileWithDispatch(ctx context.Context, dispatch bool) (
 		}
 		items = append(items, configMap)
 	}
-	matched, epochFailures := r.matchingEpochConfigMaps(items)
+	matched, epochFailures, epochOK := r.matchingEpochConfigMaps(items)
 	store := r.stateStore()
 	plan := BuildPlan(matched)
 	if store != nil {
@@ -127,25 +127,26 @@ func (r *Reconciler) reconcileWithDispatch(ctx context.Context, dispatch bool) (
 		AckWait:   r.ackWait(),
 	}
 	r.record(executor.Execute(ctx, plan))
-	if dispatch {
+	if dispatch && epochOK {
 		r.restartDispatch(ctx, matched)
 	}
 	return configMaps.ResourceVersion, nil
 }
 
 // matchingEpochConfigMaps keeps the ConfigMaps whose recorded epoch matches the
-// live stream and reports the others without touching their consumers.
-func (r *Reconciler) matchingEpochConfigMaps(configMaps []*corev1.ConfigMap) ([]*corev1.ConfigMap, []Failure) {
+// live stream and reports the others without touching their consumers. It
+// returns false when it cannot read the stream epoch.
+func (r *Reconciler) matchingEpochConfigMaps(configMaps []*corev1.ConfigMap) ([]*corev1.ConfigMap, []Failure, bool) {
 	if len(configMaps) == 0 || r.Stream == nil {
-		return configMaps, nil
+		return configMaps, nil, true
 	}
 
 	stream, err := r.Stream.StreamInfo(r.StreamName)
 	if err != nil {
-		return nil, configFailures(configMaps, fmt.Errorf("read stream %q epoch: %w", r.StreamName, err))
+		return nil, configFailures(configMaps, fmt.Errorf("read stream %q epoch: %w", r.StreamName, err)), false
 	}
 	if stream == nil {
-		return nil, configFailures(configMaps, fmt.Errorf("read stream %q epoch: no stream info", r.StreamName))
+		return nil, configFailures(configMaps, fmt.Errorf("read stream %q epoch: no stream info", r.StreamName)), false
 	}
 
 	matched := make([]*corev1.ConfigMap, 0, len(configMaps))
@@ -170,7 +171,7 @@ func (r *Reconciler) matchingEpochConfigMaps(configMaps []*corev1.ConfigMap) ([]
 			),
 		})
 	}
-	return matched, failures
+	return matched, failures, true
 }
 
 func configFailures(configMaps []*corev1.ConfigMap, err error) []Failure {

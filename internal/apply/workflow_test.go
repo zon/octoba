@@ -353,7 +353,8 @@ triggers:
 		})
 	}
 
-	configMap, err := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+	workflow := cfg.Triggers["orders.created"]
+	configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name, workflowSchemas(cfg, workflow))
 	if err != nil {
 		t.Fatalf("RenderWorkConfigMap() error = %v", err)
 	}
@@ -518,7 +519,7 @@ triggers:
 `)
 
 	workflow := cfg.Triggers["orders.created"]
-	configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name)
+	configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name, workflowSchemas(cfg, workflow))
 	if err != nil {
 		t.Fatalf("RenderWorkConfigMap() error = %v", err)
 	}
@@ -589,6 +590,70 @@ triggers:
 	}
 	if work.Out[0].Subject != "review.created" || work.Out[0].Env != "REVIEW_PATH" || work.Out[0].File != "/tmp/review.json" || work.Out[0].Default != "{{body.review}}" {
 		t.Errorf("output = %+v", work.Out[0])
+	}
+}
+
+func TestRenderWorkflowResourcesIncludesOnlyReferencedSchemas(t *testing.T) {
+	cfg := renderTestConfig(t, "orders", `
+namespace: orders
+image:
+  repository: ghcr.io/zon/work
+schemas:
+  order:
+    type: object
+    properties:
+      id:
+        type: string
+  invoice:
+    type: object
+  unused:
+    type: object
+triggers:
+  orders.created:
+    command: [run]
+    input:
+      schema: order
+    out:
+      - subject: orders.done
+        schema: invoice
+  orders.shipped:
+    command: [ship]
+`)
+
+	resources, err := RenderWorkflowResources(cfg, renderTestIdentity(), renderTestClusterConfig())
+	if err != nil {
+		t.Fatalf("RenderWorkflowResources() error = %v", err)
+	}
+
+	workByWorkflow := make(map[string]WorkConfig, len(resources.WorkConfigMaps))
+	for _, configMap := range resources.WorkConfigMaps {
+		var work WorkConfig
+		if err := yaml.Unmarshal([]byte(configMap.Data[WorkConfigMapKey]), &work); err != nil {
+			t.Fatalf("decode work ConfigMap %q: %v", configMap.Name, err)
+		}
+		workByWorkflow[configMap.Name] = work
+	}
+
+	work := workByWorkflow[cfg.Triggers["orders.created"].Name+"-work"]
+	if work.Input == nil || work.Input.Schema != "order" {
+		t.Errorf("work input = %+v, want the order schema reference", work.Input)
+	}
+	if len(work.Schemas) != 2 {
+		t.Fatalf("work schemas = %d, want order and invoice", len(work.Schemas))
+	}
+	if work.Schemas["order"]["type"] != "object" {
+		t.Errorf("work order schema = %#v, want the stored document", work.Schemas["order"])
+	}
+	if _, ok := work.Schemas["invoice"]; !ok {
+		t.Error("work schemas are missing the output schema")
+	}
+	if _, ok := work.Schemas["unused"]; ok {
+		t.Error("work schemas include an unused schema")
+	}
+
+	other := workByWorkflow[cfg.Triggers["orders.shipped"].Name+"-work"]
+	if len(other.Schemas) != 0 {
+		t.Errorf("workflow without schemas has %d, want none", len(other.Schemas))
 	}
 }
 
@@ -664,7 +729,8 @@ image:
   repository: ghcr.io/zon/work
 `+tt.contents)
 
-			configMap, err := RenderWorkConfigMap(cfg.Namespace, cfg.Triggers["orders.created"], renderTestIdentity(), cfg.Name)
+			workflow := cfg.Triggers["orders.created"]
+			configMap, err := RenderWorkConfigMap(cfg.Namespace, workflow, renderTestIdentity(), cfg.Name, workflowSchemas(cfg, workflow))
 			if err != nil {
 				t.Fatalf("RenderWorkConfigMap() error = %v", err)
 			}

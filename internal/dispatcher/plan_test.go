@@ -176,6 +176,36 @@ func TestBuildCleanupPlanDeletesResourcesForConfigMapWithoutPatterns(t *testing.
 	}
 }
 
+func TestBuildCleanupPlanKeepsResourcesWhenConfigMapCannotBeIdentified(t *testing.T) {
+	configMap := testConfigMap("octoba", "orders", "workflows: {}")
+	name := ConsumerNameMust(t, configMap)
+	delete(configMap.Labels, partOfLabel)
+	stateConfigMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name + stateConfigMapSuffix,
+			Namespace: "octoba",
+			Labels:    map[string]string{componentLabel: StateComponent},
+		},
+	}
+	plan := BuildCleanupPlan(CleanupInput{
+		ConfigMaps: []*corev1.ConfigMap{configMap},
+		States:     []*corev1.ConfigMap{stateConfigMap},
+		Consumers:  []string{name},
+	})
+	if len(plan.Operations) != 0 {
+		t.Fatalf("BuildCleanupPlan() has %d operations, want none: %+v", len(plan.Operations), plan.Operations)
+	}
+	if len(plan.Failures) != 1 {
+		t.Fatalf("BuildCleanupPlan() has %d failures, want 1: %v", len(plan.Failures), plan.Failures)
+	}
+	if plan.Failures[0].ConfigMap != "octoba/orders" {
+		t.Errorf("failure ConfigMap = %q, want octoba/orders", plan.Failures[0].ConfigMap)
+	}
+	if !strings.Contains(plan.Failures[0].Err.Error(), partOfLabel) {
+		t.Errorf("failure = %v, want a %s error", plan.Failures[0].Err, partOfLabel)
+	}
+}
+
 func TestBuildCleanupPlanKeepsResourcesForUnreadableConfigMap(t *testing.T) {
 	configMap := testConfigMap("octoba", "orders", "[")
 	name := ConsumerNameMust(t, configMap)

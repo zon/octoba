@@ -57,10 +57,10 @@ func (r *Repo) UnmarshalYAML(value *yaml.Node) error {
 		*r = Repo(parsed)
 		r.dirSet = hasMappingKey(value, "dir")
 		r.installationIDSet = hasMappingKey(value, "githubInstallationId")
-		if _, path, transport, err := parseRepoURI(r.URI); err == nil {
-			r.Transport = transport
+		if location, err := parseRepoURI(r.URI); err == nil {
+			r.Transport = location.transport
 			if !r.dirSet && r.Dir == "" {
-				r.Dir = repoDirectory(path)
+				r.Dir = repoDirectory(location.path)
 			}
 		}
 		return nil
@@ -74,7 +74,7 @@ func (c *Config) resolveRepos() error {
 	workingDirOwner := -1
 	for index := range c.Repos {
 		repo := &c.Repos[index]
-		_, path, transport, err := parseRepoURI(repo.URI)
+		location, err := parseRepoURI(repo.URI)
 		if err != nil {
 			return &Error{
 				File:    c.File,
@@ -85,9 +85,9 @@ func (c *Config) resolveRepos() error {
 
 		repo.URI = strings.TrimSpace(repo.URI)
 		repo.Branch = strings.TrimSpace(repo.Branch)
-		repo.Transport = transport
+		repo.Transport = location.transport
 		if !repo.dirSet && repo.Dir == "" {
-			repo.Dir = repoDirectory(path)
+			repo.Dir = repoDirectory(location.path)
 		}
 		if err := validateRepoDir(repo); err != nil {
 			return &Error{
@@ -167,16 +167,24 @@ func validateRepoDir(repo *Repo) error {
 	return nil
 }
 
-func parseRepoURI(raw string) (string, string, Transport, error) {
+type repoLocation struct {
+	host      string
+	path      string
+	transport Transport
+	cloneURL  string
+	sshURL    string
+}
+
+func parseRepoURI(raw string) (repoLocation, error) {
 	uri := strings.TrimSpace(raw)
 	if uri == "" {
-		return "", "", "", fmt.Errorf("required")
+		return repoLocation{}, fmt.Errorf("required")
 	}
 
 	if strings.Contains(uri, "://") {
 		parsed, err := url.Parse(uri)
 		if err != nil {
-			return "", "", "", fmt.Errorf("invalid uri %q", redactRepoURI(raw))
+			return repoLocation{}, fmt.Errorf("invalid uri %q", redactRepoURI(raw))
 		}
 
 		var transport Transport
@@ -186,55 +194,133 @@ func parseRepoURI(raw string) (string, string, Transport, error) {
 		case "https":
 			transport = HTTPSTransport
 		default:
-			return "", "", "", fmt.Errorf("invalid uri %q: unsupported scheme %q", redactRepoURI(raw), parsed.Scheme)
+			return repoLocation{}, fmt.Errorf("invalid uri %q: unsupported scheme %q", redactRepoURI(raw), parsed.Scheme)
 		}
 
 		host, path, err := cleanRepoHostPath(parsed.Host, parsed.Path, raw)
-		return host, path, transport, err
+		if err != nil {
+			return repoLocation{}, err
+		}
+		if err := validateRepoURL(parsed, transport, raw); err != nil {
+			return repoLocation{}, err
+		}
+		escapedPath := strings.Trim(parsed.EscapedPath(), "/")
+		location := repoLocation{
+			host:      host,
+			path:      path,
+			transport: transport,
+			sshURL:    sshCloneURL(host, path, escapedPath),
+		}
+		if transport == HTTPSTransport {
+			location.cloneURL = httpsCloneURL(host, path, escapedPath)
+		} else {
+			location.cloneURL = location.sshURL
+		}
+		return location, nil
 	}
 
 	if at := strings.Index(uri, "@"); at >= 0 {
 		if slash := strings.Index(uri, "/"); slash < 0 || slash > at {
 			if host, path, ok := cutSCPHostPath(uri[at+1:]); ok {
 				host, path, err := cleanRepoHostPath(host, path, raw)
-				return host, path, SSHTransport, err
+				if err != nil {
+					return repoLocation{}, err
+				}
+				return newSSHLocation(host, path), nil
 			}
 		}
 	}
 
 	host, path, found := strings.Cut(uri, "/")
 	if !found {
-		return "", "", "", fmt.Errorf("invalid uri %q: missing path", redactRepoURI(raw))
+		return repoLocation{}, fmt.Errorf("invalid uri %q: missing path", redactRepoURI(raw))
 	}
 	host, path, err := cleanRepoHostPath(host, path, raw)
-	return host, path, SSHTransport, err
+	if err != nil {
+		return repoLocation{}, err
+	}
+	return newSSHLocation(host, path), nil
+}
+
+func validateRepoURL(parsed *url.URL, transport Transport, raw string) error {
+	if parsed.User != nil && !(transport == SSHTransport && parsed.User.String() == "git") {
+		return fmt.Errorf("invalid uri %q: userinfo is not allowed", redactRepoURI(raw))
+	}
+	if parsed.RawQuery != "" || parsed.ForceQuery {
+		return fmt.Errorf("invalid uri %q: query is not allowed", redactRepoURI(raw))
+	}
+	if parsed.Fragment != "" || parsed.RawFragment != "" {
+		return fmt.Errorf("invalid uri %q: fragment is not allowed", redactRepoURI(raw))
+	}
+	return nil
+}
+
+func newSSHLocation(host, path string) repoLocation {
+	sshURL := sshCloneURL(host, path, path)
+	return repoLocation{
+		host:      host,
+		path:      path,
+		transport: SSHTransport,
+		cloneURL:  sshURL,
+		sshURL:    sshURL,
+	}
+}
+
+func httpsCloneURL(host, path, escapedPath string) string {
+	return (&url.URL{
+		Scheme:  "https",
+		Host:    host,
+		Path:    "/" + path,
+		RawPath: "/" + escapedPath,
+	}).String()
+}
+
+func sshCloneURL(host, path, escapedPath string) string {
+	if !hostHasPort(host) && escapedPath == path {
+		return "git@" + host + ":" + path
+	}
+	return (&url.URL{
+		Scheme:  "ssh",
+		User:    url.User("git"),
+		Host:    host,
+		Path:    "/" + path,
+		RawPath: "/" + escapedPath,
+	}).String()
+}
+
+func hostHasPort(host string) bool {
+	if !strings.HasPrefix(host, "[") {
+		return strings.Contains(host, ":")
+	}
+	_, rest, found := strings.Cut(host, "]")
+	return found && strings.HasPrefix(rest, ":")
 }
 
 // SSHURL returns the SSH clone URL for the repository.
 func (r Repo) SSHURL() (string, error) {
-	host, path, _, err := parseRepoURI(r.URI)
+	location, err := parseRepoURI(r.URI)
 	if err != nil {
 		return "", err
 	}
-	return "git@" + host + ":" + path, nil
+	return location.sshURL, nil
 }
 
 // CloneURL returns the clone URL for the repository and its transport.
 func (r Repo) CloneURL() (string, Transport, error) {
-	host, path, transport, err := parseRepoURI(r.URI)
+	location, err := parseRepoURI(r.URI)
 	if err != nil {
 		return "", "", err
 	}
-	if transport == HTTPSTransport {
-		return "https://" + host + "/" + path, transport, nil
-	}
-	return "git@" + host + ":" + path, transport, nil
+	return location.cloneURL, location.transport, nil
 }
 
 // HostPath returns the host and path for the repository URI.
 func (r Repo) HostPath() (string, string, error) {
-	host, path, _, err := parseRepoURI(r.URI)
-	return host, path, err
+	location, err := parseRepoURI(r.URI)
+	if err != nil {
+		return "", "", err
+	}
+	return location.host, location.path, nil
 }
 
 func cutSCPHostPath(rest string) (string, string, bool) {

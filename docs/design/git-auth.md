@@ -10,7 +10,7 @@ Each repo uses SSH or HTTPS. The `uri` scheme selects the transport:
 * `ssh://github.com/zon/octoba` — SSH
 * `https://github.com/zon/octoba` — HTTPS
 
-Octoba rejects `http://` and any other scheme. A config file may mix SSH and HTTPS repos.
+Octoba rejects `http://` and any other scheme. A repository config may mix SSH and HTTPS repos.
 
 The work step clones an HTTPS repo at its `https://` URI. It clones an SSH repo as `git@<host>:<path>`.
 
@@ -61,15 +61,15 @@ A missing key without its option fails `octoba apply`. The [controller](controll
 
 ## Installation
 
-An HTTPS repo may set `githubInstallationId` in the [repository config](config.md#repos). The work step uses it when set. Without it, the work step resolves the installation with `GET /repos/<owner>/<repo>/installation`.
+An HTTPS repo may set `githubInstallationId` in the [repository config](config.md#repos). The work step uses that value when the config sets it. Without it, the work step resolves the installation with `GET /repos/<owner>/<repo>/installation`.
 
-The field is a pin, not a credential. It stays in the repository config and the rendered work ConfigMap. It is not in the Secret. `octoba apply` does not call the GitHub API.
+The field is a pin, not a credential. It stays in the repository config and the rendered work ConfigMap. The Secret does not hold it. `octoba apply` does not call the GitHub API.
 
 A reinstall creates a new installation ID. Update the config and re-run `octoba apply` when a repo pins the old value.
 
 ## Work
 
-The WorkflowTemplate mounts the Secret at `/etc/octoba/git`. The work step reads only the keys for the transports it uses. It checks out the repo's `branch` when set. It never prompts for credentials.
+The WorkflowTemplate mounts the Secret at `/etc/octoba/git`. The work step reads only the keys for the transports it uses. It checks out the repo's `branch` when the repo sets it. It never prompts for credentials.
 
 ### SSH
 

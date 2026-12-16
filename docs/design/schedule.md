@@ -4,7 +4,7 @@ How Octoba runs a workflow on a cron schedule.
 
 ## Config
 
-`.octoba/config.yaml` holds `schedule` as a map from a cron expression to a workflow. A [trigger](config.md#triggers) maps a subject pattern to a workflow. Both use the same [workflow](config.md#workflow) fields.
+`.octoba/config.yaml` holds `schedule` as a map from a cron expression to a [workflow](config.md#workflow). A [trigger](config.md#triggers) maps a subject pattern to a workflow. Both use the same workflow fields. See [Config](config.md#schedule) for the cron syntax, timezone, and allowed fields.
 
 ```yaml
 schedule:
@@ -15,20 +15,9 @@ schedule:
     command: [./sync.sh]
 ```
 
-The key uses the [Argo Workflows cron schedule](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/) syntax. Octoba uses UTC unless a `TZ=` or `CRON_TZ=` prefix sets the timezone. The key must not be empty.
+A schedule uses the top-level `repos`. It has no source message, so its workflow command does not receive `/inputs/body.json` or `/inputs/headers.json`.
 
-The value is a workflow. A schedule's workflow:
-
-* Must not set `subjects`
-* Must not set `input`
-* Must not use input mapping in `prompt`, `command`, `args`, or an output `default`
-* May set `deadLetter`, `out`, `ttl`, `mutex`, `secrets`, `image`, `model`, `prompt`, `command`, and `args`
-
-A schedule uses the top-level `repos`.
-
-A schedule has no source message. Its workflow command does not receive `/inputs/body.json` or `/inputs/headers.json`.
-
-A cron key holds one workflow. Two different keys can fire at the same time.
+Two different keys can fire at the same time.
 
 ## Naming
 
@@ -67,7 +56,7 @@ The schedule's template passes `{{workflow.name}}` as the run name. Argo adds a 
 
 Octoba sets `spec.schedules` and `spec.timezone`. The `spec.schedules` field requires Argo Workflows 3.6 or later. See [Argo Workflows CronWorkflows](https://argo-workflows.readthedocs.io/en/latest/cron-workflows/).
 
-`concurrencyPolicy: Forbid` skips a run when the previous run is still active. A workflow `mutex` still serializes the run with other workflows. `startingDeadlineSeconds` stays at Argo's default, so a run missed while the controller is down is not caught up.
+`concurrencyPolicy: Forbid` skips a run when the previous run is still active. A workflow `mutex` still applies to each run. `startingDeadlineSeconds` stays at Argo's default, so Argo does not catch up a run missed while the controller is down.
 
 Argo's successful and failed history limits stay at their defaults. The workflow `ttl` also applies to each run. See [Argo Workflows](argo.md#workflows).
 
@@ -93,7 +82,7 @@ The output message ID uses the run name. See [Work](work.md#output) for output d
 
 A schedule has only the work failure phase. It has no dispatch phase.
 
-On the last attempt, `octoba work` publishes a dead letter with `failure.phase: work`, `failure.schedule`, and `failure.run`. It omits the source `message` object. See [Dead Letter](dead-letter.md#schedule).
+On the last attempt, `octoba work` publishes a dead letter with `failure.phase: work`, `failure.schedule`, and `failure.run`. It leaves out the source `message` object. See [Dead Letter](dead-letter.md#schedule).
 
 The controller adds the schedule's dead-letter subject to the stream. See [Controller](controller.md#reconcile).
 

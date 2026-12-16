@@ -2,12 +2,12 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 
 	"github.com/zon/octoba/internal/apply"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/dynamic"
 )
 
@@ -36,12 +36,27 @@ func (s *KubernetesStatusStore) UpdateStatus(ctx context.Context, cfg *apply.Oct
 		return fmt.Errorf("get OctobaConfig %q in namespace %q: %w", cfg.Name, cfg.Namespace, err)
 	}
 
-	status, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&cfg.Status)
+	var stored apply.OctobaConfigStatus
+	if raw, ok := current.Object["status"]; ok && raw != nil {
+		data, err := json.Marshal(raw)
+		if err != nil {
+			return fmt.Errorf("decode OctobaConfig %q status: %w", cfg.Name, err)
+		}
+		if err := json.Unmarshal(data, &stored); err != nil {
+			return fmt.Errorf("decode OctobaConfig %q status: %w", cfg.Name, err)
+		}
+	}
+	if reflect.DeepEqual(stored, cfg.Status) {
+		return nil
+	}
+
+	data, err := json.Marshal(&cfg.Status)
 	if err != nil {
 		return fmt.Errorf("encode OctobaConfig %q status: %w", cfg.Name, err)
 	}
-	if reflect.DeepEqual(current.Object["status"], status) {
-		return nil
+	status := map[string]interface{}{}
+	if err := json.Unmarshal(data, &status); err != nil {
+		return fmt.Errorf("encode OctobaConfig %q status: %w", cfg.Name, err)
 	}
 
 	object := current.DeepCopy()

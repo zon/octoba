@@ -2,8 +2,6 @@ package work
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -17,6 +15,7 @@ const (
 	// DeadLetterPhaseWork is the dead-letter phase for work failures.
 	DeadLetterPhaseWork = "work"
 
+	deadLetterMessageKind  = "dead-letter"
 	deadLetterHeaderPrefix = "Octoba-"
 	deadLetterBodyMissing  = "Octoba-Body-Missing"
 )
@@ -74,6 +73,9 @@ func publishInputDeadLetter(ctx context.Context, publisher MessagePublisher, clo
 	if work.DeadLetter == nil {
 		return nil
 	}
+	if !InputExitCode(failure) && failedAttempt(args) < attemptLimit(work) {
+		return nil
+	}
 
 	now := time.Now()
 	if clock != nil {
@@ -97,6 +99,11 @@ func renderWorkDeadLetter(subject string, failed DeadLetterFailure, source DeadL
 	}
 
 	headers := sourceHeaders(source.Headers)
+	for key := range headers {
+		if strings.HasPrefix(strings.ToLower(key), strings.ToLower(deadLetterHeaderPrefix)) {
+			delete(headers, key)
+		}
+	}
 	setDeadLetterHeaders(headers, failed, source)
 	if headerOnly {
 		headers.Set(deadLetterBodyMissing, "true")
@@ -168,19 +175,18 @@ func setScheduleDeadLetterHeaders(headers nats.Header, failed DeadLetterFailure)
 
 func deadLetterMessageID(failed DeadLetterFailure, source DeadLetterSource) string {
 	if failed.Run != "" {
-		return messageID(failed.Run, failed.Namespace, failed.Workflow, failed.Phase)
+		return messageID(deadLetterMessageKind, failed.Run, failed.Namespace, failed.Workflow, failed.Phase)
 	}
 
-	value := strings.Join([]string{
+	return messageID(
+		deadLetterMessageKind,
 		source.Stream,
 		source.Epoch,
 		strconv.FormatUint(source.Sequence, 10),
 		failed.Namespace,
 		failed.Workflow,
 		failed.Phase,
-	}, "\x00")
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
+	)
 }
 
 func deadLetterSource(source Source, args Args) DeadLetterSource {
