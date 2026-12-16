@@ -3,6 +3,7 @@ package apply
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -24,6 +25,7 @@ const (
 	defaultStreamLeaseDuration = 15 * time.Second
 	defaultStreamLeaseWait     = 30 * time.Second
 	defaultStreamLeasePoll     = 100 * time.Millisecond
+	streamLeaseReleaseTimeout  = 5 * time.Second
 )
 
 // StreamClient is the subset of a NATS connection that stream updates need.
@@ -135,12 +137,19 @@ func withStreamLease(
 	stream string,
 	options StreamLeaseOptions,
 	action func() (*nats.StreamInfo, error),
-) (*nats.StreamInfo, error) {
+) (info *nats.StreamInfo, err error) {
 	options = options.withDefaults()
 	lease, err := AcquireStreamLease(ctx, leases, namespace, StreamLeaseName(stream), options)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		releaseCtx, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), streamLeaseReleaseTimeout)
+		defer cancelRelease()
+		if releaseErr := ReleaseStreamLease(releaseCtx, leases, lease); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
+	}()
 
 	renewCtx, cancelRenew := context.WithCancel(context.WithoutCancel(ctx))
 	renewDone := make(chan struct{})
@@ -157,15 +166,11 @@ func withStreamLease(
 	info, actionErr := action()
 	cancelRenew()
 	<-renewDone
-	releaseErr := ReleaseStreamLease(ctx, leases, lease)
 	if actionErr != nil {
 		return nil, actionErr
 	}
 	if renewErr != nil {
 		return nil, renewErr
-	}
-	if releaseErr != nil {
-		return nil, releaseErr
 	}
 	return info, nil
 }

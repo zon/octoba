@@ -15,6 +15,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	typedcoordv1 "k8s.io/client-go/kubernetes/typed/coordination/v1"
 	k8stesting "k8s.io/client-go/testing"
 )
 
@@ -467,6 +468,93 @@ func TestAddStreamSubjectsRejectsStreamLookupError(t *testing.T) {
 	assertLeaseReleased(t, leases, StreamLeaseName(stream))
 }
 
+func TestAddStreamSubjectsReleasesLeaseWhenContextCanceled(t *testing.T) {
+	namespace := "octoba"
+	stream := "orders"
+	client := fake.NewSimpleClientset()
+	leases := contextCheckingLeases{LeaseInterface: client.CoordinationV1().Leases(namespace)}
+	leaseName := StreamLeaseName(stream)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	streamClient := &fakeStreamClient{
+		config: nats.StreamConfig{Name: stream},
+		onInfo: cancel,
+	}
+
+	if _, err := AddStreamSubjects(
+		ctx,
+		streamClient,
+		leases,
+		namespace,
+		stream,
+		[]string{"orders.created"},
+		StreamLeaseOptions{Holder: "apply-test", Duration: time.Minute, Wait: time.Second, PollInterval: time.Millisecond},
+	); err != nil {
+		t.Fatalf("AddStreamSubjects() error = %v", err)
+	}
+	assertLeaseReleased(t, leases, leaseName)
+}
+
+func TestAddStreamSubjectsReleasesLeaseOnPanic(t *testing.T) {
+	namespace := "octoba"
+	stream := "orders"
+	client := fake.NewSimpleClientset()
+	leases := client.CoordinationV1().Leases(namespace)
+	leaseName := StreamLeaseName(stream)
+	streamClient := &fakeStreamClient{
+		config: nats.StreamConfig{Name: stream},
+		onInfo: func() { panic("action panicked") },
+	}
+
+	func() {
+		defer func() {
+			if recovered := recover(); recovered == nil {
+				t.Error("AddStreamSubjects() did not panic")
+			}
+		}()
+		_, _ = AddStreamSubjects(
+			context.Background(),
+			streamClient,
+			leases,
+			namespace,
+			stream,
+			[]string{"orders.created"},
+			StreamLeaseOptions{Holder: "apply-test", Duration: time.Minute, Wait: time.Second, PollInterval: time.Millisecond},
+		)
+	}()
+	assertLeaseReleased(t, leases, leaseName)
+}
+
+func TestAddStreamSubjectsCombinesActionAndReleaseErrors(t *testing.T) {
+	namespace := "octoba"
+	stream := "orders"
+	client := fake.NewSimpleClientset()
+	actionErr := errors.New("stream lookup failed")
+	releaseErr := errors.New("delete failed")
+	leases := failingDeleteLeases{
+		LeaseInterface: client.CoordinationV1().Leases(namespace),
+		err:            releaseErr,
+	}
+	streamClient := &fakeStreamClient{streamErr: actionErr}
+
+	_, err := AddStreamSubjects(
+		context.Background(),
+		streamClient,
+		leases,
+		namespace,
+		stream,
+		[]string{"orders.created"},
+		StreamLeaseOptions{Holder: "apply-test", Duration: time.Minute, Wait: time.Second, PollInterval: time.Millisecond},
+	)
+	if !errors.Is(err, actionErr) {
+		t.Errorf("error = %v, want it to wrap action error %v", err, actionErr)
+	}
+	if !errors.Is(err, releaseErr) {
+		t.Errorf("error = %v, want it to wrap release error %v", err, releaseErr)
+	}
+}
+
 func TestAddStreamSubjectsRenewsLeaseDuringAction(t *testing.T) {
 	namespace := "octoba"
 	stream := "orders"
@@ -685,6 +773,33 @@ func TestAcquireStreamLeaseTakesOverExpiredLease(t *testing.T) {
 	if lease.Spec.LeaseTransitions == nil || *lease.Spec.LeaseTransitions != 1 {
 		t.Errorf("lease transitions = %v, want 1", lease.Spec.LeaseTransitions)
 	}
+}
+
+type contextCheckingLeases struct {
+	typedcoordv1.LeaseInterface
+}
+
+func (l contextCheckingLeases) Get(ctx context.Context, name string, opts metav1.GetOptions) (*coordv1.Lease, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return l.LeaseInterface.Get(ctx, name, opts)
+}
+
+func (l contextCheckingLeases) Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return l.LeaseInterface.Delete(ctx, name, opts)
+}
+
+type failingDeleteLeases struct {
+	typedcoordv1.LeaseInterface
+	err error
+}
+
+func (l failingDeleteLeases) Delete(ctx context.Context, name string, opts metav1.DeleteOptions) error {
+	return l.err
 }
 
 type fakeStreamClient struct {
