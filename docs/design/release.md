@@ -53,7 +53,7 @@ The pipeline fails when `VERSION` is not semver or `chart/Chart.yaml` holds a di
 
 ### Dev Release
 
-A dev build runs every hour. It skips when the `dev` tip already has a dev tag. Otherwise it prepends `v` to `VERSION` and appends the `-d<d>` suffix from [Version](#version).
+A dev build runs every hour. It skips when the `dev` tip already has a dev tag. Otherwise it prepends `v` to `VERSION` and appends the `-d<d>` suffix from [Version](#version). Before testing, it fails when Go code changed since `main` without bumping `VERSION`, or when `chart/` changed since `main` without bumping the chart version.
 
 ### Prod Release
 

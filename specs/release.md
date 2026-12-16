@@ -99,6 +99,8 @@ The version SHALL be set relative to `main`: increment the major, minor, or patc
 
 `VERSION` SHALL cover the pull request that writes it and every unreleased change already on `dev`. A pull request SHALL set the highest level the combined change needs. It SHALL NOT lower `VERSION` while larger changes remain unreleased. Both branches SHALL read it directly.
 
+On `dev`, the pipeline SHALL fail before building or testing when Go code changed since `main` and `VERSION` is not greater than `main`'s version. It SHALL also fail before building or testing when `chart/` changed since `main` and `chart/Chart.yaml` version is not greater than `main`'s chart version.
+
 A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one more than the newest dev tag's number, or 1 when no dev tag exists. It SHALL make every dev version unique.
 
 #### Scenario: Patch change
@@ -154,6 +156,30 @@ A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one 
 - WHEN the pipeline runs
 - THEN it fails before building an image
 
+#### Scenario: Go code change without version bump
+- GIVEN `main` has `VERSION` set to `1.2.3`
+- AND `dev` changes Go code and keeps `VERSION` set to `1.2.3`
+- WHEN the dev pipeline runs
+- THEN it fails before building or testing
+
+#### Scenario: Go code change with version bump
+- GIVEN `main` has `VERSION` set to `1.2.3`
+- AND `dev` changes Go code and sets `VERSION` to `1.2.4`
+- WHEN the dev pipeline runs
+- THEN the version bump check passes
+
+#### Scenario: Chart change without version bump
+- GIVEN `main` has `VERSION` and `chart/Chart.yaml` set to `1.2.3`
+- AND `dev` changes `chart/` and keeps both at `1.2.3`
+- WHEN the dev pipeline runs
+- THEN it fails before building or testing
+
+#### Scenario: Chart change with version bump
+- GIVEN `main` has `VERSION` and `chart/Chart.yaml` set to `1.2.3`
+- AND `dev` changes `chart/` and sets both to `1.2.4`
+- WHEN the dev pipeline runs
+- THEN the version bump check passes
+
 ### Requirement: Tag Protection
 
 The repository SHALL protect prod tags with a tag ruleset. The ruleset SHALL include `v*` and exclude `v*-d*`. It SHALL restrict updates, restrict deletions, and block force pushes. It SHALL allow creations so the pipeline can create tags. Dev tags SHALL stay unprotected so dev releases can create them.
@@ -173,6 +199,7 @@ The repository SHALL protect prod tags with a tag ruleset. The ruleset SHALL inc
 The repository SHALL have a `dev` branch and a `main` branch. An hourly schedule SHALL publish a dev release for the `dev` tip when it has no dev tag. A push to `main` SHALL publish a prod release. The pipeline SHALL:
 
 * Read `VERSION` and check `chart/Chart.yaml` matches
+* On `dev`, require version bumps for Go code and chart changes before testing
 * On `dev`, prepend `v` and append `-d<d>` with one more than the newest dev tag's number
 * On `main`, prepend `v` to `VERSION`
 * Build the image for linux/amd64
