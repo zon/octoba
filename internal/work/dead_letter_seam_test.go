@@ -306,6 +306,44 @@ func TestExecuteDeadLetterEnvelopeAndHeaders(t *testing.T) {
 	}
 }
 
+func TestExecuteDeadLetterStripsPropagatedDeadLetterHeaders(t *testing.T) {
+	publisher := &fakePublisher{}
+	plan := newDeadLetterPlan(1, 0)
+	plan.Source.Headers.Set(deadLetterBodyMissing, "true")
+	plan.Source.Headers.Set(deadLetterHeaderPrefix+"Spoofed", "value")
+	plan.Source.Headers.Set("octoba-lower", "value")
+
+	err := (&Executor{
+		Filesystem: newFakeFilesystem(),
+		Clock:      fakeClock{now: deadLetterNow},
+		Runner:     &fakeRunner{err: &CommandFailure{Code: 1}},
+		Publisher:  publisher,
+	}).Execute(context.Background(), plan)
+	if err == nil {
+		t.Fatal("Execute() error = nil, want a command failure")
+	}
+	if len(publisher.messages) != 1 {
+		t.Fatalf("published %d dead letters, want 1", len(publisher.messages))
+	}
+
+	published := publisher.messages[0]
+	if len(published.Data) == 0 {
+		t.Fatal("body = empty, want the envelope body")
+	}
+	if got := published.Header.Get(deadLetterBodyMissing); got != "" {
+		t.Errorf("%s = %q, want the propagated header stripped", deadLetterBodyMissing, got)
+	}
+	for key := range published.Header {
+		lower := strings.ToLower(key)
+		if lower == strings.ToLower(deadLetterHeaderPrefix+"Spoofed") || lower == "octoba-lower" {
+			t.Errorf("propagated header %q = %q, want it stripped", key, published.Header[key])
+		}
+	}
+	if published.Header.Get("X-Trace") != "trace-1" {
+		t.Errorf("X-Trace = %q, want the source header propagated", published.Header.Get("X-Trace"))
+	}
+}
+
 func TestExecuteDeadLetterAfterOutputFailure(t *testing.T) {
 	publisher := &fakePublisher{}
 	plan := newDeadLetterPlan(1, 0)
@@ -399,6 +437,71 @@ func TestRunDeadLetterHeaderOnlyWhenSourceFetchFails(t *testing.T) {
 	assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
 	if got := publisher.messages[0].Header.Get(deadLetterHeaderPrefix + "Attempt"); got != "1" {
 		t.Errorf("Octoba-Attempt = %q, want the failed attempt 1", got)
+	}
+}
+
+func TestRunTransientFetchFailureDeadLettersOnlyOnLastAttempt(t *testing.T) {
+	tests := []struct {
+		name  string
+		retry int
+		want  int
+	}{
+		{
+			name:  "first attempt",
+			retry: 0,
+			want:  0,
+		},
+		{
+			name:  "last attempt",
+			retry: 1,
+			want:  1,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			publisher := &fakePublisher{}
+			runner := &fakeRunner{}
+			args := deadLetterArgs()
+			args.Retry = tt.retry
+
+			err := Run(context.Background(), args, Runtime{
+				ConfigPath: writeConfig(t, deadLetterConfig()),
+				InputDir:   "/inputs",
+				Getenv:     workEnvironment(),
+				Filesystem: newFakeFilesystem(),
+				JetStream: &fakeJetStream{
+					getErr: nats.ErrConnectionClosed,
+					info:   &nats.StreamInfo{Created: deadLetterNow},
+				},
+				Clock:     fakeClock{now: deadLetterNow},
+				Runner:    runner,
+				Publisher: publisher,
+				Secret:    &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+			})
+			if err == nil {
+				t.Fatal("Run() error = nil, want a NATS outage failure")
+			}
+			if InputExitCode(err) {
+				t.Fatalf("Run() error = %T, want a retryable NATS outage", err)
+			}
+			if code := ExitCode(err); code != 1 {
+				t.Errorf("ExitCode() = %d, want 1", code)
+			}
+			if runner.calls != 0 {
+				t.Errorf("runner calls = %d, want no command", runner.calls)
+			}
+			if len(publisher.messages) != tt.want {
+				t.Fatalf("published %d dead letters, want %d", len(publisher.messages), tt.want)
+			}
+			if tt.want == 0 {
+				return
+			}
+			assertHeaderOnlyDeadLetter(t, publisher, "orders.failed")
+			if got := publisher.messages[0].Header.Get(deadLetterHeaderPrefix + "Attempt"); got != "2" {
+				t.Errorf("Octoba-Attempt = %q, want the failed attempt 2", got)
+			}
+		})
 	}
 }
 

@@ -74,6 +74,61 @@ func TestOutputMessageID(t *testing.T) {
 	}
 }
 
+func TestOutputMessageIDDiffersFromDeadLetterMessageID(t *testing.T) {
+	source := Source{Stream: "octoba", Epoch: "2026-12-02T12:00:00Z", Sequence: 42}
+	args := Args{Namespace: "orders", Name: "orders-created"}
+	runArgs := Args{Run: "weekday-report-4k2p9", Namespace: "orders", Name: "weekday-report"}
+
+	tests := []struct {
+		name     string
+		source   Source
+		args     Args
+		phase    string
+		dlSource DeadLetterSource
+	}{
+		{
+			name:     "source work",
+			source:   source,
+			args:     args,
+			phase:    DeadLetterPhaseWork,
+			dlSource: DeadLetterSource{Stream: source.Stream, Epoch: source.Epoch, Sequence: source.Sequence},
+		},
+		{
+			name:     "source dispatch",
+			source:   source,
+			args:     args,
+			phase:    "dispatch",
+			dlSource: DeadLetterSource{Stream: source.Stream, Epoch: source.Epoch, Sequence: source.Sequence},
+		},
+		{
+			name:  "schedule work",
+			args:  runArgs,
+			phase: DeadLetterPhaseWork,
+		},
+		{
+			name:  "schedule dispatch",
+			args:  runArgs,
+			phase: "dispatch",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			failure := DeadLetterFailure{
+				Phase:     tt.phase,
+				Workflow:  tt.args.Name,
+				Namespace: tt.args.Namespace,
+				Run:       tt.args.Run,
+			}
+			outputID := outputMessageID(tt.source, tt.args, tt.phase)
+			deadLetterID := deadLetterMessageID(failure, tt.dlSource)
+			if outputID == deadLetterID {
+				t.Errorf("output and dead-letter ids both = %q, want distinct ids", outputID)
+			}
+		})
+	}
+}
+
 func TestScheduleOutputMessageID(t *testing.T) {
 	args := Args{
 		Run:       "weekday-report-4k2p9",

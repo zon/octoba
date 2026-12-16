@@ -4,14 +4,13 @@ We use Ralph to run coding projects. Run `ralph --help` to learn more.
 
 ## Releases
 
-Write `bump` and commit it before posting each pull request. It describes the whole change from the newest prod release to `dev`: this pull request plus any changes already on `dev` that have not shipped. Set the highest level that combined change needs. A smaller pull request does not lower it while larger changes are still unreleased:
+Set `VERSION` at the repository root and `version` in `chart/Chart.yaml` to the next prod release, then commit both before posting each pull request. Set the version relative to `main`: increment the major, minor, or patch number to match the whole change from `main` to `dev`, including this pull request plus any changes already on `dev` that have not shipped. Set the highest level that combined change needs. A smaller pull request does not lower it while larger changes are still unreleased:
 
-* `major` — breaking change to the CLI, config format, or cluster resources
-* `minor` — new backward-compatible behavior
-* `patch` — fixes and other backward-compatible changes to existing behavior
-* `none` — docs, tests, or tooling that need no release
+* major — breaking change to the CLI, config format, or cluster resources
+* minor — new backward-compatible behavior
+* patch — fixes and other backward-compatible changes to existing behavior
 
-See [Release Design](docs/design/release.md#bump) for how the pipeline uses the file.
+See [Release Design](docs/design/release.md#version-file) for how the pipeline uses the file.
 
 ## Zpecs
 

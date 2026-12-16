@@ -1,0 +1,23 @@
+name: Prod Release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-prod
+  cancel-in-progress: false
+
+jobs:
+  release:
+    uses: ./.github/workflows/release-pipeline.yml
+    permissions:
+      contents: write
+      packages: write
+    with:
+      mode: prod
+      branch: main

@@ -4,182 +4,280 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"sync"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
+	"github.com/zon/octoba/internal/bootstrap"
+	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/webhooks"
+	"go.yaml.in/yaml/v4"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	ktesting "k8s.io/client-go/testing"
 )
 
-func TestControllerReconcileAddsWebhookSubjects(t *testing.T) {
-	stream := newWebhookStream()
-	client := fake.NewSimpleClientset(
-		testClusterConfigMap(t),
-		webhookTestConfigMap(t, "    events:\n      - push\n"),
-	)
-	leases := client.CoordinationV1().Leases("octoba")
-	stream.checkLease = func() {
-		assertControllerLeaseHeld(t, leases, apply.StreamLeaseName("octoba"), "controller-test")
-	}
+func TestReconcileWritesWebhookRoute(t *testing.T) {
+	cfg := webhookOnlyConfig()
+	cfg.Annotations[apply.RepositoryAnnotation] = "https://GitHub.com/Zon/Orders.git/"
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{{
+		Subject: "github.zon/orders.pr-comment",
+		Events:  []string{"Issue_Comment", "issue_comment"},
+		Filters: config.Filters{
+			Require: []config.Filter{{Path: "sender.login", Values: []string{"zon"}}},
+			Reject:  []config.Filter{{Path: "action", Values: []string{"edited"}}},
+		},
+	}}
+	client := fake.NewSimpleClientset()
+	status := &memoryStatus{}
+	reconciler := testReconciler(&memoryStore{}, testSecrets(cfg), status)
+	reconciler.Kubernetes = client
+	reconciler.Namespace = "octoba"
 
-	controller := &Controller{
-		Kubernetes:   client,
-		Dynamic:      webhookTestDynamicClient(),
-		Namespace:    "octoba",
-		Stream:       stream,
-		Leases:       leases,
-		LeaseOptions: testLeaseOptions("controller-test"),
-	}
-
-	if err := controller.Reconcile(context.Background()); err != nil {
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
 		t.Fatalf("Reconcile() error = %v", err)
 	}
+	assertReady(t, status.last, "True", ReasonReconciled)
 
-	assertWebhookStreamSubjects(t, stream, []string{"github.zon/octoba.push"})
-	assertControllerLeaseReleased(t, leases, apply.StreamLeaseName("octoba"))
-}
-
-func TestControllerReconcileKeepsExistingStreamSubjects(t *testing.T) {
-	stream := newWebhookStream()
-	stream.info.Config.Subjects = []string{"orders.old"}
-	client := fake.NewSimpleClientset(
-		testClusterConfigMap(t),
-		webhookTestConfigMap(t, "    events:\n      - push\n"),
-	)
-
-	controller := &Controller{
-		Kubernetes: client,
-		Dynamic:    webhookTestDynamicClient(),
-		Namespace:  "octoba",
-		Stream:     stream,
-	}
-
-	if err := controller.Reconcile(context.Background()); err != nil {
-		t.Fatalf("Reconcile() error = %v", err)
-	}
-
-	assertWebhookStreamSubjects(t, stream, []string{"orders.old", "github.zon/octoba.push"})
-}
-
-func TestControllerReconcileAddsWildcardForEmptyWebhookEvents(t *testing.T) {
-	stream := newWebhookStream()
-	client := fake.NewSimpleClientset(
-		testClusterConfigMap(t),
-		webhookTestConfigMap(t, ""),
-	)
-
-	controller := &Controller{
-		Kubernetes: client,
-		Dynamic:    webhookTestDynamicClient(),
-		Namespace:  "octoba",
-		Stream:     stream,
-	}
-
-	if err := controller.Reconcile(context.Background()); err != nil {
-		t.Fatalf("Reconcile() error = %v", err)
-	}
-
-	assertWebhookStreamSubjects(t, stream, []string{"github.zon/octoba.>"})
-}
-
-func TestControllerReconcileIgnoresMissingWebhooksConfigMap(t *testing.T) {
-	stream := newWebhookStream()
-	client := fake.NewSimpleClientset(testClusterConfigMap(t))
-
-	controller := &Controller{
-		Kubernetes: client,
-		Dynamic:    webhookTestDynamicClient(),
-		Namespace:  "octoba",
-		Stream:     stream,
-	}
-
-	if err := controller.Reconcile(context.Background()); err != nil {
-		t.Fatalf("Reconcile() error = %v", err)
-	}
-	if updates := stream.UpdateCount(); updates != 0 {
-		t.Errorf("stream updates = %d, want 0", updates)
+	routes := readRoutes(t, client, "octoba")
+	want := []webhooks.Route{{
+		URI: "github.com/zon/orders",
+		Webhooks: []webhooks.RouteWebhook{{
+			Subject: "github.zon/orders.pr-comment",
+			Events:  []string{"issue_comment"},
+			Filters: webhooks.Filters{
+				Require: []webhooks.Filter{{Path: "sender.login", Values: []string{"zon"}}},
+				Reject:  []webhooks.Filter{{Path: "action", Values: []string{"edited"}}},
+			},
+		}},
+	}}
+	if !reflect.DeepEqual(routes, want) {
+		t.Errorf("routes = %#v, want %#v", routes, want)
 	}
 }
 
-func TestControllerReconcileReportsInvalidWebhooksConfigMap(t *testing.T) {
-	stream := newWebhookStream()
-	configMap := webhookTestConfigMap(t, "")
-	configMap.Data[webhooks.ConfigMapKey] = "repos:\n  - uri: github.com/zon/octoba\n"
-	client := fake.NewSimpleClientset(testClusterConfigMap(t), configMap)
+func TestReconcileWritesSeveralRoutes(t *testing.T) {
+	first := webhookOnlyConfig()
+	first.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/orders.push"}}
+	second := webhookOnlyConfig()
+	second.Name = "github.com-zon-billing"
+	second.Annotations[apply.RepositoryAnnotation] = "github.com/zon/billing"
+	second.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/billing.push"}}
+	client := fake.NewSimpleClientset()
+	reconciler := testReconciler(&memoryStore{}, testSecrets(first), &memoryStatus{})
+	reconciler.Kubernetes = client
+	reconciler.Namespace = "octoba"
 
-	controller := &Controller{
-		Kubernetes: client,
-		Dynamic:    webhookTestDynamicClient(),
-		Namespace:  "octoba",
-		Stream:     stream,
+	if err := reconciler.Reconcile(context.Background(), first); err != nil {
+		t.Fatalf("Reconcile(first) error = %v", err)
+	}
+	if err := reconciler.Reconcile(context.Background(), second); err != nil {
+		t.Fatalf("Reconcile(second) error = %v", err)
 	}
 
-	if err := controller.Reconcile(context.Background()); err == nil {
-		t.Fatal("Reconcile() error = nil, want an invalid webhooks ConfigMap")
+	routes := readRoutes(t, client, "octoba")
+	if len(routes) != 2 {
+		t.Fatalf("routes = %#v, want 2", routes)
 	}
-	if updates := stream.UpdateCount(); updates != 0 {
-		t.Errorf("stream updates = %d, want 0", updates)
+	if routes[0].URI != "github.com/zon/billing" || routes[1].URI != "github.com/zon/orders" {
+		t.Errorf("route URIs = %q, %q", routes[0].URI, routes[1].URI)
 	}
 }
 
-func TestControllerRunWatchesWebhooksConfigMap(t *testing.T) {
-	stream := newWebhookStream()
-	configMap := webhookTestConfigMap(t, "    events:\n      - push\n")
-	client := fake.NewSimpleClientset(testClusterConfigMap(t), configMap)
-	controller := &Controller{
-		Kubernetes:   client,
-		Dynamic:      webhookTestDynamicClient(),
-		Namespace:    "octoba",
-		ResyncPeriod: time.Hour,
-		Stream:       stream,
+func TestReconcileReplacesWebhookRoute(t *testing.T) {
+	cfg := webhookOnlyConfig()
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/orders.push"}}
+	client := fake.NewSimpleClientset()
+	reconciler := testReconciler(&memoryStore{}, testSecrets(cfg), &memoryStatus{})
+	reconciler.Kubernetes = client
+	reconciler.Namespace = "octoba"
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("first Reconcile() error = %v", err)
+	}
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{{
+		Subject: "github.zon/orders.issues",
+		Events:  []string{"issues"},
+	}}
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		done <- controller.Run(ctx)
-	}()
-
-	waitForWebhookStreamSubjects(t, stream, []string{"github.zon/octoba.push"})
-
-	current, err := client.CoreV1().ConfigMaps("octoba").Get(
-		context.Background(),
-		configMap.Name,
-		metav1.GetOptions{},
-	)
-	if err != nil {
-		cancel()
-		t.Fatalf("get webhooks ConfigMap: %v", err)
+	routes := readRoutes(t, client, "octoba")
+	if len(routes) != 1 || len(routes[0].Webhooks) != 1 {
+		t.Fatalf("routes = %#v, want one webhook", routes)
 	}
-	current.Data[webhooks.ConfigMapKey] = "tls:\n  secret: webhook-tls\nrepos:\n  - uri: github.com/zon/octoba\n    secret: webhook\n    events:\n      - push\n      - issues\n"
-	if _, err := client.CoreV1().ConfigMaps("octoba").Update(
-		context.Background(),
-		current,
-		metav1.UpdateOptions{},
-	); err != nil {
-		cancel()
-		t.Fatalf("update webhooks ConfigMap: %v", err)
+	if got := routes[0].Webhooks[0].Subject; got != "github.zon/orders.issues" {
+		t.Errorf("subject = %q, want the replacement", got)
+	}
+	if got := routes[0].Webhooks[0].Events; !reflect.DeepEqual(got, []string{"issues"}) {
+		t.Errorf("events = %v, want [issues]", got)
+	}
+}
+
+func TestReconcileRemovesRouteWhenWebhooksAreEmpty(t *testing.T) {
+	first := webhookOnlyConfig()
+	first.Spec.Triggers = []apply.OctobaWorkflow{{
+		Name:     "orders-created",
+		Subjects: []string{"orders.created"},
+		Command:  []string{"run"},
+	}}
+	first.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/orders.push"}}
+	second := webhookOnlyConfig()
+	second.Name = "github.com-zon-billing"
+	second.Annotations[apply.RepositoryAnnotation] = "github.com/zon/billing"
+	second.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/billing.push"}}
+	client := fake.NewSimpleClientset()
+	reconciler := testReconciler(&memoryStore{}, testSecrets(first), &memoryStatus{})
+	reconciler.Kubernetes = client
+	reconciler.Namespace = "octoba"
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, first); err != nil {
+		t.Fatalf("Reconcile(first) error = %v", err)
+	}
+	if err := reconciler.Reconcile(ctx, second); err != nil {
+		t.Fatalf("Reconcile(second) error = %v", err)
+	}
+	first.Spec.Webhooks = nil
+	if err := reconciler.Reconcile(ctx, first); err != nil {
+		t.Fatalf("Reconcile(first without webhooks) error = %v", err)
 	}
 
-	waitForWebhookStreamSubjects(t, stream, []string{"github.zon/octoba.push", "github.zon/octoba.issues"})
+	routes := readRoutes(t, client, "octoba")
+	if len(routes) != 1 || routes[0].URI != "github.com/zon/billing" {
+		t.Errorf("routes = %#v, want only the billing route", routes)
+	}
+}
 
-	cancel()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("Run() error = %v", err)
+func TestReconcileRemovesRouteWhenConfigIsDeleted(t *testing.T) {
+	first := webhookOnlyConfig()
+	first.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/orders.push"}}
+	first.Finalizers = []string{Finalizer}
+	second := webhookOnlyConfig()
+	second.Name = "github.com-zon-billing"
+	second.Annotations[apply.RepositoryAnnotation] = "github.com/zon/billing"
+	second.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/billing.push"}}
+	client := fake.NewSimpleClientset()
+	reconciler := testReconciler(&memoryStore{}, testSecrets(first), &memoryStatus{})
+	reconciler.Kubernetes = client
+	reconciler.Namespace = "octoba"
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, first); err != nil {
+		t.Fatalf("Reconcile(first) error = %v", err)
+	}
+	if err := reconciler.Reconcile(ctx, second); err != nil {
+		t.Fatalf("Reconcile(second) error = %v", err)
+	}
+	deletion := metav1.Now()
+	first.DeletionTimestamp = &deletion
+	if err := reconciler.Reconcile(ctx, first); err != nil {
+		t.Fatalf("Reconcile(deleted first) error = %v", err)
+	}
+
+	routes := readRoutes(t, client, "octoba")
+	if len(routes) != 1 || routes[0].URI != "github.com/zon/billing" {
+		t.Errorf("routes = %#v, want only the billing route", routes)
+	}
+}
+
+func TestReconcileFailedConfigKeepsLastGoodRoute(t *testing.T) {
+	cfg := webhookOnlyConfig()
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/orders.push"}}
+	client := fake.NewSimpleClientset()
+	status := &memoryStatus{}
+	reconciler := testReconciler(&memoryStore{}, testSecrets(cfg), status)
+	reconciler.Kubernetes = client
+	reconciler.Namespace = "octoba"
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("first Reconcile() error = %v", err)
+	}
+	before := readRouteData(t, client, "octoba")
+	cfg.Spec.Webhooks[0].Subject = "github.zon/orders.*"
+	if err := reconciler.Reconcile(ctx, cfg); err == nil {
+		t.Fatal("second Reconcile() error = nil, want an invalid webhook")
+	}
+	assertReady(t, status.last, "False", ReasonInvalid)
+	if after := readRouteData(t, client, "octoba"); after != before {
+		t.Errorf("routes changed from %q to %q after a failed reconcile", before, after)
+	}
+}
+
+func TestReconcileReportsRouteWriteFailureAndRetries(t *testing.T) {
+	cfg := webhookOnlyConfig()
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/orders.push"}}
+	client := fake.NewSimpleClientset()
+	status := &memoryStatus{}
+	reconciler := testReconciler(&memoryStore{}, testSecrets(cfg), status)
+	reconciler.Kubernetes = client
+	reconciler.Namespace = "octoba"
+	ctx := context.Background()
+
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("first Reconcile() error = %v", err)
+	}
+	before := readRouteData(t, client, "octoba")
+
+	writeErr := errors.New("webhook routes API unavailable")
+	failWrites := true
+	client.PrependReactor("update", "configmaps", func(ktesting.Action) (bool, runtime.Object, error) {
+		if !failWrites {
+			return false, nil, nil
 		}
-	case <-time.After(time.Second):
-		t.Fatal("Run() did not stop after its context was cancelled")
+		return true, nil, writeErr
+	})
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/orders.issues"}}
+	if err := reconciler.Reconcile(ctx, cfg); err == nil {
+		t.Fatal("second Reconcile() error = nil, want a route write failure")
+	}
+	assertReady(t, status.last, "False", ReasonError)
+	assertMessage(t, status.last, writeErr.Error())
+	if after := readRouteData(t, client, "octoba"); after != before {
+		t.Errorf("routes changed from %q to %q after a failed write", before, after)
+	}
+
+	failWrites = false
+	if err := reconciler.Reconcile(ctx, cfg); err != nil {
+		t.Fatalf("third Reconcile() error = %v", err)
+	}
+	routes := readRoutes(t, client, "octoba")
+	if len(routes) != 1 || len(routes[0].Webhooks) != 1 ||
+		routes[0].Webhooks[0].Subject != "github.zon/orders.issues" {
+		t.Errorf("routes = %#v, want the retried route", routes)
+	}
+}
+
+func TestReconcileAddsWebhookSubjectWithoutWildcard(t *testing.T) {
+	cfg := webhookOnlyConfig()
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{{Subject: "github.zon/orders.pr-comment"}}
+	client := fake.NewSimpleClientset()
+	stream := &controllerStream{info: &nats.StreamInfo{
+		Created: fixedTime("2026-12-02T12:00:00Z"),
+		State:   nats.StreamState{LastSeq: 1},
+		Config:  nats.StreamConfig{Name: "octoba"},
+	}}
+	leases := client.CoordinationV1().Leases("octoba")
+	reconciler := testReconciler(&memoryStore{}, testSecrets(cfg), &memoryStatus{})
+	reconciler.Kubernetes = client
+	reconciler.Namespace = "octoba"
+	reconciler.Stream = stream
+	reconciler.Leases = leases
+	reconciler.LeaseOptions = testLeaseOptions("controller-test")
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	want := []string{"github.zon/orders.pr-comment"}
+	if got := stream.info.Config.Subjects; !reflect.DeepEqual(got, want) {
+		t.Errorf("stream subjects = %v, want %v", got, want)
 	}
 }
 
@@ -202,7 +300,9 @@ func TestWatchConfigMapsReturnsContextErrorWhenSyncFails(t *testing.T) {
 func TestEnqueueConfigMapStopsWhenContextIsCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	events := make(chan *corev1.ConfigMap, 1)
-	configMap := webhookTestConfigMap(t, "")
+	configMap := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: bootstrap.ConfigMapName, Namespace: "octoba"},
+	}
 	events <- configMap
 	cancel()
 
@@ -219,116 +319,60 @@ func TestEnqueueConfigMapStopsWhenContextIsCancelled(t *testing.T) {
 	}
 }
 
-func webhookTestConfigMap(t *testing.T, events string) *corev1.ConfigMap {
-	t.Helper()
-	data := "tls:\n  secret: webhook-tls\nrepos:\n  - uri: github.com/zon/octoba\n    secret: webhook\n"
-	data += events
-	return &corev1.ConfigMap{
-		ObjectMeta: metav1.ObjectMeta{Name: webhooks.ConfigMapName, Namespace: "octoba"},
-		Data:       map[string]string{webhooks.ConfigMapKey: data},
-	}
+func webhookOnlyConfig() *apply.OctobaConfig {
+	cfg := testConfig()
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = nil
+	cfg.Spec.Webhooks = nil
+	return cfg
 }
 
-func webhookTestDynamicClient() *dynamicfake.FakeDynamicClient {
-	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
-		runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{
-			octobaConfigResource: "OctobaConfigList",
-		},
+func readRoutes(t *testing.T, client *fake.Clientset, namespace string) []webhooks.Route {
+	t.Helper()
+	data := readRouteData(t, client, namespace)
+	routes, err := webhooks.ParseRoutes([]byte(data))
+	if err != nil {
+		t.Fatalf("parse routes: %v", err)
+	}
+	return routes
+}
+
+func readRouteData(t *testing.T, client *fake.Clientset, namespace string) string {
+	t.Helper()
+	configMap, err := client.CoreV1().ConfigMaps(namespace).Get(
+		context.Background(),
+		webhooks.RoutesConfigMapName,
+		metav1.GetOptions{},
 	)
-}
-
-func assertWebhookStreamSubjects(t *testing.T, stream *webhookStream, want []string) {
-	t.Helper()
-	got := stream.Subjects()
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("stream subjects = %v, want %v", got, want)
+	if err != nil {
+		t.Fatalf("get routes ConfigMap: %v", err)
 	}
+	return configMap.Data[webhooks.RoutesConfigMapKey]
 }
 
-func waitForWebhookStreamSubjects(t *testing.T, stream *webhookStream, want []string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if sameWebhookSubjects(stream.Subjects(), want) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("stream subjects = %v, want %v", stream.Subjects(), want)
-		}
-		time.Sleep(10 * time.Millisecond)
+func TestParseRoutesAcceptsListAndKeyedDocuments(t *testing.T) {
+	list := "- uri: github.com/zon/orders\n  webhooks:\n    - subject: github.zon/orders.push\n"
+	routes, err := webhooks.ParseRoutes([]byte(list))
+	if err != nil || len(routes) != 1 || routes[0].URI != "github.com/zon/orders" {
+		t.Fatalf("ParseRoutes(list) = %#v, %v", routes, err)
 	}
-}
-
-func sameWebhookSubjects(got, want []string) bool {
-	if len(got) != len(want) {
-		return false
+	keyed := "github.com/zon/orders:\n  webhooks:\n    - subject: github.zon/orders.push\n"
+	routes, err = webhooks.ParseRoutes([]byte(keyed))
+	if err != nil || len(routes) != 1 || routes[0].URI != "github.com/zon/orders" {
+		t.Fatalf("ParseRoutes(keyed) = %#v, %v", routes, err)
 	}
-	seen := make(map[string]struct{}, len(got))
-	for _, subject := range got {
-		seen[subject] = struct{}{}
+	wrapped, err := webhooks.MarshalRoutes(routes)
+	if err != nil {
+		t.Fatalf("MarshalRoutes() error = %v", err)
 	}
-	for _, subject := range want {
-		if _, ok := seen[subject]; !ok {
-			return false
-		}
+	if !strings.Contains(string(wrapped), "routes:") {
+		t.Errorf("routes document = %q, want a routes key", wrapped)
 	}
-	return true
-}
-
-type webhookStream struct {
-	mu         sync.Mutex
-	info       nats.StreamInfo
-	updates    int
-	checkLease func()
-}
-
-func newWebhookStream() *webhookStream {
-	return &webhookStream{
-		info: nats.StreamInfo{
-			Created: fixedTime("2026-12-02T12:00:00Z"),
-			State:   nats.StreamState{LastSeq: 1},
-			Config:  nats.StreamConfig{Name: "octoba"},
-		},
+	var config webhooks.RouteConfig
+	if err := yaml.Unmarshal(wrapped, &config); err != nil {
+		t.Fatalf("decode routes document: %v", err)
 	}
-}
-
-func (s *webhookStream) StreamInfo(string) (*nats.StreamInfo, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return copyStreamInfo(s.info), nil
-}
-
-func (s *webhookStream) UpdateStream(config *nats.StreamConfig, _ ...nats.JSOpt) (*nats.StreamInfo, error) {
-	s.check()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.info.Config = *config
-	s.info.Config.Subjects = append([]string(nil), config.Subjects...)
-	s.updates++
-	return copyStreamInfo(s.info), nil
-}
-
-func (s *webhookStream) Subjects() []string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]string(nil), s.info.Config.Subjects...)
-}
-
-func (s *webhookStream) UpdateCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.updates
-}
-
-func (s *webhookStream) check() {
-	if s.checkLease != nil {
-		s.checkLease()
+	if len(config.Routes) != 1 || config.Routes[0].URI != "github.com/zon/orders" {
+		t.Errorf("decoded routes = %#v", config.Routes)
 	}
-}
-
-func copyStreamInfo(info nats.StreamInfo) *nats.StreamInfo {
-	copied := info
-	copied.Config.Subjects = append([]string(nil), info.Config.Subjects...)
-	return &copied
 }

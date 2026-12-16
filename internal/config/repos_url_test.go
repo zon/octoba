@@ -11,8 +11,11 @@ func TestRepoSSHURL(t *testing.T) {
 		{uri: "github.com/zon/octoba.git", want: "git@github.com:zon/octoba.git"},
 		{uri: "https://gitlab.com/group/project.git", want: "git@gitlab.com:group/project.git"},
 		{uri: "ssh://git@github.com/zon/other", want: "git@github.com:zon/other"},
+		{uri: "ssh://git@github.com:2222/zon/other", want: "ssh://git@github.com:2222/zon/other"},
+		{uri: "ssh://git@[::1]:2222/zon/other", want: "ssh://git@[::1]:2222/zon/other"},
 		{uri: "git@github.com:zon/other.git", want: "git@github.com:zon/other.git"},
 		{uri: "git@[::1]:zon/other", want: "git@[::1]:zon/other"},
+		{uri: "https://github.com/org/my%20other", want: "ssh://git@github.com/org/my%20other"},
 	}
 
 	for _, tt := range tests {
@@ -43,8 +46,14 @@ func TestRepoCloneURL(t *testing.T) {
 		{uri: "github.com/zon/octoba", wantURL: "git@github.com:zon/octoba", wantTransport: TransportSSH},
 		{uri: "git@github.com:zon/octoba.git", wantURL: "git@github.com:zon/octoba.git", wantTransport: TransportSSH},
 		{uri: "ssh://git@github.com/zon/octoba", wantURL: "git@github.com:zon/octoba", wantTransport: TransportSSH},
+		{uri: "ssh://git@github.com:2222/zon/octoba", wantURL: "ssh://git@github.com:2222/zon/octoba", wantTransport: TransportSSH},
+		{uri: "ssh://git@[::1]:2222/zon/octoba", wantURL: "ssh://git@[::1]:2222/zon/octoba", wantTransport: TransportSSH},
+		{uri: "host:2222/zon/octoba", wantURL: "ssh://git@host:2222/zon/octoba", wantTransport: TransportSSH},
 		{uri: "https://github.com/zon/octoba", wantURL: "https://github.com/zon/octoba", wantTransport: TransportHTTPS},
 		{uri: "https://github.example.com/zon/octoba.git", wantURL: "https://github.example.com/zon/octoba.git", wantTransport: TransportHTTPS},
+		{uri: "https://github.com/zon/my%20octoba", wantURL: "https://github.com/zon/my%20octoba", wantTransport: TransportHTTPS},
+		{uri: "https://github.com/zon/my%2Foctoba", wantURL: "https://github.com/zon/my%2Foctoba", wantTransport: TransportHTTPS},
+		{uri: "https://github.com:8443/zon/octoba", wantURL: "https://github.com:8443/zon/octoba", wantTransport: TransportHTTPS},
 	}
 
 	for _, tt := range tests {
@@ -73,6 +82,8 @@ func TestRepoHostPath(t *testing.T) {
 		{uri: "https://github.com/zon/octoba.git", wantHost: "github.com", wantPath: "zon/octoba.git"},
 		{uri: "https://github.example.com/zon/octoba", wantHost: "github.example.com", wantPath: "zon/octoba"},
 		{uri: "ssh://git@github.com/zon/octoba", wantHost: "github.com", wantPath: "zon/octoba"},
+		{uri: "ssh://git@github.com:2222/zon/octoba", wantHost: "github.com:2222", wantPath: "zon/octoba"},
+		{uri: "https://github.com/zon/my%20octoba", wantHost: "github.com", wantPath: "zon/my octoba"},
 		{uri: "git@[::1]:zon/octoba", wantHost: "[::1]", wantPath: "zon/octoba"},
 		{uri: "host/org/repo@v1:x", wantHost: "host", wantPath: "org/repo@v1:x"},
 	}

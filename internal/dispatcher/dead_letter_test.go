@@ -1,12 +1,36 @@
 package dispatcher
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDispatchDeadLetterIDIncludesKind(t *testing.T) {
+	deadLetter := DispatchDeadLetter{
+		Config:    Config{Epoch: "2026-12-02T12:00:00Z"},
+		Stream:    "octoba",
+		Message:   Message{Sequence: 42},
+		Workflow:  "orders-created",
+		Namespace: "orders",
+	}
+	untagged := strings.Join([]string{
+		"octoba",
+		"2026-12-02T12:00:00Z",
+		"42",
+		"orders",
+		"orders-created",
+		DeadLetterPhaseDispatch,
+	}, "\x00")
+	sum := sha256.Sum256([]byte(untagged))
+	if got, want := dispatchDeadLetterID(deadLetter), hex.EncodeToString(sum[:]); got == want {
+		t.Errorf("dispatchDeadLetterID() = %q, want a kind tag before hashing", got)
+	}
+}
 
 func TestRenderDispatchDeadLetterSanitizesErrorHeader(t *testing.T) {
 	rawError := "admission webhook denied:\nfield is invalid\r\ntry again"

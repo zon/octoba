@@ -1,9 +1,10 @@
 package work
 
 import (
-	"encoding/json"
+	"bytes"
 	"fmt"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/zon/octoba/internal/config"
 	"github.com/zon/octoba/internal/schema"
 )
@@ -41,8 +42,8 @@ func ValidateOutputSchema(work Config, output config.Output, data []byte, contex
 		return fmt.Errorf("%s: %w", context, err)
 	}
 
-	var body any
-	if err := json.Unmarshal(data, &body); err != nil {
+	body, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
+	if err != nil {
 		return fmt.Errorf("%s: output is not valid JSON: %v", context, err)
 	}
 	if err := compiled.Validate(body); err != nil {

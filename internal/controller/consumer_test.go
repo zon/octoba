@@ -557,6 +557,37 @@ func TestReconcileCreatesMissingConsumerAtRecreatedStreamActivation(t *testing.T
 	}
 }
 
+func TestReconcileRetriesRecreatedStreamWithoutStaleResume(t *testing.T) {
+	cfg := testConfig()
+	cfg.Status = matchingConsumerStatus(cfg, "2026-12-01T12:00:00Z", 100)
+	stream := testConsumerStream(5, []string{"orders.created", "orders.manual"})
+	consumers := newFakeConsumerClient()
+	consumers.infoErr = errors.New("consumer API failed")
+	reconciler, _, status := testConsumerReconciler(cfg, stream, consumers)
+
+	if err := reconciler.Reconcile(context.Background(), cfg); err == nil {
+		t.Fatal("first Reconcile() error = nil, want a consumer failure")
+	}
+	if status.last.Status.Epoch != "2026-12-02T12:00:00Z" {
+		t.Fatalf("persisted epoch = %q, want the recreated stream epoch", status.last.Status.Epoch)
+	}
+	if status.last.Status.Resume != 0 {
+		t.Fatalf("persisted resume = %d, want 0 after the stream epoch changes", status.last.Status.Resume)
+	}
+
+	consumers.infoErr = nil
+	if err := reconciler.Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("second Reconcile() error = %v", err)
+	}
+	config := consumers.config(ConsumerName(cfg))
+	if config == nil {
+		t.Fatalf("consumer %q was not created", ConsumerName(cfg))
+	}
+	if config.OptStartSeq != 1 {
+		t.Errorf("start sequence = %d, want 1 instead of the stale resume 100", config.OptStartSeq)
+	}
+}
+
 func TestReconcileReportsStreamEpochChangedWhileReplacingConsumer(t *testing.T) {
 	cfg := testConfig()
 	cfg.Status = matchingConsumerStatus(cfg, "2026-12-01T12:00:00Z", 100)

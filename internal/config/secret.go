@@ -196,6 +196,9 @@ func (c *Config) resolveSecretList(secrets []Secret, prefix string) ([]Secret, e
 
 func resolveSecretDestination(secret *Secret) error {
 	if secret.DestFile == "" && secret.DestDir == "" {
+		if secret.Name == "." || secret.Name == ".." || strings.ContainsAny(secret.Name, `/\`) {
+			return fmt.Errorf("secret name %q cannot be used as a destination", secret.Name)
+		}
 		secret.DestDir = path.Join(defaultSecretDir, secret.Name)
 		return nil
 	}
@@ -231,11 +234,27 @@ func resolveSecretPath(value string) (string, error) {
 
 func (c *Config) validateSecretDestination(secret Secret, field string) error {
 	destination := secret.Destination()
+	if destination == "/" || destination == defaultSecretDir {
+		return &Error{
+			File:    c.File,
+			Field:   field,
+			Message: fmt.Sprintf("destination %q is reserved", destination),
+		}
+	}
 	if _, ok := builtinSecretDestinations[destination]; ok {
 		return &Error{
 			File:    c.File,
 			Field:   field,
 			Message: fmt.Sprintf("destination %q is reserved", destination),
+		}
+	}
+	for reserved := range builtinSecretDestinations {
+		if strings.HasPrefix(reserved, destination+"/") {
+			return &Error{
+				File:    c.File,
+				Field:   field,
+				Message: fmt.Sprintf("destination %q shadows reserved destination %q", destination, reserved),
+			}
 		}
 	}
 
