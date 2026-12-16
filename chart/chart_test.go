@@ -96,7 +96,7 @@ func TestRenderSharedResources(t *testing.T) {
 	assertChartLabels(t, resources)
 }
 
-func TestChartVersionIsPatchBump(t *testing.T) {
+func TestChartVersionIsMajorBump(t *testing.T) {
 	data, err := os.ReadFile("Chart.yaml")
 	if err != nil {
 		t.Fatalf("read Chart.yaml: %v", err)
@@ -107,8 +107,8 @@ func TestChartVersionIsPatchBump(t *testing.T) {
 	if err := yaml.Unmarshal(data, &metadata); err != nil {
 		t.Fatalf("decode Chart.yaml: %v", err)
 	}
-	if got := metadata.Version; got != "0.1.1" {
-		t.Errorf("chart version = %q, want 0.1.1", got)
+	if got := metadata.Version; got != "1.0.0" {
+		t.Errorf("chart version = %q, want 1.0.0", got)
 	}
 }
 
