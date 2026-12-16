@@ -43,7 +43,7 @@ The chart SHALL write `repoNamespaces`, `nats`, and `limits` into the `cluster` 
 The chart SHALL create these cluster-scoped resources:
 
 * The `octobaconfigs.octoba.io` CustomResourceDefinition
-* The `controller` ClusterRole
+* The `<release>-controller` ClusterRole
 * The `controller-configs` ClusterRole and ClusterRoleBinding
 * The workflow ClusterRole
 
@@ -141,7 +141,7 @@ The Deployment SHALL run `octoba controller` with the `image.repository` and `im
 - AND the source Secret is mounted at `/etc/octoba/nats`
 
 ### Requirement: Controller Permissions
-The chart SHALL create the controller ServiceAccount, the `controller` ClusterRole, the `controller-configs` ClusterRole and ClusterRoleBinding, and a controller RoleBinding in the Octoba namespace. It SHALL create a controller RoleBinding in each `repoNamespaces` entry.
+The chart SHALL create the controller ServiceAccount, the `<release>-controller` ClusterRole, the `controller-configs` ClusterRole and ClusterRoleBinding, and a controller RoleBinding in the Octoba namespace. It SHALL create a controller RoleBinding in each `repoNamespaces` entry.
 
 The controller SHALL be allowed to:
 
