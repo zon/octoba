@@ -16,7 +16,36 @@ repos:
     branch: dev
     workingDir: true
 
+webhooks:
+  github.zon/octoba.pr-comment:
+    events: [pull_request_review_comment]
+    filters:
+      require:
+        - path: sender.login
+          values: [zon]
+  github.zon/octoba.workflow_run:
+    events: [workflow_run]
+    filters:
+      require:
+        - path: action
+          values: [completed]
+        - path: workflow_run.conclusion
+          values: [success]
+        - path: workflow_run.event
+          values: [push]
+        - path: workflow_run.head_branch
+          values: [dev]
+        - path: workflow_run.name
+          values: [Release]
+
 triggers:
+  github.zon/octoba.pr-comment:
+    mutex: true
+    prompt: |
+      Read the pull request review comment with `octoba input` and address it in the repository.
+      If the comment requests changes, make and verify the smallest fix, then commit and push it to update this pull request.
+      Always reply on the pull request review comment thread with a response to the comment.
+
   octoba.update:
     mutex: dependencies-update
     out:
