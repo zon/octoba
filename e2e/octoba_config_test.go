@@ -65,13 +65,23 @@ func TestOctobaConfigStatus(t *testing.T) {
 
 func TestWaitForOctobaConfigStatus(t *testing.T) {
 	config := renderedOctobaConfig(map[string]interface{}{
-		"consumer": "octoba-orders",
-		"epoch":    "2026-12-02T12:00:00Z",
-		"resume":   int64(4),
+		"observedGeneration": int64(1),
+		"consumer":           "octoba-orders",
+		"epoch":              "2026-12-02T12:00:00Z",
+		"resume":             int64(4),
 		"patterns": map[string]interface{}{
 			"orders-created": map[string]interface{}{"orders.created": int64(4)},
 		},
+		"conditions": []interface{}{
+			map[string]interface{}{
+				"type":               "Ready",
+				"status":             "True",
+				"reason":             "Reconciled",
+				"observedGeneration": int64(1),
+			},
+		},
 	})
+	config.SetGeneration(1)
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 		runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{octobaConfigResource: "OctobaConfigList"},
@@ -92,10 +102,17 @@ func TestWaitForOctobaConfigStatus(t *testing.T) {
 
 func TestWaitForOctobaConfigReady(t *testing.T) {
 	config := renderedOctobaConfig(map[string]interface{}{
+		"observedGeneration": int64(1),
 		"conditions": []interface{}{
-			map[string]interface{}{"type": "Ready", "status": "True", "reason": "Reconciled"},
+			map[string]interface{}{
+				"type":               "Ready",
+				"status":             "True",
+				"reason":             "Reconciled",
+				"observedGeneration": int64(1),
+			},
 		},
 	})
+	config.SetGeneration(1)
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(
 		runtime.NewScheme(),
 		map[schema.GroupVersionResource]string{octobaConfigResource: "OctobaConfigList"},
@@ -108,6 +125,81 @@ func TestWaitForOctobaConfigReady(t *testing.T) {
 	}
 	if len(status.Conditions) != 1 || status.Conditions[0].Reason != "Reconciled" {
 		t.Errorf("waitForOctobaConfigReady() conditions = %+v, want Ready", status.Conditions)
+	}
+}
+
+func TestOctobaConfigReady(t *testing.T) {
+	tests := []struct {
+		name       string
+		generation int64
+		status     apply.OctobaConfigStatus
+		want       bool
+	}{
+		{
+			name:       "current generation ready",
+			generation: 2,
+			status: apply.OctobaConfigStatus{
+				ObservedGeneration: 2,
+				Conditions: []apply.OctobaCondition{{
+					Type:               "Ready",
+					Status:             "True",
+					ObservedGeneration: 2,
+				}},
+			},
+			want: true,
+		},
+		{
+			name:       "stale status generation",
+			generation: 2,
+			status: apply.OctobaConfigStatus{
+				ObservedGeneration: 1,
+				Conditions: []apply.OctobaCondition{{
+					Type:               "Ready",
+					Status:             "True",
+					ObservedGeneration: 1,
+				}},
+			},
+		},
+		{
+			name:       "stale condition generation",
+			generation: 2,
+			status: apply.OctobaConfigStatus{
+				ObservedGeneration: 2,
+				Conditions: []apply.OctobaCondition{{
+					Type:               "Ready",
+					Status:             "True",
+					ObservedGeneration: 1,
+				}},
+			},
+		},
+		{
+			name:       "ready false",
+			generation: 2,
+			status: apply.OctobaConfigStatus{
+				ObservedGeneration: 2,
+				Conditions: []apply.OctobaCondition{{
+					Type:               "Ready",
+					Status:             "False",
+					ObservedGeneration: 2,
+				}},
+			},
+		},
+		{
+			name:       "missing ready condition",
+			generation: 2,
+			status: apply.OctobaConfigStatus{
+				ObservedGeneration: 2,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			config := renderedOctobaConfig(nil)
+			config.SetGeneration(tt.generation)
+			if got := octobaConfigReady(config, tt.status); got != tt.want {
+				t.Errorf("octobaConfigReady() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

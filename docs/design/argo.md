@@ -12,7 +12,7 @@ The controller creates a Workflow from a trigger's WorkflowTemplate for each mat
 
 It derives the Workflow name from the configured workflow name, the stream name, the stream epoch, and the sequence. It truncates the configured name and appends a short hash of those values, so the Workflow name is at most 63 characters. A message delivered again does not create a second Workflow. See [Work](work.md) for the step inputs and [Dead Letter](dead-letter.md#dispatch) for retry and give-up behavior.
 
-The chart creates the controller ServiceAccount in the Octoba namespace and the ClusterRole. The ServiceAccount can watch `OctobaConfig` resources, update their status, read the `cronworkflows.argoproj.io` CustomResourceDefinition, and read the cluster and webhook ConfigMaps. It can create, get, list, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repository namespaces. See [Controller](controller.md#permissions).
+The chart creates the controller ServiceAccount in the Octoba namespace and the ClusterRole. See [Controller](controller.md#permissions) for their permissions.
 
 The chart also creates the `workflow` ClusterRole. It lets Argo's executor create and patch `workflowtaskresults`. A RoleBinding in each namespace from `repoNamespaces` binds it to the namespace's `default` ServiceAccount. See [Argo Workflows RBAC](https://argo-workflows.readthedocs.io/en/latest/workflow-rbac/).
 
@@ -20,7 +20,7 @@ The chart also creates the `workflow` ClusterRole. It lets Argo's executor creat
 
 The controller creates one WorkflowTemplate per trigger and schedule in the `OctobaConfig` namespace. Its name is the workflow name. See [Config](config.md#workflow) for the default and length rules. It also creates one work ConfigMap per workflow. Its name is `<workflow-name>-work`. It carries `app.kubernetes.io/component: work`.
 
-The template mounts the resources in [Work](work.md#step). The controller gives each Secret volume a unique name derived from the Secret name.
+The template mounts the resources in [Work](work.md#step). The controller derives each Secret volume name from the Secret name.
 
 The template sets its retry limit from the dead-letter work `attempts` when the workflow has a dead letter. It sets `retryPolicy: OnFailure` and the expression `asInt(lastRetry.exitCode) != 3`. See [Dead Letter](dead-letter.md#work) for the exit codes.
 
@@ -36,11 +36,9 @@ A trigger's template takes the stream name, stream epoch, message sequence, sour
 
 ## Schedules
 
-The controller creates one Argo `CronWorkflow` for each schedule entry, with the other generated resources. It updates and deletes them as the spec changes. It references the schedule's WorkflowTemplate and passes the namespace and workflow name. The template uses `{{workflow.name}}` as the run name, and the work step reads the cron expression from its work ConfigMap. See [Schedule](schedule.md).
+The controller creates one Argo `CronWorkflow` for each schedule entry. It updates and deletes them as the spec changes. The CronWorkflow references the schedule's WorkflowTemplate. See [Schedule](schedule.md) for its fields, run name, and cleanup.
 
-Argo names each run from the CronWorkflow name and a timestamp suffix. The run name is the schedule's output and dead-letter identity. See [Work](work.md#output).
-
-Deleting the CronWorkflow deletes the Workflows it started. Removing a schedule entry or deleting the `OctobaConfig` also removes that schedule's runs.
+The run name is the schedule's output and dead-letter identity. See [Work](work.md#output) and [Dead Letter](dead-letter.md#schedule).
 
 ## Work
 

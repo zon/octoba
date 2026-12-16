@@ -3,6 +3,7 @@ package controller
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -485,6 +486,7 @@ func TestReconcileLeavesResourcesOnInvalidSchedule(t *testing.T) {
 
 func TestReconcileRejectsEmptyWorkflowLists(t *testing.T) {
 	cfg := testConfig()
+	cfg.Spec.Webhooks = nil
 	cfg.Spec.Triggers = nil
 	cfg.Spec.Schedule = nil
 	store := &memoryStore{}
@@ -495,8 +497,158 @@ func TestReconcileRejectsEmptyWorkflowLists(t *testing.T) {
 		t.Fatal("Reconcile() error = nil, want empty workflow lists")
 	}
 	assertReady(t, status.last, "False", ReasonInvalid)
+	assertMessage(t, status.last, "webhook", "trigger", "schedule")
 	if len(store.creates) != 0 {
 		t.Errorf("creates = %d, want 0", len(store.creates))
+	}
+}
+
+func TestReconcileAcceptsWebhookOnlyConfig(t *testing.T) {
+	cfg := testConfig()
+	cfg.Spec.Triggers = nil
+	cfg.Spec.Schedule = nil
+	cfg.Spec.Webhooks = []apply.OctobaWebhook{{
+		Subject: "github.zon/orders.pr-comment",
+		Events:  []string{"Issue_Comment", "issue_comment"},
+		Filters: config.Filters{
+			Require: []config.Filter{{Path: "sender.login", Values: []string{"zon"}}},
+		},
+	}}
+	store := &memoryStore{}
+	status := &memoryStatus{}
+
+	if err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg); err != nil {
+		t.Fatalf("Reconcile() error = %v", err)
+	}
+	assertReady(t, status.last, "True", ReasonReconciled)
+	if want := []string{"issue_comment"}; !reflect.DeepEqual(cfg.Spec.Webhooks[0].Events, want) {
+		t.Errorf("events = %v, want %v", cfg.Spec.Webhooks[0].Events, want)
+	}
+	if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+		t.Errorf(
+			"operations = %d, want none",
+			len(store.creates)+len(store.updates)+len(store.deletes),
+		)
+	}
+}
+
+func TestReconcileRejectsInvalidWebhooks(t *testing.T) {
+	tests := []struct {
+		name     string
+		webhook  apply.OctobaWebhook
+		contains []string
+	}{
+		{
+			name:     "missing subject",
+			webhook:  apply.OctobaWebhook{},
+			contains: []string{"spec.webhooks[0].subject", "required"},
+		},
+		{
+			name:     "wildcard subject star",
+			webhook:  apply.OctobaWebhook{Subject: "github.zon/orders.*"},
+			contains: []string{"spec.webhooks[0].subject", "wildcard"},
+		},
+		{
+			name:     "wildcard subject greater-than",
+			webhook:  apply.OctobaWebhook{Subject: "github.zon/orders.>"},
+			contains: []string{"spec.webhooks[0].subject", "wildcard"},
+		},
+		{
+			name: "event with dot",
+			webhook: apply.OctobaWebhook{
+				Subject: "github.zon/orders.push",
+				Events:  []string{"pull_request.opened"},
+			},
+			contains: []string{"spec.webhooks[0].events[0]", "pull_request.opened"},
+		},
+		{
+			name: "event with wildcard",
+			webhook: apply.OctobaWebhook{
+				Subject: "github.zon/orders.push",
+				Events:  []string{"*"},
+			},
+			contains: []string{"spec.webhooks[0].events[0]", "wildcard"},
+		},
+		{
+			name: "event with whitespace",
+			webhook: apply.OctobaWebhook{
+				Subject: "github.zon/orders.push",
+				Events:  []string{"pull request"},
+			},
+			contains: []string{"spec.webhooks[0].events[0]", "whitespace"},
+		},
+		{
+			name: "empty event",
+			webhook: apply.OctobaWebhook{
+				Subject: "github.zon/orders.push",
+				Events:  []string{""},
+			},
+			contains: []string{"spec.webhooks[0].events[0]", "empty"},
+		},
+		{
+			name: "missing filter path",
+			webhook: apply.OctobaWebhook{
+				Subject: "github.zon/orders.push",
+				Filters: config.Filters{
+					Require: []config.Filter{{Values: []string{"refs/heads/main"}}},
+				},
+			},
+			contains: []string{"spec.webhooks[0].filters.require[0].path", "required"},
+		},
+		{
+			name: "empty filter path segment",
+			webhook: apply.OctobaWebhook{
+				Subject: "github.zon/orders.push",
+				Filters: config.Filters{
+					Require: []config.Filter{{Path: "sender..login", Values: []string{"zon"}}},
+				},
+			},
+			contains: []string{"spec.webhooks[0].filters.require[0].path", "empty segment"},
+		},
+		{
+			name: "missing filter values",
+			webhook: apply.OctobaWebhook{
+				Subject: "github.zon/orders.push",
+				Filters: config.Filters{
+					Reject: []config.Filter{{Path: "sender.login"}},
+				},
+			},
+			contains: []string{"spec.webhooks[0].filters.reject[0].values", "required"},
+		},
+		{
+			name: "empty filter value",
+			webhook: apply.OctobaWebhook{
+				Subject: "github.zon/orders.push",
+				Filters: config.Filters{
+					Reject: []config.Filter{{Path: "sender.login", Values: []string{"bot", ""}}},
+				},
+			},
+			contains: []string{"spec.webhooks[0].filters.reject[0].values[1]", "empty"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := testConfig()
+			cfg.Spec.Triggers = nil
+			cfg.Spec.Schedule = nil
+			cfg.Spec.Webhooks = []apply.OctobaWebhook{tt.webhook}
+			store := &memoryStore{}
+			status := &memoryStatus{}
+
+			err := testReconciler(store, testSecrets(cfg), status).Reconcile(context.Background(), cfg)
+			if err == nil {
+				t.Fatal("Reconcile() error = nil, want an invalid webhook")
+			}
+			assertReady(t, status.last, "False", ReasonInvalid)
+			assertMessage(t, status.last, tt.contains...)
+			if len(store.creates)+len(store.updates)+len(store.deletes) != 0 {
+				t.Errorf(
+					"operations = %d, want none",
+					len(store.creates)+len(store.updates)+len(store.deletes),
+				)
+			}
+		})
 	}
 }
 

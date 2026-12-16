@@ -2,7 +2,10 @@ package apply
 
 import (
 	"context"
+	"crypto/rand"
+	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -22,7 +25,7 @@ const (
 	defaultStreamLeaseDuration = 15 * time.Second
 	defaultStreamLeaseWait     = 30 * time.Second
 	defaultStreamLeasePoll     = 100 * time.Millisecond
-	defaultStreamLeaseHolder   = "octoba"
+	streamLeaseReleaseTimeout  = 5 * time.Second
 )
 
 // StreamClient is the subset of a NATS connection that stream updates need.
@@ -134,12 +137,19 @@ func withStreamLease(
 	stream string,
 	options StreamLeaseOptions,
 	action func() (*nats.StreamInfo, error),
-) (*nats.StreamInfo, error) {
+) (info *nats.StreamInfo, err error) {
 	options = options.withDefaults()
 	lease, err := AcquireStreamLease(ctx, leases, namespace, StreamLeaseName(stream), options)
 	if err != nil {
 		return nil, err
 	}
+	defer func() {
+		releaseCtx, cancelRelease := context.WithTimeout(context.WithoutCancel(ctx), streamLeaseReleaseTimeout)
+		defer cancelRelease()
+		if releaseErr := ReleaseStreamLease(releaseCtx, leases, lease); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
+	}()
 
 	renewCtx, cancelRenew := context.WithCancel(context.WithoutCancel(ctx))
 	renewDone := make(chan struct{})
@@ -156,15 +166,11 @@ func withStreamLease(
 	info, actionErr := action()
 	cancelRenew()
 	<-renewDone
-	releaseErr := ReleaseStreamLease(ctx, leases, lease)
 	if actionErr != nil {
 		return nil, actionErr
 	}
 	if renewErr != nil {
 		return nil, renewErr
-	}
-	if releaseErr != nil {
-		return nil, releaseErr
 	}
 	return info, nil
 }
@@ -289,18 +295,30 @@ func ReleaseStreamLease(ctx context.Context, leases typedcoordv1.LeaseInterface,
 	}
 	if lease.Spec.HolderIdentity == nil ||
 		current.Spec.HolderIdentity == nil ||
-		*current.Spec.HolderIdentity != *lease.Spec.HolderIdentity {
+		*current.Spec.HolderIdentity != *lease.Spec.HolderIdentity ||
+		(lease.UID != "" && current.UID != lease.UID) {
 		return fmt.Errorf("stream update lease %q: not held by this process", lease.Name)
 	}
-	if err := leases.Delete(ctx, lease.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+	deleteOptions := metav1.DeleteOptions{
+		Preconditions: &metav1.Preconditions{UID: &current.UID},
+	}
+	if err := leases.Delete(ctx, lease.Name, deleteOptions); err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("release stream update lease %q: %w", lease.Name, err)
 	}
 	return nil
 }
 
+func newStreamLeaseHolder() string {
+	host, err := os.Hostname()
+	if err != nil {
+		host = "unknown"
+	}
+	return fmt.Sprintf("%s-%d-%s", host, os.Getpid(), rand.Text())
+}
+
 func (o StreamLeaseOptions) withDefaults() StreamLeaseOptions {
 	if o.Holder == "" {
-		o.Holder = defaultStreamLeaseHolder
+		o.Holder = newStreamLeaseHolder()
 	}
 	if o.Duration <= 0 {
 		o.Duration = defaultStreamLeaseDuration
@@ -334,19 +352,16 @@ func tryAcquireStreamLease(
 		return nil, nil
 	}
 
-	sameHolder := lease.Spec.HolderIdentity != nil && *lease.Spec.HolderIdentity == options.Holder
 	lease.Spec.HolderIdentity = &options.Holder
 	lease.Spec.LeaseDurationSeconds = durationSeconds(options.Duration)
 	lease.Spec.RenewTime = &now
-	if !sameHolder || lease.Spec.AcquireTime == nil {
-		lease.Spec.AcquireTime = &now
-		transitions := int32(0)
-		if lease.Spec.LeaseTransitions != nil {
-			transitions = *lease.Spec.LeaseTransitions
-		}
-		transitions++
-		lease.Spec.LeaseTransitions = &transitions
+	lease.Spec.AcquireTime = &now
+	transitions := int32(0)
+	if lease.Spec.LeaseTransitions != nil {
+		transitions = *lease.Spec.LeaseTransitions
 	}
+	transitions++
+	lease.Spec.LeaseTransitions = &transitions
 	updated, err := leases.Update(ctx, lease, metav1.UpdateOptions{})
 	if apierrors.IsConflict(err) || apierrors.IsNotFound(err) {
 		return nil, nil
@@ -384,8 +399,8 @@ func createStreamLease(
 	return created, nil
 }
 
-func streamLeaseAvailable(lease *coordv1.Lease, holder string, now time.Time) bool {
-	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity == "" || *lease.Spec.HolderIdentity == holder {
+func streamLeaseAvailable(lease *coordv1.Lease, _ string, now time.Time) bool {
+	if lease.Spec.HolderIdentity == nil || *lease.Spec.HolderIdentity == "" {
 		return true
 	}
 	if lease.Spec.RenewTime == nil {

@@ -15,14 +15,14 @@ Reads [`.octoba/config.yaml`](config.md). It validates the file and converts it 
 Steps:
 
 * Load the config file, its schema files, and the cluster config
-* Connect with the `context` from the config, unless `--context` is set
+* Connect with the Kubernetes context from `--context` or the config
 * Resolve the [repository identity](#repository-identity) from `--repo` or the Git origin
 * Validate the config and [convert it](config.md#conversion) to the rigid CR form
 * Reject a `namespace` that is not in `repoNamespaces`
-* Write the `octoba-git` Secret from the Git options when keys are missing
+* Write the `octoba-git` Secret from the Git options for each missing key
 * Write the OpenCode Secret when any trigger or schedule has an effective model
 * Server-side apply the `OctobaConfig` in the config's `namespace`
-* Wait for `status.conditions[Ready]` to become true for the applied generation
+* Wait for `status.conditions[Ready]` to become true for the generation you applied
 * Fail early when the condition reports a final problem
 
 The command fails when the config is invalid, the API rejects the CR, the status reports a final problem, or the timeout passes. See [OctobaConfig Status](octoba-config.md#status).
@@ -51,7 +51,7 @@ It needs each Git option for a missing key. The known hosts option is optional.
 
 `<repo>` is the repository identifier: `<normalized-path>-<hash>`, for example `zon-octoba-1a2b3c4d`.
 
-`<normalized-path>` is the lowercased repository path, for example `zon/octoba`. Octoba replaces every non-alphanumeric character with `-` and trims leading or trailing `-`. `<hash>` is 8 characters of a hash of the full host and path.
+`<normalized-path>` is the lowercased repository path, for example `zon/octoba`. Octoba replaces every non-alphanumeric character with `-` and trims leading or trailing `-`. `<hash>` uses 8 characters of a hash of the full host and path.
 
 Octoba truncates `<normalized-path>` so the full label value fits 63 characters. It stores the full host and path in the `octoba.io/repo` annotation. The value comes from `--repo`, or from the Git origin when the flag is absent.
 
@@ -59,7 +59,7 @@ The identifier names the `OctobaConfig`, sets its `part-of` label, and prefixes 
 
 ## `octoba delete`
 
-Deletes the `OctobaConfig` for a repository and waits for its finalizer. It connects with the `context` from the config, unless `--context` is set.
+Deletes the `OctobaConfig` for a repository and waits for its finalizer. It connects with the Kubernetes context from `--context` or the config.
 
 It deletes:
 
@@ -105,13 +105,13 @@ Options:
 
 ## `octoba controller`
 
-Runs the combined controller and dispatch service. It watches `OctobaConfig` resources and the `webhooks` ConfigMap, renders resources including CronWorkflows, manages consumers, and dispatches messages. See [Controller](controller.md) and [Schedule](schedule.md).
+Runs the combined controller and dispatch service. It watches `OctobaConfig` resources and the `cluster` ConfigMap. It renders resources including CronWorkflows, writes the webhook routes, manages consumers, and dispatches messages. See [Controller](controller.md) and [Schedule](schedule.md).
 
 The [Helm chart](helm.md) deploys it. Users do not normally run it by hand.
 
 ## `octoba gateway`
 
-Runs the webhook gateway. The [Helm chart](helm.md#webhooks) deploys it. See [Webhooks](webhooks.md#command) for its config, secret, and environment inputs.
+Runs the webhook gateway. The [Helm chart](helm.md#webhooks) deploys it. See [Webhooks](webhooks.md#command) for its config, routes, secret, and environment inputs.
 
 Users do not normally run it by hand.
 
@@ -147,13 +147,13 @@ The workflow command calls it directly, for example `octoba output orders.done r
 
 Posts an Argo Workflow in the target namespace that publishes one message to `<subject>` through the workflow output path. It reads `<file>`, or standard input when `<file>` is `-`. It uses an empty payload when `<file>` is absent. It does not connect to NATS.
 
-It reads the `OctobaConfig` resources in the target namespace, which comes from `--namespace`, or from `namespace` in [`.octoba/config.yaml`](config.md) when the flag is absent. It matches `<subject>` against trigger subject patterns. The subject must be a literal NATS subject.
+It reads the `OctobaConfig` resources in the target namespace. The namespace comes from `--namespace`, or from `namespace` in [`.octoba/config.yaml`](config.md) when you omit the flag. It matches `<subject>` against trigger subject patterns. The subject must be a literal NATS subject.
 
-It fails before creating the Workflow when a matching trigger sets `input.schema`. It also fails when a matching trigger requires an input and the payload is empty. An empty payload is allowed when no matching trigger requires an input.
+It fails before creating the Workflow when a matching trigger sets `input.schema`. It also fails when a matching trigger requires an input and the payload is empty. Octoba allows an empty payload when no matching trigger requires an input.
 
-It reads the `cluster` ConfigMap for the NATS connection, payload limit, and workflow TTL. The Workflow carries the payload in its environment, so anyone who can read the Workflow can read the payload. Publish payloads are not intended for sensitive data. The Workflow uses the matching config's [`publishImage`](config.md#publish-image), or the plain `ghcr.io/zon/octoba` image matching the CLI version when absent.
+It reads the `cluster` ConfigMap for the NATS connection, payload limit, and workflow TTL. The Workflow carries the payload in its environment, so anyone who can read the Workflow can read the payload. Do not use publish payloads for sensitive data. The Workflow uses the matching config's [`publishImage`](config.md#publish-image). Without it, the Workflow uses the plain `ghcr.io/zon/octoba` image matching the CLI version.
 
-It exits 0 when it creates the Workflow. It exits 1 when a check fails, no trigger matches, a file cannot be read, or the API rejects the Workflow.
+It exits 0 when it creates the Workflow. It exits 1 when a check fails, no trigger matches, it cannot read a file, or the API rejects the Workflow.
 
 ## `octoba input`
 

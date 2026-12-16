@@ -74,6 +74,9 @@ func Connect(connection Connection, secret *corev1.Secret) (NATSClient, error) {
 
 // ConnectJetStream opens a NATS connection and returns its JetStream context.
 func ConnectJetStream(connection Connection, secret *corev1.Secret, name string, extra ...nats.Option) (*nats.Conn, nats.JetStreamContext, error) {
+	if err := checkNATSURL(connection.URL); err != nil {
+		return nil, nil, err
+	}
 	options, err := natsOptions(connection, secret, name, extra...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("NATS Secret %q: %w", connection.Secret, err)
@@ -101,6 +104,9 @@ func ConnectJetStreamWhenReady(
 	logf func(string, ...any),
 	extra ...nats.Option,
 ) (*nats.Conn, nats.JetStreamContext, error) {
+	if err := checkNATSURL(connection.URL); err != nil {
+		return nil, nil, err
+	}
 	options, err := natsOptions(connection, secret, name, extra...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("NATS Secret %q: %w", connection.Secret, err)
@@ -183,6 +189,13 @@ func permanentConnectError(err error) bool {
 	}
 	var urlErr *url.Error
 	return errors.As(err, &urlErr)
+}
+
+func checkNATSURL(raw string) error {
+	if _, err := url.Parse(raw); err != nil {
+		return fmt.Errorf("connect to NATS %q: %w", redactURL(raw), redactURLError(err, raw))
+	}
+	return nil
 }
 
 func redactURL(raw string) string {

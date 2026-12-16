@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -31,7 +32,7 @@ func TestGitHubAppUsesPinnedInstallation(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/7890/access_tokens":
 			tokenCalls.Add(1)
 			checkGitHubAppJWT(t, r, &key.PublicKey, 123456, now)
-			_, _ = fmt.Fprint(w, `{"token":"pinned-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"pinned-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -76,7 +77,7 @@ func TestGitHubAppResolvesInstallation(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/456/access_tokens":
 			tokenCalls.Add(1)
 			checkGitHubAppJWT(t, r, &key.PublicKey, 123456, now)
-			_, _ = fmt.Fprint(w, `{"token":"resolved-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"resolved-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -100,6 +101,16 @@ func TestGitHubAppResolvesInstallation(t *testing.T) {
 	if token != "resolved-token" {
 		t.Errorf("token = %q, want resolved-token", token)
 	}
+	cached, err := app.Token(context.Background(), config.Repo{
+		URI:       "https://github.com/zon/octoba",
+		Transport: config.HTTPSTransport,
+	})
+	if err != nil {
+		t.Fatalf("Token() with cached installation error = %v", err)
+	}
+	if cached != token {
+		t.Errorf("cached token = %q, want %q", cached, token)
+	}
 	if got := lookupCalls.Load(); got != 1 {
 		t.Errorf("lookup calls = %d, want one", got)
 	}
@@ -121,7 +132,7 @@ func TestGitHubAppSharesTokenForInstallation(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"id":456}`)
 		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/456/access_tokens":
 			tokenCalls.Add(1)
-			_, _ = fmt.Fprint(w, `{"token":"shared-token"}`)
+			_, _ = fmt.Fprint(w, `{"token":"shared-token","expires_at":"2026-12-02T13:00:00Z"}`)
 		default:
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -155,6 +166,150 @@ func TestGitHubAppSharesTokenForInstallation(t *testing.T) {
 	}
 	if got := lookupCalls.Load(); got != 1 {
 		t.Errorf("lookup calls = %d, want one", got)
+	}
+	if got := tokenCalls.Load(); got != 1 {
+		t.Errorf("token calls = %d, want one", got)
+	}
+}
+
+func TestGitHubAppRefreshesTokenNearExpiry(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	var tokenCalls atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/app/installations/7890/access_tokens" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		call := tokenCalls.Add(1)
+		_, _ = fmt.Fprintf(
+			w,
+			`{"token":"token-%d","expires_at":"2026-12-02T13:00:00Z"}`,
+			call,
+		)
+	}))
+	defer server.Close()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Client:      server.Client(),
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	repo := config.Repo{
+		URI:                  "https://github.com/zon/octoba",
+		Transport:            config.HTTPSTransport,
+		GitHubInstallationID: "7890",
+	}
+
+	first, err := app.Token(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("Token() error = %v", err)
+	}
+	if first != "token-1" {
+		t.Errorf("first token = %q, want token-1", first)
+	}
+
+	app.Clock = fixedWorkClock{now: now.Add(54 * time.Minute)}
+	cached, err := app.Token(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("Token() error = %v", err)
+	}
+	if cached != first {
+		t.Errorf("cached token = %q, want %q", cached, first)
+	}
+	if got := tokenCalls.Load(); got != 1 {
+		t.Errorf("token calls = %d, want one", got)
+	}
+
+	app.Clock = fixedWorkClock{now: now.Add(56 * time.Minute)}
+	refreshed, err := app.Token(context.Background(), repo)
+	if err != nil {
+		t.Fatalf("Token() error = %v", err)
+	}
+	if refreshed != "token-2" {
+		t.Errorf("refreshed token = %q, want token-2", refreshed)
+	}
+	if got := tokenCalls.Load(); got != 2 {
+		t.Errorf("token calls = %d, want two", got)
+	}
+}
+
+func TestGitHubAppCoalescesConcurrentTokenMints(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	var tokenCalls atomic.Int64
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/app/installations/7890/access_tokens" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if tokenCalls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		_, _ = fmt.Fprint(w, `{"token":"shared-token","expires_at":"2026-12-02T13:00:00Z"}`)
+	}))
+	defer server.Close()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Client:      server.Client(),
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	repo := config.Repo{
+		URI:                  "https://github.com/zon/octoba",
+		Transport:            config.HTTPSTransport,
+		GitHubInstallationID: "7890",
+	}
+
+	const workers = 8
+	start := make(chan struct{})
+	errs := make(chan error, workers)
+	tokens := make(chan string, workers)
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			token, err := app.Token(context.Background(), repo)
+			if err != nil {
+				errs <- err
+				return
+			}
+			tokens <- token
+		}()
+	}
+	close(start)
+	<-entered
+	time.Sleep(10 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(errs)
+	close(tokens)
+
+	for err := range errs {
+		t.Errorf("Token() error = %v", err)
+	}
+	count := 0
+	for token := range tokens {
+		count++
+		if token != "shared-token" {
+			t.Errorf("token = %q, want shared-token", token)
+		}
+	}
+	if count != workers {
+		t.Errorf("tokens = %d, want %d", count, workers)
 	}
 	if got := tokenCalls.Load(); got != 1 {
 		t.Errorf("token calls = %d, want one", got)
@@ -228,7 +383,7 @@ func TestGitHubAppInstallationLookupErrors(t *testing.T) {
 					tt.handler(w, r)
 				case r.Method == http.MethodPost:
 					tokenCalls.Add(1)
-					_, _ = fmt.Fprint(w, `{"token":"should-not-be-used"}`)
+					_, _ = fmt.Fprint(w, `{"token":"should-not-be-used","expires_at":"2026-12-02T13:00:00Z"}`)
 				default:
 					w.WriteHeader(http.StatusNotFound)
 				}
@@ -349,20 +504,77 @@ func TestGitHubAppRedactsTokenInErrors(t *testing.T) {
 	}
 }
 
+func TestGitHubAppDefaultClientTimesOut(t *testing.T) {
+	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		_, _ = fmt.Fprint(w, `{"token":"late-token","expires_at":"2026-12-02T13:00:00Z"}`)
+	}))
+	defer server.Close()
+
+	original := githubHTTPClient
+	if original.Timeout <= 0 {
+		t.Fatalf("default GitHub client timeout = %s, want a positive timeout", original.Timeout)
+	}
+	githubHTTPClient = &http.Client{Timeout: 20 * time.Millisecond}
+	defer func() { githubHTTPClient = original }()
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		BaseURL:     server.URL,
+		Clock:       fixedWorkClock{now: now},
+	}
+	_, err := app.Token(context.Background(), config.Repo{
+		URI:                  "https://github.com/zon/octoba",
+		Transport:            config.HTTPSTransport,
+		GitHubInstallationID: "7890",
+	})
+	if err == nil || !strings.Contains(err.Error(), "mint installation token") {
+		t.Fatalf("Token() error = %v, want a timeout error", err)
+	}
+}
+
 func TestGitHubAppBaseURLUsesGitHubHost(t *testing.T) {
 	key := testGitHubAppKey(t)
-	app := &GitHubApp{Credentials: testGitHubAppCredentials(t, "123456", key)}
+	credentials := testGitHubAppCredentials(t, "123456", key)
 
 	tests := []struct {
-		uri  string
-		want string
+		name    string
+		uri     string
+		baseURL string
+		want    string
+		wantErr bool
 	}{
-		{uri: "https://github.com/zon/octoba", want: "https://api.github.com"},
-		{uri: "https://github.example.com/zon/octoba", want: "https://github.example.com/api/v3"},
+		{
+			name: "github.com",
+			uri:  "https://github.com/zon/octoba",
+			want: "https://api.github.com",
+		},
+		{
+			name:    "explicit base URL",
+			uri:     "https://github.example.com/zon/octoba",
+			baseURL: "https://github.example.com/api/v3",
+			want:    "https://github.example.com/api/v3",
+		},
+		{
+			name:    "unexpected host",
+			uri:     "https://evil.example/zon/octoba",
+			wantErr: true,
+		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.uri, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
+			app := &GitHubApp{Credentials: credentials, BaseURL: tt.baseURL}
 			got, err := app.baseURL(config.Repo{URI: tt.uri})
+			if tt.wantErr {
+				if err == nil || !strings.Contains(err.Error(), "explicit GitHub API base URL") {
+					t.Fatalf("baseURL() error = %v, want an explicit base URL error", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatalf("baseURL() error = %v", err)
 			}
@@ -370,6 +582,24 @@ func TestGitHubAppBaseURLUsesGitHubHost(t *testing.T) {
 				t.Errorf("baseURL() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestGitHubAppRejectsUnexpectedHost(t *testing.T) {
+	key := testGitHubAppKey(t)
+	credentials := testGitHubAppCredentials(t, "123456", key)
+
+	app := &GitHubApp{
+		Credentials: credentials,
+		Clock:       fixedWorkClock{now: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)},
+	}
+	_, err := app.Token(context.Background(), config.Repo{
+		URI:                  "https://evil.example/zon/octoba",
+		Transport:            config.HTTPSTransport,
+		GitHubInstallationID: "7890",
+	})
+	if err == nil || !strings.Contains(err.Error(), "explicit GitHub API base URL") {
+		t.Fatalf("Token() error = %v, want an explicit base URL error", err)
 	}
 }
 
