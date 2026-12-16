@@ -1,0 +1,22 @@
+name: Dev Release
+
+on:
+  schedule:
+    - cron: "0 * * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-dev
+  cancel-in-progress: false
+
+jobs:
+  release:
+    uses: ./.github/workflows/release-pipeline.yml
+    permissions:
+      contents: write
+      packages: write
+    with:
+      mode: dev
+      branch: dev

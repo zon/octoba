@@ -138,6 +138,9 @@ func (s *OctobaConfigStore) Apply(ctx context.Context, cfg *OctobaConfig) (*Octo
 		metav1.ApplyOptions{FieldManager: OctobaConfigFieldManager, Force: true},
 	)
 	if applyErr != nil {
+		if ctx.Err() != nil || !ssaFallbackEligible(applyErr) {
+			return nil, fmt.Errorf("apply OctobaConfig %q in namespace %q: %w", cfg.Name, cfg.Namespace, applyErr)
+		}
 		var err error
 		stored, err = s.writeWithoutApply(ctx, resource, object, applyErr)
 		if err != nil {
@@ -152,6 +155,12 @@ func (s *OctobaConfigStore) Apply(ctx context.Context, cfg *OctobaConfig) (*Octo
 		result.Generation = 1
 	}
 	return result, nil
+}
+
+func ssaFallbackEligible(err error) bool {
+	return apierrors.IsMethodNotSupported(err) ||
+		apierrors.IsNotAcceptable(err) ||
+		apierrors.IsUnsupportedMediaType(err)
 }
 
 func (s *OctobaConfigStore) writeWithoutApply(
@@ -185,9 +194,14 @@ func (s *OctobaConfigStore) writeWithoutApply(
 		)
 	}
 
-	object.SetResourceVersion(current.GetResourceVersion())
-	if status, ok := current.Object["status"]; ok {
-		object.Object["status"] = status
+	object, err = mergeRenderedObject(current, object, [][]string{{"spec"}})
+	if err != nil {
+		return nil, fmt.Errorf(
+			"apply OctobaConfig %q in namespace %q: %w",
+			name,
+			namespace,
+			err,
+		)
 	}
 	updated, err := resource.Update(ctx, object, metav1.UpdateOptions{FieldManager: OctobaConfigFieldManager})
 	if err != nil {
@@ -262,6 +276,9 @@ func applyRepositoryConfig(
 	inputs OctobaApplyInputs,
 	runtime OctobaApplyRuntime,
 ) error {
+	if err := cfg.ValidateWebhooks(); err != nil {
+		return err
+	}
 	if err := validateRepositorySecrets(ctx, runtime.Client, cfg); err != nil {
 		return err
 	}

@@ -25,9 +25,13 @@ const (
 	// GitHubAppPrivateKeyFile is the GitHub App private key file in GitDir.
 	GitHubAppPrivateKeyFile = "github-app-private-key"
 
-	githubAPIVersion = "2026-03-10"
-	githubJWTExpiry  = 9 * time.Minute
+	githubAPIVersion        = "2026-03-10"
+	githubJWTExpiry         = 9 * time.Minute
+	githubHTTPTimeout       = 30 * time.Second
+	githubTokenExpiryMargin = 5 * time.Minute
 )
+
+var githubHTTPClient = &http.Client{Timeout: githubHTTPTimeout}
 
 // GitHubAppCredentials are the mounted GitHub App credentials.
 type GitHubAppCredentials struct {
@@ -70,6 +74,16 @@ type githubTokenKey struct {
 	installationID int64
 }
 
+type githubTokenEntry struct {
+	token     string
+	expiresAt time.Time
+}
+
+type githubInstallationKey struct {
+	baseURL string
+	path    string
+}
+
 // GitHubApp mints installation tokens for a GitHub App.
 type GitHubApp struct {
 	Credentials GitHubAppCredentials
@@ -77,8 +91,10 @@ type GitHubApp struct {
 	BaseURL     string
 	Clock       Clock
 
-	mu     sync.Mutex
-	tokens map[githubTokenKey]string
+	mu            sync.Mutex
+	tokens        map[githubTokenKey]githubTokenEntry
+	tokenLocks    map[githubTokenKey]*sync.Mutex
+	installations map[githubInstallationKey]int64
 }
 
 // NewGitHubApp returns a GitHub App client that caches installation tokens.
@@ -105,25 +121,41 @@ func (a *GitHubApp) Token(ctx context.Context, repo config.Repo) (string, error)
 	}
 
 	key := githubTokenKey{baseURL: baseURL, installationID: installationID}
+	lock := a.tokenLock(key)
+	lock.Lock()
+	defer lock.Unlock()
+
 	a.mu.Lock()
-	token, ok := a.tokens[key]
+	entry, ok := a.tokens[key]
 	a.mu.Unlock()
-	if ok {
-		return token, nil
+	if ok && a.now().Before(entry.expiresAt.Add(-githubTokenExpiryMargin)) {
+		return entry.token, nil
 	}
 
-	token, err = a.installationToken(ctx, baseURL, installationID)
+	token, expiresAt, err := a.installationToken(ctx, baseURL, installationID)
 	if err != nil {
 		return "", fmt.Errorf("mint installation token for %s: %w", repo.URI, err)
 	}
 
 	a.mu.Lock()
 	if a.tokens == nil {
-		a.tokens = make(map[githubTokenKey]string)
+		a.tokens = make(map[githubTokenKey]githubTokenEntry)
 	}
-	a.tokens[key] = token
+	a.tokens[key] = githubTokenEntry{token: token, expiresAt: expiresAt}
 	a.mu.Unlock()
 	return token, nil
+}
+
+func (a *GitHubApp) tokenLock(key githubTokenKey) *sync.Mutex {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.tokenLocks == nil {
+		a.tokenLocks = make(map[githubTokenKey]*sync.Mutex)
+	}
+	if a.tokenLocks[key] == nil {
+		a.tokenLocks[key] = &sync.Mutex{}
+	}
+	return a.tokenLocks[key]
 }
 
 func (a *GitHubApp) installationID(ctx context.Context, repo config.Repo, baseURL string) (int64, error) {
@@ -139,6 +171,15 @@ func (a *GitHubApp) installationID(ctx context.Context, repo config.Repo, baseUR
 	if err != nil {
 		return 0, err
 	}
+
+	key := githubInstallationKey{baseURL: baseURL, path: path}
+	a.mu.Lock()
+	cached, ok := a.installations[key]
+	a.mu.Unlock()
+	if ok {
+		return cached, nil
+	}
+
 	token, err := a.jwt()
 	if err != nil {
 		return 0, err
@@ -153,26 +194,38 @@ func (a *GitHubApp) installationID(ctx context.Context, repo config.Repo, baseUR
 	if response.ID <= 0 {
 		return 0, fmt.Errorf("resolve installation for %s: response has no installation id", repo.URI)
 	}
+
+	a.mu.Lock()
+	if a.installations == nil {
+		a.installations = make(map[githubInstallationKey]int64)
+	}
+	a.installations[key] = response.ID
+	a.mu.Unlock()
 	return response.ID, nil
 }
 
-func (a *GitHubApp) installationToken(ctx context.Context, baseURL string, installationID int64) (string, error) {
+func (a *GitHubApp) installationToken(
+	ctx context.Context,
+	baseURL string,
+	installationID int64,
+) (string, time.Time, error) {
 	token, err := a.jwt()
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 
 	endpoint := fmt.Sprintf("%s/app/installations/%d/access_tokens", baseURL, installationID)
 	var response struct {
-		Token string `json:"token"`
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expires_at"`
 	}
 	if err := a.request(ctx, http.MethodPost, endpoint, token, &response); err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	if strings.TrimSpace(response.Token) == "" {
-		return "", fmt.Errorf("installation token response is empty")
+		return "", time.Time{}, fmt.Errorf("installation token response is empty")
 	}
-	return response.Token, nil
+	return response.Token, response.ExpiresAt, nil
 }
 
 func (a *GitHubApp) jwt() (string, error) {
@@ -200,7 +253,7 @@ func (a *GitHubApp) request(ctx context.Context, method, endpoint, token string,
 
 	client := a.Client
 	if client == nil {
-		client = http.DefaultClient
+		client = githubHTTPClient
 	}
 	response, err := client.Do(request)
 	if err != nil {
@@ -230,10 +283,14 @@ func (a *GitHubApp) baseURL(repo config.Repo) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("repository %q: %w", repo.URI, err)
 	}
-	if host == "github.com" {
-		return "https://api.github.com", nil
+	if host != "github.com" {
+		return "", fmt.Errorf(
+			"repository %q: host %q requires an explicit GitHub API base URL",
+			repo.URI,
+			host,
+		)
 	}
-	return "https://" + host + "/api/v3", nil
+	return "https://api.github.com", nil
 }
 
 func (a *GitHubApp) now() time.Time {
