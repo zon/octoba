@@ -698,6 +698,36 @@ func TestOctobaConfigStoreCheckInstalled(t *testing.T) {
 	}
 }
 
+func TestOctobaConfigStoreWriteWithoutApplyPreservesBothErrors(t *testing.T) {
+	object := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": OctobaConfigAPIVersion,
+		"kind":       OctobaConfigKind,
+		"metadata": map[string]interface{}{
+			"name":      "zon-orders-1a2b3c4d",
+			"namespace": "orders",
+		},
+	}}
+	dynamicClient := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme())
+	applyErr := errors.New("server-side apply failed")
+	getErr := errors.New("get existing resource failed")
+	dynamicClient.PrependReactor("get", "octobaconfigs", func(ktesting.Action) (bool, runtime.Object, error) {
+		return true, nil, getErr
+	})
+	store := NewOctobaConfigStore(dynamicClient)
+	resource := store.Dynamic.Resource(octobaConfigResource).Namespace("orders")
+
+	_, err := store.writeWithoutApply(context.Background(), resource, object, applyErr)
+	if err == nil {
+		t.Fatal("writeWithoutApply() error = nil, want both errors")
+	}
+	if !errors.Is(err, applyErr) {
+		t.Errorf("error = %q, want it to wrap the apply error", err)
+	}
+	if !errors.Is(err, getErr) {
+		t.Errorf("error = %q, want it to wrap the get error", err)
+	}
+}
+
 func TestOctobaConfigStoreApplySkipsFallbackForIneligibleError(t *testing.T) {
 	tests := []struct {
 		name     string
