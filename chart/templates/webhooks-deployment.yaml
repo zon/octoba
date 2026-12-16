@@ -27,8 +27,13 @@ spec:
     spec:
       volumes:
         - name: config
-          configMap:
-            name: webhooks
+          projected:
+            sources:
+              - configMap:
+                  name: webhooks
+              - configMap:
+                  name: webhook-routes
+                  optional: true
         - name: nats
           secret:
             secretName: {{ .Values.nats.secret }}

@@ -1,9 +1,10 @@
 package work
 
 import (
-	"encoding/json"
+	"bytes"
 	"fmt"
 
+	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/zon/octoba/internal/schema"
 )
 
@@ -30,8 +31,8 @@ func validateInputSchema(work Config, args Args, source Source) error {
 		return fmt.Errorf("%s: %w", context, err)
 	}
 
-	var body any
-	if err := json.Unmarshal(source.Body, &body); err != nil {
+	body, err := jsonschema.UnmarshalJSON(bytes.NewReader(source.Body))
+	if err != nil {
 		return inputFailure("%s: source body is not valid JSON: %v", context, err)
 	}
 	if err := compiled.Validate(body); err != nil {

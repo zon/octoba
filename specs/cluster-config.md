@@ -92,7 +92,7 @@ The chart SHALL install the `OctobaConfig` CRD from a template with `helm.sh/res
 
 `helm upgrade` SHALL update the CRD schema. Removing the release SHALL keep the CRD and its resources.
 
-The CRD SHALL be installed before the controller starts and before `octoba apply` writes a config. It SHALL hold the trigger and schedule lists.
+The CRD SHALL be installed before the controller starts and before `octoba apply` writes a config. It SHALL hold the webhook, trigger, and schedule lists.
 
 Schedules SHALL require an Argo Workflows installation with the `CronWorkflow` CRD.
 
@@ -106,11 +106,11 @@ Schedules SHALL require an Argo Workflows installation with the `CronWorkflow` C
 - WHEN the user upgrades the chart
 - THEN the API server serves the new schema
 
-#### Scenario: CRD holds both workflow sources
+#### Scenario: CRD holds workflow and webhook sources
 
 - GIVEN the installed CRD
-- WHEN a config with a trigger and a schedule is applied
-- THEN the API server accepts both `spec.triggers` and `spec.schedule`
+- WHEN a config with a webhook, a trigger, and a schedule is applied
+- THEN the API server accepts `spec.webhooks`, `spec.triggers`, and `spec.schedule`
 
 #### Scenario: Schedule requires the CronWorkflow CRD
 
@@ -152,6 +152,7 @@ The controller SHALL be allowed to:
 * create, get, update, and delete WorkflowTemplates, work ConfigMaps, CronWorkflows, and owned Secrets in repo namespaces
 * create and get Workflows in repo namespaces
 * get, create, update, and delete Leases in the Octoba namespace
+* create, get, update, and delete the `webhook-routes` ConfigMap in the Octoba namespace
 * read ConfigMaps and Secrets in the Octoba namespace and repo namespaces
 
 #### Scenario: Controller identity and role are created
@@ -184,6 +185,11 @@ The controller SHALL be allowed to:
 - GIVEN an `OctobaConfig` in `orders`
 - WHEN the controller updates its status
 - THEN the API server allows the request
+
+#### Scenario: Controller manages webhook routes
+- GIVEN a `repoNamespaces` entry named `orders`
+- WHEN the controller ServiceAccount creates, reads, updates, and deletes the `webhook-routes` ConfigMap in the Octoba namespace
+- THEN the API server allows each request
 
 #### Scenario: Controller is not cluster-wide for workloads
 - GIVEN a namespace outside `repoNamespaces`
@@ -281,7 +287,7 @@ It SHALL accept `--namespace`, `--nats-url`, `--nats-secret`, `--nats-stream`, a
 ### Requirement: NATS Stream
 `stream` SHALL name the JetStream stream that carries application messages. The cluster administrator SHALL create it. The chart SHALL record it from `nats.stream`.
 
-The [controller](octoba-config.md#requirement-stream-subjects) SHALL add missing trigger patterns, trigger output subjects, trigger dead-letter subjects, schedule output subjects, schedule dead-letter subjects, and webhook subjects. It MUST NOT remove a subject.
+The [controller](octoba-config.md#requirement-stream-subjects) SHALL add missing trigger patterns, trigger output subjects, trigger dead-letter subjects, schedule output subjects, schedule dead-letter subjects, and the webhook subjects from repository configs. It MUST NOT remove a subject.
 
 The controller SHALL hold a Kubernetes Lease named `octoba-stream-<hash>` in the Octoba namespace while it updates the stream. The hash SHALL use the stream name. The controller SHALL read the stream config under the lease, add its subjects, write the config, and release the lease.
 

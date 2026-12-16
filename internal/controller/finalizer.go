@@ -58,6 +58,9 @@ func (r *Reconciler) ensureFinalizer(ctx context.Context, cfg *apply.OctobaConfi
 }
 
 func (r *Reconciler) finalize(ctx context.Context, cfg *apply.OctobaConfig) error {
+	if err := r.removeRoute(ctx, cfg); err != nil {
+		return err
+	}
 	if !apply.HasFinalizer(cfg, Finalizer) {
 		return nil
 	}

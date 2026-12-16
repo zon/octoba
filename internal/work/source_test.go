@@ -104,6 +104,11 @@ func TestBuildPlanValidatesInputSchema(t *testing.T) {
 			body: `not json`,
 			want: "not valid JSON",
 		},
+		{
+			name: "trailing data",
+			body: `{"id":"123"} {"id":"456"}`,
+			want: "not valid JSON",
+		},
 	}
 
 	for _, tt := range tests {
@@ -150,6 +155,73 @@ func TestBuildPlanValidatesInputSchema(t *testing.T) {
 				if !strings.Contains(err.Error(), text) {
 					t.Errorf("error = %q, want it to contain %q", err, text)
 				}
+			}
+		})
+	}
+}
+
+func TestBuildPlanValidatesInputSchemaNumberPrecision(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		name     string
+		document map[string]any
+		body     string
+		want     bool
+	}{
+		{
+			name:     "maximum",
+			document: map[string]any{"type": "integer", "maximum": int64(9007199254740992)},
+			body:     `9007199254740993`,
+			want:     false,
+		},
+		{
+			name:     "const",
+			document: map[string]any{"const": int64(9007199254740992)},
+			body:     `9007199254740993`,
+			want:     false,
+		},
+		{
+			name:     "matching maximum",
+			document: map[string]any{"type": "integer", "maximum": int64(9007199254740992)},
+			body:     `9007199254740992`,
+			want:     true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			source := Source{
+				Stream:   "octoba",
+				Epoch:    created.Format(time.RFC3339),
+				Subject:  "orders.created",
+				Sequence: 42,
+				Body:     []byte(tt.body),
+				Created:  created,
+			}
+			args := Args{
+				Stream:   "octoba",
+				Epoch:    source.Epoch,
+				Sequence: 42,
+				Subject:  source.Subject,
+				Name:     "orders-created",
+			}
+			work := Config{
+				Input:   &config.Input{Schema: "order"},
+				Schemas: map[string]map[string]any{"order": tt.document},
+			}
+
+			_, err := BuildPlan(args, work, Settings{}, source, "/inputs")
+			if tt.want {
+				if err != nil {
+					t.Fatalf("BuildPlan() error = %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("BuildPlan() error = nil, want a schema failure")
+			}
+			if !InputExitCode(err) {
+				t.Errorf("BuildPlan() error = %v, want an input failure", err)
 			}
 		})
 	}

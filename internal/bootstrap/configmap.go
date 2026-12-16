@@ -31,8 +31,9 @@ type Limits struct {
 }
 
 type clusterConfig struct {
-	NATS   clusterNATS   `yaml:"nats"`
-	Limits clusterLimits `yaml:"limits"`
+	RepoNamespaces []string      `yaml:"repoNamespaces"`
+	NATS           clusterNATS   `yaml:"nats"`
+	Limits         clusterLimits `yaml:"limits"`
 }
 
 type clusterNATS struct {
@@ -50,8 +51,8 @@ type clusterLimits struct {
 	WorkflowTTL      string `yaml:"workflowTTL"`
 }
 
-// RenderConfigMap builds the cluster ConfigMap from the connection and limits.
-func RenderConfigMap(namespace string, connection Connection, stream string, limits Limits) (*corev1.ConfigMap, error) {
+// RenderConfigMap builds the cluster ConfigMap from the repo namespaces, connection, and limits.
+func RenderConfigMap(namespace string, repoNamespaces []string, connection Connection, stream string, limits Limits) (*corev1.ConfigMap, error) {
 	if limits.NATSPayload == nil {
 		return nil, fmt.Errorf("limits.natsPayload: required")
 	}
@@ -60,6 +61,7 @@ func RenderConfigMap(namespace string, connection Connection, stream string, lim
 	}
 
 	data, err := yaml.Marshal(clusterConfig{
+		RepoNamespaces: repoNamespaces,
 		NATS: clusterNATS{
 			URL:    connection.URL,
 			Secret: connection.Secret,

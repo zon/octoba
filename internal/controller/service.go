@@ -178,10 +178,6 @@ func (c *Controller) Run(ctx context.Context) error {
 				}
 				c.stopRemovedNamespaces(ctx, previous.RepoNamespaces, updated.RepoNamespaces, reconciler, service)
 				c.reconcileAll(ctx, cluster, reconciler, service)
-				continue
-			}
-			if err := c.reconcileWebhooks(ctx, cluster, stream); err != nil {
-				c.logf("controller: reconcile webhooks: %v", err)
 			}
 		case event := <-events:
 			c.applyConfigEvent(ctx, cluster, event, reconciler, service)
@@ -208,6 +204,9 @@ func (c *Controller) applyConfigEvent(
 		service.Stop(dispatchKey(cfg))
 	}
 	if event.deleted && cfg.DeletionTimestamp == nil {
+		if err := reconciler.removeRoute(ctx, cfg); err != nil {
+			c.logf("controller: remove webhook route for %s/%s: %v", cfg.Namespace, cfg.Name, err)
+		}
 		return
 	}
 	if err := reconciler.Reconcile(ctx, cfg); err != nil {
@@ -291,9 +290,6 @@ func (c *Controller) Reconcile(ctx context.Context, configs ...*apply.OctobaConf
 		return err
 	}
 	var failures []error
-	if err := c.reconcileWebhooks(ctx, cluster, c.Stream); err != nil {
-		failures = append(failures, err)
-	}
 	if len(configs) == 0 {
 		configs, err = c.listConfigs(ctx, cluster.RepoNamespaces)
 		if err != nil {
@@ -327,6 +323,8 @@ func (c *Controller) newReconciler(cluster *apply.ClusterConfig) *Reconciler {
 		}
 	}
 	reconciler := &Reconciler{
+		Kubernetes:   c.Kubernetes,
+		Namespace:    c.Namespace,
 		Resources:    apply.NewKubernetesResourceStore(c.Kubernetes, c.Dynamic),
 		Cluster:      cluster,
 		Secrets:      &KubernetesSecretReader{Client: c.Kubernetes},

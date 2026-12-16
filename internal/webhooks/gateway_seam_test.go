@@ -28,7 +28,6 @@ const gatewayTestConfig = `tls:
 repos:
   - uri: github.com/zon/octoba
     secret: octoba-webhooks
-    events: [push]
 `
 
 func TestGatewayServesSignedRequest(t *testing.T) {
@@ -37,6 +36,7 @@ func TestGatewayServesSignedRequest(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(gatewayTestConfig), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+	writeGatewayRoutes(t, dir, "github.zon/octoba.push")
 	secretDir := filepath.Join(dir, "repos")
 	writeRepoSecret(t, secretDir, "octoba-webhooks", testSecret)
 	tlsDir := filepath.Join(dir, "tls")
@@ -76,6 +76,7 @@ func TestGatewayReturnsServiceUnavailableWhenNotReady(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(gatewayTestConfig), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+	writeGatewayRoutes(t, dir, "github.zon/octoba.push")
 	secretDir := filepath.Join(dir, "repos")
 	writeRepoSecret(t, secretDir, "octoba-webhooks", testSecret)
 	tlsDir := filepath.Join(dir, "tls")
@@ -97,8 +98,8 @@ func TestGatewayReturnsServiceUnavailableWhenNotReady(t *testing.T) {
 		t.Errorf("publish calls = %d, want none", publisher.publishes)
 	}
 
-	if status := postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "issues"); status != http.StatusAccepted {
-		t.Errorf("filtered request status = %d, want %d", status, http.StatusAccepted)
+	if status := postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "issues.opened"); status != http.StatusAccepted {
+		t.Errorf("ignored request status = %d, want %d", status, http.StatusAccepted)
 	}
 
 	ready = true
@@ -116,6 +117,7 @@ func TestGatewayReloadsOnInterval(t *testing.T) {
 	if err := os.WriteFile(configPath, []byte(gatewayTestConfig), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+	writeGatewayRoutes(t, dir, "github.zon/octoba.push")
 	secretDir := filepath.Join(dir, "repos")
 	writeRepoSecret(t, secretDir, "octoba-webhooks", "old-secret")
 	tlsDir := filepath.Join(dir, "tls")
@@ -148,12 +150,51 @@ func TestGatewayReloadsOnInterval(t *testing.T) {
 	}
 }
 
+func TestGatewayReloadsRoutesOnInterval(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, ConfigFilename)
+	if err := os.WriteFile(configPath, []byte(gatewayTestConfig), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	writeGatewayRoutes(t, dir, "github.zon/octoba.old")
+	secretDir := filepath.Join(dir, "repos")
+	writeRepoSecret(t, secretDir, "octoba-webhooks", testSecret)
+	tlsDir := filepath.Join(dir, "tls")
+	writeGatewayCertificate(t, tlsDir, 1)
+
+	publisher := &fakeHandlerPublisher{}
+	gateway, err := NewGateway(configPath, tlsDir, secretDir, publisher, 0)
+	if err != nil {
+		t.Fatalf("NewGateway() error = %v", err)
+	}
+	gateway.reloadInterval = 20 * time.Millisecond
+	url := startGateway(t, gateway)
+
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	if status := postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "push"); status != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", status, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 || publisher.messages[0].Subject != "github.zon/octoba.old" {
+		t.Fatalf("published = %#v, want the old route subject", publisher.messages)
+	}
+
+	writeGatewayRoutes(t, dir, "github.zon/octoba.new")
+	waitFor(t, 3*time.Second, func() bool {
+		if postWebhook(t, gatewayHTTPClient(), url, testSecret, body, "push") != http.StatusAccepted {
+			return false
+		}
+		subjects := publisher.subjects()
+		return len(subjects) > 1 && subjects[len(subjects)-1] == "github.zon/octoba.new"
+	})
+}
+
 func TestGatewayClosesServerWhenShutdownTimesOut(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, ConfigFilename)
 	if err := os.WriteFile(configPath, []byte(gatewayTestConfig), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+	writeGatewayRoutes(t, dir, "github.zon/octoba.push")
 	secretDir := filepath.Join(dir, "repos")
 	writeRepoSecret(t, secretDir, "octoba-webhooks", testSecret)
 	tlsDir := filepath.Join(dir, "tls")
@@ -285,6 +326,20 @@ func gatewayHTTPClient() *http.Client {
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		},
+	}
+}
+
+func writeGatewayRoutes(t *testing.T, dir, subject string) {
+	t.Helper()
+
+	routes := `routes:
+  - uri: github.com/zon/octoba
+    webhooks:
+      - subject: ` + subject + `
+        events: [push]
+`
+	if err := os.WriteFile(filepath.Join(dir, RoutesConfigMapKey), []byte(routes), 0o600); err != nil {
+		t.Fatalf("write routes: %v", err)
 	}
 }
 

@@ -3,6 +3,7 @@ package webhooks
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -46,6 +47,78 @@ repos:
 		if snapshot.Secrets[name] != value {
 			t.Errorf("Secrets[%q] = %q, want %q", name, snapshot.Secrets[name], value)
 		}
+	}
+}
+
+func TestLoadSnapshotLoadsRoutes(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, ConfigFilename)
+	secretsDir := filepath.Join(dir, "repos")
+
+	config := `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	routes := `routes:
+  - uri: github.com/zon/octoba
+    webhooks:
+      - subject: github.zon/octoba.pr-comment
+        events: [issue_comment]
+        filters:
+          require:
+            - path: sender.login
+              values: [zon]
+`
+	if err := os.WriteFile(filepath.Join(dir, RoutesConfigMapKey), []byte(routes), 0o600); err != nil {
+		t.Fatalf("write routes: %v", err)
+	}
+	writeSecretFile(t, secretsDir, "octoba-webhooks", "test-secret")
+
+	snapshot, err := LoadSnapshot(configPath, secretsDir)
+	if err != nil {
+		t.Fatalf("LoadSnapshot() error = %v", err)
+	}
+	want := []Route{{
+		URI: "github.com/zon/octoba",
+		Webhooks: []RouteWebhook{{
+			Subject: "github.zon/octoba.pr-comment",
+			Events:  []string{"issue_comment"},
+			Filters: Filters{
+				Require: []Filter{{Path: "sender.login", Values: []string{"zon"}}},
+			},
+		}},
+	}}
+	if !reflect.DeepEqual(snapshot.Routes, want) {
+		t.Errorf("Routes = %#v, want %#v", snapshot.Routes, want)
+	}
+}
+
+func TestLoadSnapshotRejectsInvalidRoutes(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, ConfigFilename)
+	secretsDir := filepath.Join(dir, "repos")
+
+	config := `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, RoutesConfigMapKey), []byte("routes: [unclosed"), 0o600); err != nil {
+		t.Fatalf("write routes: %v", err)
+	}
+	writeSecretFile(t, secretsDir, "octoba-webhooks", "test-secret")
+
+	if _, err := LoadSnapshot(configPath, secretsDir); err == nil {
+		t.Fatal("LoadSnapshot() error = nil, want an invalid routes error")
 	}
 }
 
