@@ -1,6 +1,12 @@
 package work
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/nats-io/nats.go"
+)
 
 func TestScheduleDeadLetterMessageID(t *testing.T) {
 	failure := DeadLetterFailure{
@@ -47,6 +53,77 @@ func TestScheduleDeadLetterMessageID(t *testing.T) {
 				t.Errorf("deadLetterMessageID() = %q, want it to depend on %s", got, tt.name)
 			}
 		})
+	}
+}
+
+func TestRenderWorkDeadLetterCapsErrorHeader(t *testing.T) {
+	rawError := "command failed:\n" + strings.Repeat("x", deadLetterErrorHeaderLimit+100)
+	failed := DeadLetterFailure{
+		Phase:     DeadLetterPhaseWork,
+		Workflow:  "orders-created",
+		Namespace: "orders",
+		Attempt:   1,
+		Error:     rawError,
+		Time:      "2026-12-02T13:19:00Z",
+	}
+	source := DeadLetterSource{
+		Stream:   "octoba",
+		Epoch:    "2026-12-02T12:00:00Z",
+		Sequence: 42,
+		Subject:  "orders.created",
+		Body:     json.RawMessage(`{"order":123}`),
+	}
+
+	message := renderWorkDeadLetter("orders.failed", failed, source, 1<<20, false)
+	header := message.Header.Get(deadLetterHeaderPrefix + "Error")
+	if strings.ContainsAny(header, "\r\n") {
+		t.Errorf("Octoba-Error = %q, want no CR or LF", header)
+	}
+	if len(header) != deadLetterErrorHeaderLimit {
+		t.Errorf("Octoba-Error length = %d, want %d", len(header), deadLetterErrorHeaderLimit)
+	}
+
+	var envelope DeadLetterEnvelope
+	if err := json.Unmarshal(message.Data, &envelope); err != nil {
+		t.Fatalf("decode envelope: %v", err)
+	}
+	if envelope.Failure.Error != rawError {
+		t.Errorf("envelope error length = %d, want the full %d bytes", len(envelope.Failure.Error), len(rawError))
+	}
+}
+
+func TestRenderWorkDeadLetterFitsWithinPayloadLimit(t *testing.T) {
+	const payloadLimit = 1024
+	failed := DeadLetterFailure{
+		Phase:     DeadLetterPhaseWork,
+		Workflow:  "orders-created",
+		Namespace: "orders",
+		Attempt:   1,
+		Error:     strings.Repeat("e", deadLetterErrorHeaderLimit*4),
+		Time:      "2026-12-02T13:19:00Z",
+	}
+	source := DeadLetterSource{
+		Stream:   "octoba",
+		Epoch:    "2026-12-02T12:00:00Z",
+		Sequence: 42,
+		Subject:  "orders.created",
+		Headers: nats.Header{
+			"X-Huge": {strings.Repeat("h", payloadLimit*4)},
+		},
+	}
+
+	message := renderWorkDeadLetter("orders.failed", failed, source, payloadLimit, true)
+	if got := int64(message.Size()); got > payloadLimit {
+		t.Errorf("message size = %d, want at most %d", got, payloadLimit)
+	}
+	if got := message.Header.Get("X-Huge"); got != "" {
+		t.Errorf("X-Huge length = %d, want the oversized source header dropped", len(got))
+	}
+	if got := message.Header.Get(deadLetterBodyMissing); got != "true" {
+		t.Errorf("%s = %q, want true", deadLetterBodyMissing, got)
+	}
+	if len(message.Data) != 0 {
+		t.Errorf("body = %s, want header-only", message.Data)
 	}
 }
 

@@ -18,9 +18,10 @@ const (
 	// DeadLetterPhaseWork is the dead-letter phase for work failures.
 	DeadLetterPhaseWork = "work"
 
-	deadLetterMessageKind  = "dead-letter"
-	deadLetterHeaderPrefix = "Octoba-"
-	deadLetterBodyMissing  = "Octoba-Body-Missing"
+	deadLetterMessageKind      = "dead-letter"
+	deadLetterHeaderPrefix     = "Octoba-"
+	deadLetterBodyMissing      = "Octoba-Body-Missing"
+	deadLetterErrorHeaderLimit = 1024
 )
 
 // DeadLetterFailure holds the failed attempt values.
@@ -72,7 +73,7 @@ func publishWorkDeadLetter(ctx context.Context, publisher MessagePublisher, plan
 	return publishDeadLetter(ctx, publisher, message)
 }
 
-func publishInputDeadLetter(ctx context.Context, publisher MessagePublisher, clock Clock, work Config, args Args, source Source, failure error) error {
+func publishInputDeadLetter(ctx context.Context, publisher MessagePublisher, clock Clock, work Config, args Args, source Source, failure error, payloadLimits ...int64) error {
 	if work.DeadLetter == nil {
 		return nil
 	}
@@ -80,12 +81,16 @@ func publishInputDeadLetter(ctx context.Context, publisher MessagePublisher, clo
 		return nil
 	}
 
+	var payloadLimit int64
+	if len(payloadLimits) > 0 {
+		payloadLimit = payloadLimits[0]
+	}
 	now := time.Now()
 	if clock != nil {
 		now = clock.Now()
 	}
 	failed := newDeadLetterFailure(DeadLetterPhaseInput, args, failure, now)
-	message := renderWorkDeadLetter(work.DeadLetter.Subject, failed, deadLetterSource(source, args), 0, true)
+	message := renderWorkDeadLetter(work.DeadLetter.Subject, failed, deadLetterSource(source, args), payloadLimit, true)
 	return publishDeadLetter(ctx, publisher, message)
 }
 
@@ -101,10 +106,13 @@ func renderWorkDeadLetter(subject string, failed DeadLetterFailure, source DeadL
 		data = nil
 	}
 
-	headers := sourceHeaders(source.Headers)
-	for key := range headers {
-		if strings.HasPrefix(strings.ToLower(key), strings.ToLower(deadLetterHeaderPrefix)) {
-			delete(headers, key)
+	headers := make(nats.Header)
+	if !headerOnly {
+		headers = sourceHeaders(source.Headers)
+		for key := range headers {
+			if strings.HasPrefix(strings.ToLower(key), strings.ToLower(deadLetterHeaderPrefix)) {
+				delete(headers, key)
+			}
 		}
 	}
 	setDeadLetterHeaders(headers, failed, source)
@@ -112,12 +120,36 @@ func renderWorkDeadLetter(subject string, failed DeadLetterFailure, source DeadL
 		headers.Set(deadLetterBodyMissing, "true")
 	}
 	headers.Set(nats.MsgIdHdr, deadLetterMessageID(failed, source))
-
-	return &nats.Msg{
+	message := &nats.Msg{
 		Subject: subject,
 		Header:  headers,
 		Data:    data,
 	}
+	if payloadLimit <= 0 || int64(message.Size()) <= payloadLimit {
+		return message
+	}
+
+	headers = workDeadLetterHeaders(failed, source, headerOnly)
+	if data != nil {
+		message = &nats.Msg{Subject: subject, Header: headers, Data: data}
+		if int64(message.Size()) <= payloadLimit {
+			return message
+		}
+		headers.Set(deadLetterBodyMissing, "true")
+	}
+	message = &nats.Msg{Subject: subject, Header: headers}
+	fitDeadLetterErrorHeader(message, payloadLimit)
+	return message
+}
+
+func workDeadLetterHeaders(failed DeadLetterFailure, source DeadLetterSource, bodyMissing bool) nats.Header {
+	headers := make(nats.Header)
+	setDeadLetterHeaders(headers, failed, source)
+	if bodyMissing {
+		headers.Set(deadLetterBodyMissing, "true")
+	}
+	headers.Set(nats.MsgIdHdr, deadLetterMessageID(failed, source))
+	return headers
 }
 
 func renderScheduleDeadLetter(subject string, failed DeadLetterFailure, payloadLimit int64) *nats.Msg {
@@ -135,10 +167,36 @@ func renderScheduleDeadLetter(subject string, failed DeadLetterFailure, payloadL
 	}
 	headers.Set(nats.MsgIdHdr, deadLetterMessageID(failed, DeadLetterSource{}))
 
-	return &nats.Msg{
+	message := &nats.Msg{
 		Subject: subject,
 		Header:  headers,
 		Data:    data,
+	}
+	if payloadLimit <= 0 || int64(message.Size()) <= payloadLimit {
+		return message
+	}
+	if data != nil {
+		headers.Set(deadLetterBodyMissing, "true")
+		message.Data = nil
+	}
+	if int64(message.Size()) > payloadLimit {
+		fitDeadLetterErrorHeader(message, payloadLimit)
+	}
+	return message
+}
+
+func fitDeadLetterErrorHeader(message *nats.Msg, payloadLimit int64) {
+	key := deadLetterHeaderPrefix + "Error"
+	for value := message.Header.Get(key); value != ""; value = message.Header.Get(key) {
+		excess := int64(message.Size()) - payloadLimit
+		if excess <= 0 {
+			return
+		}
+		if excess >= int64(len(value)) {
+			message.Header.Set(key, "")
+			return
+		}
+		message.Header.Set(key, value[:int64(len(value))-excess])
 	}
 }
 
@@ -157,7 +215,7 @@ func setDeadLetterHeaders(headers nats.Header, failed DeadLetterFailure, source 
 	headers.Set(deadLetterHeaderPrefix+"Workflow", failed.Workflow)
 	headers.Set(deadLetterHeaderPrefix+"Namespace", failed.Namespace)
 	headers.Set(deadLetterHeaderPrefix+"Attempt", strconv.Itoa(failed.Attempt))
-	headers.Set(deadLetterHeaderPrefix+"Error", failed.Error)
+	headers.Set(deadLetterHeaderPrefix+"Error", deadLetterHeaderValue(failed.Error))
 	headers.Set(deadLetterHeaderPrefix+"Time", failed.Time)
 	headers.Set(deadLetterHeaderPrefix+"Stream", source.Stream)
 	headers.Set(deadLetterHeaderPrefix+"Epoch", source.Epoch)
@@ -170,10 +228,18 @@ func setScheduleDeadLetterHeaders(headers nats.Header, failed DeadLetterFailure)
 	headers.Set(deadLetterHeaderPrefix+"Workflow", failed.Workflow)
 	headers.Set(deadLetterHeaderPrefix+"Namespace", failed.Namespace)
 	headers.Set(deadLetterHeaderPrefix+"Attempt", strconv.Itoa(failed.Attempt))
-	headers.Set(deadLetterHeaderPrefix+"Error", failed.Error)
+	headers.Set(deadLetterHeaderPrefix+"Error", deadLetterHeaderValue(failed.Error))
 	headers.Set(deadLetterHeaderPrefix+"Time", failed.Time)
 	headers.Set(deadLetterHeaderPrefix+"Schedule", failed.Schedule)
 	headers.Set(deadLetterHeaderPrefix+"Run", failed.Run)
+}
+
+func deadLetterHeaderValue(value string) string {
+	value = strings.NewReplacer("\r", " ", "\n", " ").Replace(value)
+	if len(value) > deadLetterErrorHeaderLimit {
+		value = value[:deadLetterErrorHeaderLimit]
+	}
+	return value
 }
 
 func deadLetterMessageID(failed DeadLetterFailure, source DeadLetterSource) string {
