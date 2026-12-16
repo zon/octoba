@@ -57,7 +57,7 @@ A dev build runs every hour. It skips when the `dev` tip already has a dev tag. 
 
 ### Prod Release
 
-A prod release prepends `v` to `VERSION`. A push to `main` fails when the version already exists.
+A prod release prepends `v` to `VERSION`. Before testing, it fails when Go code changed since the previous `main` commit without bumping `VERSION`, or when `chart/` changed since the previous `main` commit without bumping the chart version. A push to `main` fails when the version already exists.
 
 ## Tag Protection
 
@@ -95,6 +95,7 @@ The recipe checks out `main`, fast-forwards it to `dev`, and pushes. It refuses 
 * The working tree is dirty.
 * `dev` does not contain `main`.
 * `VERSION` on `dev` is not greater than `VERSION` on `main`.
+* `chart/` changed since `main` and `chart/Chart.yaml` on `dev` is not greater than on `main`.
 * The `dev` tip has no dev release.
 
 Promotion uses the `dev` tip. The prod version comes from `VERSION`. For example, the newest prod tag is `v1.2.3`, `VERSION` is `1.3.0`, and dev releases are `v1.3.0-d1` and `v1.3.0-d2`. Promotion publishes prod `v1.3.0`.
