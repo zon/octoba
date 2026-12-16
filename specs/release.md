@@ -95,9 +95,9 @@ The repository SHALL hold a `VERSION` file at its root. The file SHALL contain t
 
 `chart/Chart.yaml` SHALL hold the same `version`. The pipeline SHALL fail when it differs from `VERSION`.
 
-The version SHALL be set relative to `main`: increment the major, minor, or patch number to match the combined change from `main` to `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base SHALL be `0.0.0`.
+The version SHALL be set relative to `main`: increment `main`'s major, minor, or patch number once to match the combined change from `main` to `dev`. It SHALL NOT increment the version already on `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base SHALL be `0.0.0`.
 
-`VERSION` SHALL cover the pull request that writes it and every unreleased change already on `dev`. A pull request SHALL set the highest level the combined change needs. It SHALL NOT lower `VERSION` while larger changes remain unreleased. Both branches SHALL read it directly.
+`VERSION` SHALL cover the pull request that writes it and every unreleased change already on `dev`. A pull request SHALL set the highest level the combined change needs. It SHALL keep that version when `dev` already holds it and SHALL NOT bump it again. It SHALL NOT lower `VERSION` while larger changes remain unreleased. Both branches SHALL read it directly.
 
 Pull request CI SHALL run the same version bump check against `main` before tests.
 
@@ -149,6 +149,12 @@ A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one 
 - THEN `VERSION` stays `1.3.0`
 - AND `chart/Chart.yaml` stays `1.3.0`
 - AND the next dev release is `v1.3.0-d<d>`
+
+#### Scenario: Patch pull request keeps the single dev bump
+- GIVEN `main` has `VERSION` set to `1.2.3` and `dev` already holds `VERSION` set to `1.2.4`
+- WHEN another pull request with a patch change updates `VERSION`
+- THEN `VERSION` stays `1.2.4`
+- AND `chart/Chart.yaml` stays `1.2.4`
 
 #### Scenario: Invalid version
 - GIVEN `VERSION` is not semver
@@ -335,13 +341,15 @@ The recipe SHALL refuse to merge when the working tree is dirty, when `dev` does
 
 ### Requirement: Version Before Pull Request
 
-`AGENTS.md` SHALL instruct agents to update `VERSION` and `chart/Chart.yaml` and commit both before posting each pull request. The agent SHALL compare the pull request and the unreleased changes already on `dev` with `main`. It SHALL set the highest level the combined change needs.
+`AGENTS.md` SHALL instruct agents to update `VERSION` and `chart/Chart.yaml` and commit both before posting each pull request. The agent SHALL compare the pull request and the unreleased changes already on `dev` with `main`. It SHALL compute the version from `main`, set the highest level the combined change needs, and keep that version when `dev` already holds it.
 
 #### Scenario: Agent sets version
 - GIVEN an agent about to post a pull request
 - WHEN it follows `AGENTS.md`
 - THEN it compares the pull request and the pending `dev` changes with `main`
-- AND it increments the major, minor, or patch number to the highest level the combined change needs
+- AND it computes the version from `main`
+- AND it sets the highest level the combined change needs
+- AND it does not bump the version again when `dev` already holds it
 - AND it writes the version to `VERSION` and `chart/Chart.yaml`
 - AND it commits both files before posting the pull request
 

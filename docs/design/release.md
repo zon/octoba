@@ -45,9 +45,9 @@ A dev release is a Git tag `v<major>.<minor>.<patch>-d<d>`, where `<d>` is one m
 
 The `VERSION` file at the repository root holds the next prod release as `<major>.<minor>.<patch>` without `v`. `chart/Chart.yaml` holds the same `version`.
 
-Set the version relative to `main`: increment the major, minor, or patch number to match the upcoming changes. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base is `0.0.0`.
+Set the version relative to `main`: increment the major, minor, or patch number once to match the upcoming changes. Do not increment the version already on `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base is `0.0.0`.
 
-`VERSION` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit both files before posting each pull request. See [AGENTS.md](../../AGENTS.md).
+`VERSION` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. Keep that version while `dev` already holds it. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit both files before posting each pull request. See [AGENTS.md](../../AGENTS.md).
 
 The pipeline fails when `VERSION` is not semver or `chart/Chart.yaml` holds a different version.
 

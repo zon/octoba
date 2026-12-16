@@ -4,7 +4,7 @@ We use Ralph to run coding projects. Run `ralph --help` to learn more.
 
 ## Releases
 
-Set `VERSION` at the repository root and `version` in `chart/Chart.yaml` to the next prod release, then commit both before posting each pull request. Set the version relative to `main`: increment the major, minor, or patch number to match the whole change from `main` to `dev`, including this pull request plus any changes already on `dev` that have not shipped. Set the highest level that combined change needs. A smaller pull request does not lower it while larger changes are still unreleased:
+Set `VERSION` at the repository root and `version` in `chart/Chart.yaml` to the next prod release, then commit both before posting each pull request. Compute the version from `VERSION` on `main`, not from the version already on `dev`. Increment `main`'s major, minor, or patch number once to match the whole change from `main` to `dev`, including this pull request plus any changes already on `dev` that have not shipped. Set the highest level that combined change needs. If `dev` already holds that version, keep it and do not bump it again. A smaller pull request does not lower it while larger changes are still unreleased:
 
 * major — breaking change to the CLI, config format, or cluster resources
 * minor — new backward-compatible behavior
