@@ -796,6 +796,26 @@ func TestRenderRequiresExistingNamespaces(t *testing.T) {
 	}
 }
 
+func TestRenderRequiresNATSSecret(t *testing.T) {
+	provider := newFakeProvider(
+		namespaceObject("default"),
+		namespaceObject(releaseNamespace),
+		namespaceObject("shop"),
+		natsSecretObject(releaseNamespace, "other-nats", map[string]any{"username": "b2N0b2Jh"}),
+	)
+
+	_, err := renderWithProvider(baseValues("shop"), provider)
+	if err == nil {
+		t.Fatal("render succeeded with a missing NATS secret")
+	}
+	if !strings.Contains(err.Error(), "nats.secret") {
+		t.Errorf("error = %v, want it to name nats.secret", err)
+	}
+	if !strings.Contains(err.Error(), "nats") {
+		t.Errorf("error = %v, want it to name the missing secret", err)
+	}
+}
+
 func baseValues(namespaces ...string) map[string]any {
 	repoNamespaces := make([]any, 0, len(namespaces))
 	for _, namespace := range namespaces {
