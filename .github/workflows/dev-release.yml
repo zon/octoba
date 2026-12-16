@@ -2,7 +2,9 @@ name: Dev Release
 
 on:
   schedule:
-    - cron: "0 * * * *"
+    # Offset from the top of the hour to avoid peak GitHub Actions load.
+    - cron: "17 * * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
