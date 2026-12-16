@@ -39,30 +39,25 @@ A prod release is a Git tag `v<major>.<minor>.<patch>`. The image tag is the ver
 
 A dev release is a Git tag `v<major>.<minor>.<patch>-d<d>`, where `<d>` is one more than the newest dev tag's number. The release publishes the version tag and `dev`, and a prerelease on GitHub. Each dev release creates its own tag and moves the `dev` image tag.
 
-The pipeline finds the newest prod tag in the repository. Dev tags never set the base.
-
 `octoba --version` prints the release version. A `go install` build reads the module version. An image build sets the version from the release version. See [Version Command](commands.md#octoba---version).
 
-### Bump
+### Version File
 
-The `bump` file at the repository root holds one word. It sets the change from the newest prod tag to `dev`, which becomes the upcoming prod release.
+The `VERSION` file at the repository root holds the next prod release as `<major>.<minor>.<patch>` without `v`. `chart/Chart.yaml` holds the same `version`.
 
-* `major` — increment the major version, zero minor and patch
-* `minor` — increment the minor version, zero patch
-* `patch` — increment the patch
-* `none` — publish no release
+Set the version relative to `main`: increment the major, minor, or patch number to match the upcoming changes. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base is `0.0.0`.
 
-With no prod tag, the base is `v0.0.0`.
+`VERSION` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit both files before posting each pull request. See [AGENTS.md](../../AGENTS.md).
 
-`bump` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. A smaller pull request does not lower `bump` while larger changes are still unreleased. Write and commit it before posting each pull request. See [AGENTS.md](../../AGENTS.md).
+The pipeline fails when `VERSION` is not semver or `chart/Chart.yaml` holds a different version.
 
 ### Dev Release
 
-A dev build runs every hour. It skips when the `dev` tip already has a dev tag. Otherwise it applies `bump` to the newest prod tag and appends the `-d<d>` suffix from [Version](#version).
+A dev build runs every hour. It skips when the `dev` tip already has a dev tag. Otherwise it prepends `v` to `VERSION` and appends the `-d<d>` suffix from [Version](#version).
 
 ### Prod Release
 
-A prod release applies `bump` to the newest prod tag. A push to `main` fails when the version already exists. A `none` bump publishes nothing.
+A prod release prepends `v` to `VERSION`. A push to `main` fails when the version already exists.
 
 ## Tag Protection
 
@@ -100,10 +95,10 @@ The recipe checks out `main`, fast-forwards it to `dev`, and pushes. It refuses 
 
 * The working tree is dirty.
 * `dev` does not contain `main`.
-* `bump` on `dev` is `none`.
+* `VERSION` on `dev` is not greater than `VERSION` on `main`.
 * The `dev` tip has no dev release.
 
-Promotion uses the `dev` tip. The prod version comes from `bump` and the newest prod tag. For example, the newest prod tag is `v1.2.3`, `bump` says `minor`, and dev releases are `v1.3.0-d1` and `v1.3.0-d2`. Promotion publishes prod `v1.3.0`.
+Promotion uses the `dev` tip. The prod version comes from `VERSION`. For example, the newest prod tag is `v1.2.3`, `VERSION` is `1.3.0`, and dev releases are `v1.3.0-d1` and `v1.3.0-d2`. Promotion publishes prod `v1.3.0`.
 
 ## Install
 

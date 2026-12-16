@@ -61,9 +61,9 @@ The chart SHALL install the shared resources described in [Cluster Config](clust
 
 A prod release SHALL be a Git tag `v<major>.<minor>.<patch>`. A dev release SHALL be a Git tag `v<major>.<minor>.<patch>-d<d>`, where `<d>` is one more than the newest dev tag's number. The image tag SHALL be the version without `v`. A prod release SHALL publish the version tag and `latest`. A dev release SHALL publish the version tag and `dev`, and its GitHub release SHALL be a prerelease.
 
-Every release SHALL apply `bump` to the newest prod tag in the repository. See [Bump](#requirement-bump). A dev release SHALL append `-d<d>`. Each dev release SHALL create its own tag. Dev tags SHALL NOT move.
+Every release SHALL read `VERSION`. See [Version File](#requirement-version-file). A dev release SHALL append `-d<d>`. Each dev release SHALL create its own tag. Dev tags SHALL NOT move.
 
-Dev tags SHALL NOT set the base version. A prod release SHALL NOT reuse a dev version.
+Dev tags SHALL NOT set the version. A prod release SHALL NOT reuse a dev version.
 
 A prod tag SHALL be immutable.
 
@@ -84,82 +84,73 @@ A prod tag SHALL be immutable.
 - WHEN a container runs `octoba --version`
 - THEN it prints `v1.3.0-d42`
 
-#### Scenario: Newest prod tag sets the base
-- GIVEN prod tags `v1.2.3` and `v1.9.0`
+#### Scenario: Version file sets the base
+- GIVEN `VERSION` is `1.9.0`
 - WHEN the pipeline computes a version
 - THEN the base is `v1.9.0`
 
-### Requirement: Bump
+### Requirement: Version File
 
-The repository SHALL hold a `bump` file at its root. The file SHALL contain one of `major`, `minor`, `patch`, or `none`. The pipeline SHALL fail on any other value.
+The repository SHALL hold a `VERSION` file at its root. The file SHALL contain the next prod release as `<major>.<minor>.<patch>` without `v`. The pipeline SHALL fail on any other value.
 
-`bump` SHALL set the change from the newest prod tag to `dev`, which becomes the upcoming prod release. It SHALL cover the pull request that writes it and every unreleased change already on `dev`. A pull request SHALL set the highest level the combined change needs. It SHALL NOT lower `bump` while larger changes remain unreleased. Both branches SHALL apply it to the newest prod tag.
+`chart/Chart.yaml` SHALL hold the same `version`. The pipeline SHALL fail when it differs from `VERSION`.
 
-Given the newest prod tag is `v<major>.<minor>.<patch>`:
+The version SHALL be set relative to `main`: increment the major, minor, or patch number to match the combined change from `main` to `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base SHALL be `0.0.0`.
 
-* `major` SHALL produce `v<major+1>.0.0`
-* `minor` SHALL produce `v<major>.<minor+1>.0`
-* `patch` SHALL produce `v<major>.<minor>.<patch+1>`
-* `none` SHALL publish no release
+`VERSION` SHALL cover the pull request that writes it and every unreleased change already on `dev`. A pull request SHALL set the highest level the combined change needs. It SHALL NOT lower `VERSION` while larger changes remain unreleased. Both branches SHALL read it directly.
 
-With no prod tag, the base SHALL be `v0.0.0`.
+A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one more than the newest dev tag's number, or 1 when no dev tag exists. It SHALL make every dev version unique.
 
-A dev release SHALL append `-d<d>` to the result. The dev number SHALL be one more than the newest dev tag's number, or 1 when no dev tag exists. It SHALL make every dev version unique.
+#### Scenario: Patch change
+- GIVEN `main` has `VERSION` set to `1.2.3` and the combined change is a patch
+- WHEN a pull request updates `VERSION` and `chart/Chart.yaml`
+- THEN the version is `1.2.4` and the prod version is `v1.2.4`
 
-#### Scenario: Patch bump
-- GIVEN the newest prod tag is `v1.2.3` and `bump` is `patch`
-- WHEN the pipeline computes the version
-- THEN the prod version is `v1.2.4`
+#### Scenario: Minor change
+- GIVEN `main` has `VERSION` set to `1.2.3` and the combined change is a minor change
+- WHEN a pull request updates `VERSION` and `chart/Chart.yaml`
+- THEN the version is `1.3.0` and the prod version is `v1.3.0`
 
-#### Scenario: Minor bump
-- GIVEN the newest prod tag is `v1.2.3` and `bump` is `minor`
-- WHEN the pipeline computes the version
-- THEN the prod version is `v1.3.0`
-
-#### Scenario: Major bump
-- GIVEN the newest prod tag is `v1.2.3` and `bump` is `major`
-- WHEN the pipeline computes the version
-- THEN the prod version is `v2.0.0`
+#### Scenario: Major change
+- GIVEN `main` has `VERSION` set to `1.2.3` and the combined change is a major change
+- WHEN a pull request updates `VERSION` and `chart/Chart.yaml`
+- THEN the version is `2.0.0` and the prod version is `v2.0.0`
 
 #### Scenario: No prod tag
-- GIVEN no prod tag, no dev tag, and `bump` is `minor`
+- GIVEN no prod tag, no dev tag, and `VERSION` is `0.1.0`
 - WHEN the pipeline computes the version
 - THEN the prod version is `v0.1.0`
 - AND the dev version is `v0.1.0-d1`
 
 #### Scenario: Dev version increments the newest dev tag
-- GIVEN the newest prod tag is `v1.2.3`, `bump` is `patch`, and the newest dev tag is `v1.2.4-d42`
+- GIVEN `VERSION` is `1.2.4` and the newest dev tag is `v1.2.4-d42`
 - WHEN the pipeline computes the dev version
 - THEN the dev release version is `v1.2.4-d43`
 
 #### Scenario: Dev builds share the base
-- GIVEN the newest prod tag is `v1.2.3`, `bump` is `minor`, and the newest dev tag is `v1.3.0-d42`
+- GIVEN `VERSION` is `1.3.0` and the newest dev tag is `v1.3.0-d42`
 - WHEN the next dev build publishes
 - THEN the dev release version is `v1.3.0-d43`
 
-#### Scenario: Dev tags do not set the base
-- GIVEN the newest prod tag is `v1.2.3` and a dev tag is `v9.9.9-d7`, and `bump` is `patch`
+#### Scenario: Dev tags do not set the version
+- GIVEN `VERSION` is `1.2.4` and a dev tag is `v9.9.9-d7`
 - WHEN the pipeline computes the version
 - THEN the prod version is `v1.2.4`
 
 #### Scenario: Pull request covers pending dev changes
-- GIVEN the newest prod tag is `v1.2.3` and `dev` already holds a minor change with `bump` set to `minor`
-- WHEN a pull request with a patch change updates `bump`
-- THEN `bump` stays `minor`
+- GIVEN `main` has `VERSION` set to `1.2.3` and `dev` already holds `VERSION` set to `1.3.0`
+- WHEN a pull request with a patch change updates `VERSION`
+- THEN `VERSION` stays `1.3.0`
+- AND `chart/Chart.yaml` stays `1.3.0`
 - AND the next dev release is `v1.3.0-d<d>`
 
-#### Scenario: No bump on dev
-- GIVEN `bump` is `none`
-- WHEN the hourly dev build runs
-- THEN it does not build an image, push an image, or create a release
+#### Scenario: Invalid version
+- GIVEN `VERSION` is not semver
+- WHEN the pipeline runs
+- THEN it fails before building an image
 
-#### Scenario: No bump on main
-- GIVEN `bump` is `none`
-- WHEN a push to `main` completes the pipeline
-- THEN it does not push an image or create a release
-
-#### Scenario: Invalid bump
-- GIVEN `bump` holds a value other than `major`, `minor`, `patch`, or `none`
+#### Scenario: Chart version differs
+- GIVEN `VERSION` is `1.3.0` and `chart/Chart.yaml` holds `1.2.3`
 - WHEN the pipeline runs
 - THEN it fails before building an image
 
@@ -181,9 +172,9 @@ The repository SHALL protect prod tags with a tag ruleset. The ruleset SHALL inc
 
 The repository SHALL have a `dev` branch and a `main` branch. An hourly schedule SHALL publish a dev release for the `dev` tip when it has no dev tag. A push to `main` SHALL publish a prod release. The pipeline SHALL:
 
-* Apply `bump` to the newest prod tag
-* On `dev`, append `-d<d>` with one more than the newest dev tag's number
-* On `main`, use the bumped version
+* Read `VERSION` and check `chart/Chart.yaml` matches
+* On `dev`, prepend `v` and append `-d<d>` with one more than the newest dev tag's number
+* On `main`, prepend `v` to `VERSION`
 * Build the image for linux/amd64
 * Run the kind suite against the built image
 * Scan the image with Trivy and stop on a high or critical vulnerability
@@ -194,7 +185,7 @@ The repository SHALL have a `dev` branch and a `main` branch. An hourly schedule
 The release SHALL name the published image and chart. The pipeline SHALL authenticate to GHCR with the repository `GITHUB_TOKEN` and pin every action by commit SHA. The nightly schedule SHALL run the kind suite and publish nothing. See [Testing](../docs/testing.md).
 
 #### Scenario: Dev build publishes a dev release
-- GIVEN a `dev` tip with no dev tag, `bump` set to `minor`, the newest prod tag set to `v1.2.3`, and the newest dev tag `v1.3.0-d41`, that passes the kind suite and the scan
+- GIVEN a `dev` tip with no dev tag, `VERSION` set to `1.3.0`, and the newest dev tag `v1.3.0-d41`, that passes the kind suite and the scan
 - WHEN the hourly pipeline completes
 - THEN GHCR holds the `1.3.0-d42` and `dev` tags
 - AND GHCR holds chart `1.3.0-d42`
@@ -213,7 +204,7 @@ The release SHALL name the published image and chart. The pipeline SHALL authent
 - THEN it does not build an image, push an image, or create a release
 
 #### Scenario: Main push publishes a prod release
-- GIVEN a push to `main` with `bump` set to `minor` and the newest prod tag set to `v1.2.3`, that passes the kind suite and the scan
+- GIVEN a push to `main` with `VERSION` set to `1.3.0`, that passes the kind suite and the scan
 - WHEN the pipeline completes
 - THEN GHCR holds the `1.3.0` and `latest` tags
 - AND a GitHub release `v1.3.0` names the published image
@@ -222,7 +213,7 @@ The release SHALL name the published image and chart. The pipeline SHALL authent
 #### Scenario: Main publishes without a dev release at the commit
 - GIVEN no dev tag at the pushed `main` commit
 - WHEN a push to `main` runs the pipeline
-- THEN it publishes the version from `bump` and the newest prod tag
+- THEN it publishes the version from `VERSION`
 
 #### Scenario: High vulnerability stops the push
 - GIVEN an image with a high or critical vulnerability
@@ -245,7 +236,7 @@ The release SHALL name the published image and chart. The pipeline SHALL authent
 
 A prod release SHALL be promoted from a dev release by merging `dev` into `main`. The `just release` recipe SHALL perform the merge.
 
-The recipe SHALL refuse to merge when the working tree is dirty, when `dev` does not contain `main`, when `bump` on `dev` is not `major`, `minor`, or `patch`, or when the `dev` tip has no dev release tag.
+The recipe SHALL refuse to merge when the working tree is dirty, when `dev` does not contain `main`, when `VERSION` on `dev` is not greater than `VERSION` on `main`, or when the `dev` tip has no dev release tag.
 
 #### Scenario: Promote a dev release
 - GIVEN `dev` holds the commit for dev release `v1.3.0-d42` and the newest prod tag is `v1.2.3`
@@ -257,10 +248,10 @@ The recipe SHALL refuse to merge when the working tree is dirty, when `dev` does
 - GIVEN dev releases `v1.3.0-d41` and `v1.3.0-d42`
 - WHEN the maintainer runs `just release`
 - THEN `main` fast-forwards to the `v1.3.0-d42` commit
-- AND the push to `main` publishes the version from `bump` and the newest prod tag
+- AND the push to `main` publishes the version from `VERSION`
 
 #### Scenario: Nothing to promote
-- GIVEN `bump` on `dev` is `none`
+- GIVEN `VERSION` on `dev` equals `VERSION` on `main`
 - WHEN the maintainer runs `just release`
 - THEN it exits non-zero without merging
 
@@ -274,16 +265,17 @@ The recipe SHALL refuse to merge when the working tree is dirty, when `dev` does
 - WHEN the maintainer runs `just release`
 - THEN it exits non-zero without merging
 
-### Requirement: Bump Before Pull Request
+### Requirement: Version Before Pull Request
 
-`AGENTS.md` SHALL instruct agents to write `bump` and commit it before posting each pull request. The agent SHALL compare the pull request and the unreleased changes already on `dev` with the newest prod release. It SHALL write the highest level the combined change needs.
+`AGENTS.md` SHALL instruct agents to update `VERSION` and `chart/Chart.yaml` and commit both before posting each pull request. The agent SHALL compare the pull request and the unreleased changes already on `dev` with `main`. It SHALL set the highest level the combined change needs.
 
-#### Scenario: Agent sets bump
+#### Scenario: Agent sets version
 - GIVEN an agent about to post a pull request
 - WHEN it follows `AGENTS.md`
-- THEN it compares the pull request and the pending `dev` changes with the newest prod release
-- AND it writes the highest matching level to `bump`
-- AND it commits the change before posting the pull request
+- THEN it compares the pull request and the pending `dev` changes with `main`
+- AND it increments the major, minor, or patch number to the highest level the combined change needs
+- AND it writes the version to `VERSION` and `chart/Chart.yaml`
+- AND it commits both files before posting the pull request
 
 ### Requirement: Install
 

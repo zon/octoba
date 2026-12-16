@@ -55,29 +55,18 @@ jobs:
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          bump="$(tr -d '[:space:]' < bump)"
-          case "$bump" in
-            major|minor|patch|none) ;;
-            *)
-              echo "::error::bump must be major, minor, patch, or none, got '$bump'"
-              exit 1
-              ;;
-          esac
-          prod="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$"
+          app_version="$(tr -d '[:space:]' < VERSION)"
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "$app_version" =~ $semver ]]; then
+            echo "::error::VERSION must be semver, got '$app_version'"
+            exit 1
+          fi
+          chart_version="$(sed -n 's/^version:[[:space:]]*//p' chart/Chart.yaml | head -n 1 | tr -d '[:space:]"')"
+          if [[ "$chart_version" != "$app_version" ]]; then
+            echo "::error::chart/Chart.yaml version '$chart_version' must match VERSION '$app_version'"
+            exit 1
+          fi
           dev="^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-d[1-9][0-9]*$"
-
-          publish_nothing() {
-            {
-              echo "build=true"
-              echo "branch=$branch"
-              echo "sha=$sha"
-              echo "publish=false"
-              echo "prerelease=false"
-              echo "image-tag=$branch"
-              echo "channel-tag=$branch"
-              echo "version=$branch"
-            } >> "$GITHUB_OUTPUT"
-          }
 
           skip_build() {
             {
@@ -88,15 +77,6 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           }
 
-          if [[ "$bump" == "none" ]]; then
-            if [[ "$branch" == "dev" ]]; then
-              skip_build
-            else
-              publish_nothing
-            fi
-            exit 0
-          fi
-
           # A commit that already has a dev release publishes nothing, so an
           # hourly build does not publish the same commit twice.
           if [[ "$branch" == "dev" ]] && git tag --points-at HEAD | grep -qE "$dev"; then
@@ -104,17 +84,7 @@ jobs:
             exit 0
           fi
 
-          # `bump` sets the upcoming prod release. Every build applies it to the
-          # newest prod tag in the repository. Dev tags never set the base.
-          tag="$(git tag --list | grep -E "$prod" | sort -V | tail -n 1 || true)"
-          base="${tag:-v0.0.0}"
-          IFS=. read -r major minor patch <<< "${base#v}"
-          case "$bump" in
-            major) major=$((major + 1)); minor=0; patch=0 ;;
-            minor) minor=$((minor + 1)); patch=0 ;;
-            patch) patch=$((patch + 1)) ;;
-          esac
-          version="v$major.$minor.$patch"
+          version="v$app_version"
 
           if [[ "$branch" == "main" ]]; then
             if git rev-parse -q --verify "refs/tags/$version" > /dev/null; then
