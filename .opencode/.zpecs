@@ -1,8 +1,5 @@
 skill .opencode/skills/address-review/SKILL.md
 skill .opencode/skills/find-outdated-dependencies/SKILL.md
-skill .opencode/skills/fix-workflow/SKILL.md
-skill .opencode/skills/fix-workflow/scripts/in-kubernetes.sh
-skill .opencode/skills/fix-workflow/scripts/open-fix-prs.sh
 skill .opencode/skills/list-dependencies/SKILL.md
 skill .opencode/skills/update-dependency/SKILL.md
 skill .opencode/skills/update-dependency/scripts/in-kubernetes.sh
