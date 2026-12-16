@@ -45,9 +45,9 @@ A dev release is a Git tag `v<major>.<minor>.<patch>-d<d>`, where `<d>` is one m
 
 The `VERSION` file at the repository root holds the next prod release as `<major>.<minor>.<patch>` without `v`. `chart/Chart.yaml` holds the same `version`.
 
-Set the version relative to `main`: increment the major, minor, or patch number to match the upcoming changes. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base is `0.0.0`.
+Set the version relative to `main`: increment the major, minor, or patch number once to match the upcoming changes. Do not increment the version already on `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base is `0.0.0`.
 
-`VERSION` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit both files before posting each pull request. See [AGENTS.md](../../AGENTS.md).
+`VERSION` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. Keep that version while `dev` already holds it. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit both files before posting each pull request. See [AGENTS.md](../../AGENTS.md).
 
 The pipeline fails when `VERSION` is not semver or `chart/Chart.yaml` holds a different version.
 
@@ -57,7 +57,7 @@ A dev build runs every hour. It skips when the `dev` tip already has a dev tag. 
 
 ### Prod Release
 
-A prod release prepends `v` to `VERSION`. A push to `main` fails when the version already exists.
+A prod release prepends `v` to `VERSION`. Before testing, it fails when Go code changed since the previous `main` commit without bumping `VERSION`, or when `chart/` changed since the previous `main` commit without bumping the chart version. A push to `main` fails when the version already exists.
 
 ## Tag Protection
 
@@ -95,6 +95,7 @@ The recipe checks out `main`, fast-forwards it to `dev`, and pushes. It refuses 
 * The working tree is dirty.
 * `dev` does not contain `main`.
 * `VERSION` on `dev` is not greater than `VERSION` on `main`.
+* `chart/` changed since `main` and `chart/Chart.yaml` on `dev` is not greater than on `main`.
 * The `dev` tip has no dev release.
 
 Promotion uses the `dev` tip. The prod version comes from `VERSION`. For example, the newest prod tag is `v1.2.3`, `VERSION` is `1.3.0`, and dev releases are `v1.3.0-d1` and `v1.3.0-d2`. Promotion publishes prod `v1.3.0`.

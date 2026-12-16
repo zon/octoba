@@ -21,3 +21,4 @@ jobs:
     with:
       mode: prod
       branch: main
+      base: ${{ github.event.before }}
