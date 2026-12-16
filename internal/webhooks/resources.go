@@ -29,6 +29,8 @@ const (
 
 	// ConfigMountPath is where the config ConfigMap is mounted.
 	ConfigMountPath = "/etc/octoba"
+	// RoutesMountPath is where the routes ConfigMap is mounted.
+	RoutesMountPath = "/etc/octoba/routes.yaml"
 	// NATSSecretMountPath is where the cluster NATS Secret is mounted.
 	NATSSecretMountPath = "/etc/octoba/nats"
 	// TLSSecretMountPath is where the TLS Secret is mounted.
@@ -44,6 +46,7 @@ const (
 
 const (
 	configVolumeName = "config"
+	routesVolumeName = "routes"
 	natsVolumeName   = "nats"
 	tlsVolumeName    = "tls"
 	repoVolumePrefix = "repo-"
@@ -215,6 +218,14 @@ func gatewayVolumes(config *Config, natsSecret string, secretMode *int32) ([]cor
 			},
 		},
 		{
+			Name: routesVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				ConfigMap: &corev1.ConfigMapVolumeSource{
+					LocalObjectReference: corev1.LocalObjectReference{Name: RoutesConfigMapName},
+				},
+			},
+		},
+		{
 			Name: natsVolumeName,
 			VolumeSource: corev1.VolumeSource{
 				Secret: &corev1.SecretVolumeSource{SecretName: natsSecret, DefaultMode: secretMode},
@@ -229,6 +240,7 @@ func gatewayVolumes(config *Config, natsSecret string, secretMode *int32) ([]cor
 	}
 	mounts := []corev1.VolumeMount{
 		{Name: configVolumeName, MountPath: ConfigMountPath, ReadOnly: true},
+		{Name: routesVolumeName, MountPath: RoutesMountPath, SubPath: RoutesConfigMapKey, ReadOnly: true},
 		{Name: natsVolumeName, MountPath: NATSSecretMountPath, ReadOnly: true},
 		{Name: tlsVolumeName, MountPath: TLSSecretMountPath, ReadOnly: true},
 	}

@@ -20,40 +20,18 @@ func TestLoadAcceptsValidConfig(t *testing.T) {
 		wantRepos []Repo
 	}{
 		{
-			name: "normalizes URI and events",
+			name: "normalizes URI",
 			contents: `tls:
   secret: octoba-webhooks-tls
 repos:
   - uri: HTTPS://GitHub.com/Zon/Octoba.git/
     secret: octoba-webhooks
-    events:
-      - Push
-      - push
-      - Issues
 `,
 			wantTLS: "octoba-webhooks-tls",
 			wantRepos: []Repo{
 				{
 					URI:    "github.com/zon/octoba",
 					Secret: "octoba-webhooks",
-					Events: []string{"push", "issues"},
-				},
-			},
-		},
-		{
-			name: "defaults events to empty",
-			contents: `tls:
-  secret: octoba-webhooks-tls
-repos:
-  - uri: github.com/zon/octoba
-    secret: octoba-webhooks
-`,
-			wantTLS: "octoba-webhooks-tls",
-			wantRepos: []Repo{
-				{
-					URI:    "github.com/zon/octoba",
-					Secret: "octoba-webhooks",
-					Events: []string{},
 				},
 			},
 		},
@@ -64,14 +42,12 @@ repos:
 repos:
   - uri: https://gitlab.com/group/subgroup/project.git
     secret: gitlab
-    events: [push]
 `,
 			wantTLS: "octoba-webhooks-tls",
 			wantRepos: []Repo{
 				{
 					URI:    "gitlab.com/group/subgroup/project",
 					Secret: "gitlab",
-					Events: []string{"push"},
 				},
 			},
 		},
@@ -220,64 +196,31 @@ repos:
 			contains:  []string{"duplicate", "github.com/zon/octoba"},
 		},
 		{
-			name: "empty event",
+			name: "events not in config",
 			contents: `tls:
   secret: octoba-webhooks-tls
 repos:
   - uri: github.com/zon/octoba
     secret: octoba-webhooks
-    events: [""]
+    events: [push]
 `,
-			wantField: "repos[0].events[0]",
-			contains:  []string{"empty"},
+			wantField: "",
+			contains:  []string{"parse config", "field events not found"},
 		},
 		{
-			name: "event with dot",
+			name: "filters not in config",
 			contents: `tls:
   secret: octoba-webhooks-tls
 repos:
   - uri: github.com/zon/octoba
     secret: octoba-webhooks
-    events: [pull_request.opened]
+    filters:
+      require:
+        - path: ref
+          values: [refs/heads/main]
 `,
-			wantField: "repos[0].events[0]",
-			contains:  []string{"pull_request.opened"},
-		},
-		{
-			name: "event with star",
-			contents: `tls:
-  secret: octoba-webhooks-tls
-repos:
-  - uri: github.com/zon/octoba
-    secret: octoba-webhooks
-    events: ["*"]
-`,
-			wantField: "repos[0].events[0]",
-			contains:  []string{"dot, wildcard, or greater-than"},
-		},
-		{
-			name: "event with greater-than sign",
-			contents: `tls:
-  secret: octoba-webhooks-tls
-repos:
-  - uri: github.com/zon/octoba
-    secret: octoba-webhooks
-    events: [">"]
-`,
-			wantField: "repos[0].events[0]",
-			contains:  []string{"dot, wildcard, or greater-than"},
-		},
-		{
-			name: "event with whitespace",
-			contents: `tls:
-  secret: octoba-webhooks-tls
-repos:
-  - uri: github.com/zon/octoba
-    secret: octoba-webhooks
-    events: ["pull request"]
-`,
-			wantField: "repos[0].events[0]",
-			contains:  []string{"whitespace"},
+			wantField: "",
+			contains:  []string{"parse config", "field filters not found"},
 		},
 		{
 			name: "unknown repo field",
@@ -290,21 +233,6 @@ repos:
 `,
 			wantField: "",
 			contains:  []string{"parse config", "field event not found"},
-		},
-		{
-			name: "unknown filter field",
-			contents: `tls:
-  secret: octoba-webhooks-tls
-repos:
-  - uri: github.com/zon/octoba
-    secret: octoba-webhooks
-    filters:
-      requrie:
-        - path: ref
-          values: [refs/heads/main]
-`,
-			wantField: "",
-			contains:  []string{"parse config", "field requrie not found"},
 		},
 		{
 			name: "invalid YAML",
@@ -338,165 +266,6 @@ repos:
 				if !strings.Contains(err.Error(), value) {
 					t.Errorf("error %q does not contain %q", err, value)
 				}
-			}
-		})
-	}
-}
-
-func TestLoadFilters(t *testing.T) {
-	tests := []struct {
-		name      string
-		filters   string
-		want      *Filters
-		wantField string
-		contains  []string
-	}{
-		{
-			name: "valid filters",
-			filters: `    filters:
-      require:
-        - path: ref
-          values: [refs/heads/main]
-      reject:
-        - path: sender.login
-          values: ["dependabot[bot]", "renovate[bot]"]
-`,
-			want: &Filters{
-				Require: []Filter{
-					{Path: "ref", Values: []string{"refs/heads/main"}},
-				},
-				Reject: []Filter{
-					{Path: "sender.login", Values: []string{"dependabot[bot]", "renovate[bot]"}},
-				},
-			},
-		},
-		{
-			name: "omitted filters",
-			want: &Filters{},
-		},
-		{
-			name: "empty filters object",
-			filters: `    filters: {}
-`,
-			want: &Filters{},
-		},
-		{
-			name: "empty lists",
-			filters: `    filters:
-      require: []
-      reject: []
-`,
-			want: &Filters{Require: []Filter{}, Reject: []Filter{}},
-		},
-		{
-			name: "missing path",
-			filters: `    filters:
-      require:
-        - values: [refs/heads/main]
-`,
-			wantField: "repos[0].filters.require[0].path",
-			contains:  []string{"required"},
-		},
-		{
-			name: "empty path",
-			filters: `    filters:
-      require:
-        - path: ""
-          values: [refs/heads/main]
-`,
-			wantField: "repos[0].filters.require[0].path",
-			contains:  []string{"required"},
-		},
-		{
-			name: "empty path segment",
-			filters: `    filters:
-      require:
-        - path: sender..login
-          values: [dependabot]
-`,
-			wantField: "repos[0].filters.require[0].path",
-			contains:  []string{"empty segment"},
-		},
-		{
-			name: "missing values",
-			filters: `    filters:
-      require:
-        - path: ref
-`,
-			wantField: "repos[0].filters.require[0].values",
-			contains:  []string{"required"},
-		},
-		{
-			name: "empty values",
-			filters: `    filters:
-      require:
-        - path: ref
-          values: []
-`,
-			wantField: "repos[0].filters.require[0].values",
-			contains:  []string{"required"},
-		},
-		{
-			name: "empty value string",
-			filters: `    filters:
-      require:
-        - path: ref
-          values: [refs/heads/main, ""]
-`,
-			wantField: "repos[0].filters.require[0].values[1]",
-			contains:  []string{"empty"},
-		},
-		{
-			name: "invalid reject entry",
-			filters: `    filters:
-      reject:
-        - path: .sender
-          values: [bot]
-`,
-			wantField: "repos[0].filters.reject[0].path",
-			contains:  []string{"empty segment"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			contents := `tls:
-  secret: octoba-webhooks-tls
-repos:
-  - uri: github.com/zon/octoba
-    secret: octoba-webhooks
-` + tt.filters
-			path := writeConfig(t, contents)
-
-			config, err := Load(path)
-			if tt.wantField != "" {
-				if err == nil {
-					t.Fatal("Load() error = nil, want an error")
-				}
-
-				var configErr *Error
-				if !errors.As(err, &configErr) {
-					t.Fatalf("Load() error = %T %v, want *Error", err, err)
-				}
-				if configErr.File != path {
-					t.Errorf("error file = %q, want %q", configErr.File, path)
-				}
-				if configErr.Field != tt.wantField {
-					t.Errorf("error field = %q, want %q", configErr.Field, tt.wantField)
-				}
-				for _, value := range tt.contains {
-					if !strings.Contains(err.Error(), value) {
-						t.Errorf("error %q does not contain %q", err, value)
-					}
-				}
-				return
-			}
-
-			if err != nil {
-				t.Fatalf("Load() error = %v", err)
-			}
-			if got := config.Repos[0].Filters; !reflect.DeepEqual(got, *tt.want) {
-				t.Errorf("Filters = %#v, want %#v", got, *tt.want)
 			}
 		})
 	}
@@ -596,7 +365,6 @@ func TestLoadConfigMap(t *testing.T) {
 repos:
   - uri: github.com/zon/octoba
     secret: octoba-webhooks
-    events: [push]
 `
 	tests := []struct {
 		name      string

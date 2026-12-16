@@ -477,6 +477,130 @@ triggers:
 	}
 }
 
+func TestApplyOctobaConfigAcceptsWebhookOnlyConfig(t *testing.T) {
+	cfg := renderTestConfig(t, "config", `
+namespace: orders
+webhooks:
+  github.zon/orders.push:
+    events: [Push]
+`)
+	identity := renderTestIdentity()
+	client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+	store := &octobaApplyRecordingStore{
+		client: client,
+		configs: map[string]*OctobaConfig{
+			"orders/" + identity.Identifier: octobaApplyReadyStatus(
+				identity.Identifier,
+				"orders",
+				1,
+				"True",
+				"Reconciled",
+			),
+		},
+	}
+
+	err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+		Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+		Cluster:  octobaApplyClusterConfig("orders"),
+		Identity: identity,
+	}, OctobaApplyRuntime{Client: client, Configs: store})
+	if err != nil {
+		t.Fatalf("ApplyOctobaConfig() error = %v", err)
+	}
+	if len(store.applied.Spec.Webhooks) != 1 {
+		t.Fatalf("webhooks = %#v, want one webhook", store.applied.Spec.Webhooks)
+	}
+	webhook := store.applied.Spec.Webhooks[0]
+	if webhook.Subject != "github.zon/orders.push" {
+		t.Errorf("subject = %q, want github.zon/orders.push", webhook.Subject)
+	}
+	if want := []string{"push"}; !reflect.DeepEqual(webhook.Events, want) {
+		t.Errorf("events = %v, want %v", webhook.Events, want)
+	}
+}
+
+func TestApplyOctobaConfigRejectsInvalidWebhooksBeforeWriting(t *testing.T) {
+	tests := []struct {
+		name     string
+		webhooks map[string]*config.Webhook
+		contains []string
+	}{
+		{
+			name:     "wildcard subject",
+			webhooks: map[string]*config.Webhook{"github.zon/orders.*": {}},
+			contains: []string{"webhooks.github.zon/orders.*", "wildcard"},
+		},
+		{
+			name: "invalid event",
+			webhooks: map[string]*config.Webhook{
+				"github.zon/orders.push": {Events: []string{"pull_request.opened"}},
+			},
+			contains: []string{"webhooks.github.zon/orders.push.events[0]", "pull_request.opened"},
+		},
+		{
+			name: "invalid filter path",
+			webhooks: map[string]*config.Webhook{
+				"github.zon/orders.push": {
+					Filters: config.Filters{
+						Require: []config.Filter{{Path: "sender..login", Values: []string{"zon"}}},
+					},
+				},
+			},
+			contains: []string{
+				"webhooks.github.zon/orders.push.filters.require[0].path",
+				"empty segment",
+			},
+		},
+		{
+			name: "missing filter values",
+			webhooks: map[string]*config.Webhook{
+				"github.zon/orders.push": {
+					Filters: config.Filters{
+						Reject: []config.Filter{{Path: "sender.login"}},
+					},
+				},
+			},
+			contains: []string{
+				"webhooks.github.zon/orders.push.filters.reject[0].values",
+				"required",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &config.Config{
+				File:            ".octoba/config.yaml",
+				Name:            "config",
+				Namespace:       "orders",
+				OctobaNamespace: "octoba",
+				PublishImage:    config.DefaultPublishImage(),
+				Webhooks:        tt.webhooks,
+			}
+			client := fake.NewSimpleClientset(octobaApplyNATSSecret("orders"))
+			store := &octobaApplyRecordingStore{client: client}
+
+			err := ApplyOctobaConfig(context.Background(), OctobaApplyInputs{
+				Set:      &config.Set{Configs: []*config.Config{cfg}, OctobaNamespace: "octoba"},
+				Cluster:  octobaApplyClusterConfig("orders"),
+				Identity: renderTestIdentity(),
+			}, OctobaApplyRuntime{Client: client, Configs: store})
+			if err == nil {
+				t.Fatal("ApplyOctobaConfig() error = nil, want an invalid webhook")
+			}
+			for _, part := range tt.contains {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("error = %q, want it to contain %q", err, part)
+				}
+			}
+			if len(store.events) != 0 {
+				t.Errorf("events = %v, want no OctobaConfig apply", store.events)
+			}
+			assertOctobaApplySecrets(t, client, "orders", []string{NATSSecretName})
+		})
+	}
+}
+
 func TestApplyOctobaConfigRejectsNamespaceOutsideRepoNamespaces(t *testing.T) {
 	cfg := renderTestConfig(t, "config", `
 namespace: orders

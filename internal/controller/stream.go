@@ -32,6 +32,9 @@ func ConfigStreamSubjects(cfg *apply.OctobaConfig) []string {
 	for index := range cfg.Spec.Schedule {
 		addWorkflowStreamSubjects(seen, &cfg.Spec.Schedule[index])
 	}
+	for index := range cfg.Spec.Webhooks {
+		addStreamSubject(seen, cfg.Spec.Webhooks[index].Subject)
+	}
 
 	required := make([]string, 0, len(seen))
 	for subject := range seen {

@@ -55,7 +55,7 @@ Test the authoring config conversion to `OctobaConfig`. Cover every shorthand, d
 
 Test [`octoba work`](design/work.md) with a temporary directory and a fake runner. Cover exit codes 0, 1, and 3, a missing output with and without a default, an empty output, invalid JSON, a payload that is too large, and the message ID.
 
-Test the [webhook gateway](design/webhooks.md) with `httptest`. Cover each response code, URI normalization, event filtering, header copying, and HMAC verification.
+Test the [webhook gateway](design/webhooks.md) with `httptest`. Cover each response code, URI normalization, route selection and reloads, independent event and filter evaluation, multi-subject publishing, header copying, HMAC verification, message IDs, and store failures.
 
 Test [`octoba validate`](design/commands.md#octoba-validate-subject-file) with files, standard input, a payload limit, and each exit code.
 
@@ -73,11 +73,12 @@ Add one path test that applies a fixture, dispatches a message, runs work, and c
 
 Run a small smoke suite on kind with Argo Workflows and Helm installed:
 
-* Install the Helm chart with `webhooks.enabled` and a webhook TLS Secret
-* `octoba apply` with a repository fixture, and wait for `Ready`
+* Install the Helm chart with `webhooks.enabled`, a webhook TLS Secret, and a repo Secret
+* `octoba apply` with a repository fixture that has a webhook, and wait for `Ready`
+* Check that the controller adds the webhook subject and route
 * Publish a message and check for the Workflow and its output
-* Send a signed webhook
-* `octoba delete`
+* Send a signed webhook through the gateway
+* `octoba delete` and check that the route is removed while the subject stays
 * Replay a message
 
 Keep this suite to the few cases that prove the Deployments, RBAC, Secrets, and Argo wiring work. The files live in `e2e/` with `//go:build e2e`.

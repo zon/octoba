@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/zon/octoba/internal/webhooks"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -69,11 +71,9 @@ func TestWebhooksOnKind(t *testing.T) {
 		Repos: []chartWebhookRepo{{
 			URI:    webhooksE2ERepo,
 			Secret: webhooksE2ERepoSecret,
-			Events: []string{"push"},
 		}},
 	})
 
-	waitForWebhooksSubjects(t, ctx, server, stream, "github.zon/octoba-e2e.push")
 	assertWebhooksResources(t, ctx, namespace, expectation)
 }
 
@@ -83,7 +83,6 @@ func webhooksConfigData() string {
 repos:
   - uri: %s
     secret: %s
-    events: [push]
 `, webhooksE2ETLSSecret, webhooksE2ERepo, webhooksE2ERepoSecret)
 }
 
@@ -134,7 +133,7 @@ func webhooksCertificate(t *testing.T) ([]byte, []byte) {
 	return certificate, privateKey
 }
 
-// waitForWebhooksSubjects waits until the controller registers the chart
+// waitForWebhooksSubjects waits until the controller registers the repository
 // webhook subjects on the stream.
 func waitForWebhooksSubjects(t *testing.T, ctx context.Context, server *natsServer, stream string, subjects ...string) {
 	t.Helper()
@@ -158,6 +157,44 @@ func waitForWebhooksSubjects(t *testing.T, ctx context.Context, server *natsServ
 	})
 	if err != nil {
 		t.Fatalf("wait for stream %q subjects %v: %v", stream, subjects, err)
+	}
+}
+
+func waitForWebhookRoute(
+	t *testing.T,
+	ctx context.Context,
+	namespace, uri string,
+	want []webhooks.RouteWebhook,
+) {
+	t.Helper()
+
+	normalized, err := webhooks.NormalizeURI(uri)
+	if err != nil {
+		t.Fatalf("normalize repository URI %q: %v", uri, err)
+	}
+	err = wait.PollUntilContextTimeout(ctx, dispatchPollInterval, webhooksE2ETimeout, true, func(ctx context.Context) (bool, error) {
+		configMap, err := e2eCluster.client.CoreV1().ConfigMaps(namespace).Get(ctx, webhooks.RoutesConfigMapName, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return len(want) == 0, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		routes, err := webhooks.ParseRoutes([]byte(configMap.Data[webhooks.RoutesConfigMapKey]))
+		if err != nil {
+			return false, err
+		}
+		for _, route := range routes {
+			routeURI, err := webhooks.NormalizeURI(route.URI)
+			if err != nil || routeURI != normalized {
+				continue
+			}
+			return reflect.DeepEqual(route.Webhooks, want), nil
+		}
+		return len(want) == 0, nil
+	})
+	if err != nil {
+		t.Fatalf("wait for webhook route %q in namespace %q: %v", normalized, namespace, err)
 	}
 }
 
@@ -187,9 +224,6 @@ func assertWebhooksResources(
 	repo := config.Repos[0]
 	if repo.URI != webhooksE2ERepo || repo.Secret != webhooksE2ERepoSecret {
 		t.Errorf("webhooks repo = %+v, want %s with Secret %s", repo, webhooksE2ERepo, webhooksE2ERepoSecret)
-	}
-	if len(repo.Events) != 1 || repo.Events[0] != "push" {
-		t.Errorf("webhooks repo events = %v, want [push]", repo.Events)
 	}
 
 	deployment, err := e2eCluster.client.AppsV1().Deployments(namespace).Get(ctx, webhooks.DeploymentName, metav1.GetOptions{})
@@ -238,6 +272,7 @@ func assertWebhooksResources(
 	volumes := webhooksVolumes(container.VolumeMounts, deployment.Spec.Template.Spec.Volumes)
 	mounts := webhooksMounts(container.VolumeMounts)
 	assertWebhooksMount(t, mounts, volumes, webhooks.ConfigMountPath, webhooks.ConfigMapName, "")
+	assertWebhooksMount(t, mounts, volumes, webhooks.RoutesMountPath, webhooks.RoutesConfigMapName, "")
 	assertWebhooksMount(t, mounts, volumes, webhooks.NATSSecretMountPath, "", expectation.natsSecret)
 	assertWebhooksMount(t, mounts, volumes, webhooks.TLSSecretMountPath, "", webhooksE2ETLSSecret)
 	assertWebhooksMount(

@@ -148,8 +148,14 @@ func validateNamespace(cfg *apply.OctobaConfig, cluster *apply.ClusterConfig) er
 }
 
 func validateSpec(cfg *apply.OctobaConfig) error {
-	if len(cfg.Spec.Triggers) == 0 && len(cfg.Spec.Schedule) == 0 {
-		return conditionError(ReasonInvalid, "spec: at least one trigger or schedule is required")
+	if len(cfg.Spec.Webhooks) == 0 && len(cfg.Spec.Triggers) == 0 && len(cfg.Spec.Schedule) == 0 {
+		return conditionError(
+			ReasonInvalid,
+			"spec: at least one webhook, trigger, or schedule is required",
+		)
+	}
+	if err := validateWebhooks(cfg); err != nil {
+		return err
 	}
 	if err := validateSchemas(cfg); err != nil {
 		return err
@@ -177,6 +183,28 @@ func validateSpec(cfg *apply.OctobaConfig) error {
 		}
 		if err := validateSchedule(field, workflow); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validateWebhooks(cfg *apply.OctobaConfig) error {
+	for index := range cfg.Spec.Webhooks {
+		webhook := &cfg.Spec.Webhooks[index]
+		field := fmt.Sprintf("spec.webhooks[%d]", index)
+		if webhook.Subject == "" {
+			return conditionError(ReasonInvalid, "%s.subject: required", field)
+		}
+		if err := config.ValidateWebhookSubject(webhook.Subject); err != nil {
+			return conditionError(ReasonInvalid, "%s.subject: %v", field, err)
+		}
+		events, err := config.NormalizeWebhookEvents(webhook.Events, field+".events")
+		if err != nil {
+			return conditionError(ReasonInvalid, "%v", err)
+		}
+		webhook.Events = events
+		if err := config.ValidateWebhookFilters(webhook.Filters, field+".filters"); err != nil {
+			return conditionError(ReasonInvalid, "%v", err)
 		}
 	}
 	return nil
@@ -401,7 +429,7 @@ func validateCronWorkflowCRD(ctx context.Context, cfg *apply.OctobaConfig, check
 
 func validateSecrets(ctx context.Context, cfg *apply.OctobaConfig, reader SecretReader) error {
 	if reader == nil {
-		return fmt.Errorf("validate Secrets: Secret reader is nil")
+		return conditionError(ReasonInvalid, "validate Secrets: Secret reader is nil")
 	}
 	if _, err := requiredSecret(ctx, reader, cfg.Namespace, apply.NATSSecretName, "NATS"); err != nil {
 		return err

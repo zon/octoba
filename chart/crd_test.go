@@ -92,6 +92,67 @@ func TestChartOctobaConfigCRDRequiresWorkflowFields(t *testing.T) {
 	}
 }
 
+func TestChartOctobaConfigCRDListsWebhooks(t *testing.T) {
+	resources := render(t, baseValues("shop"))
+	version := chartCRDVersion(t, find(t, resources, "CustomResourceDefinition", "", "octobaconfigs.octoba.io"))
+
+	webhooks := chartCRDNestedMap(
+		t,
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "webhooks",
+	)
+	if got, _, _ := unstructured.NestedString(webhooks, "type"); got != "array" {
+		t.Errorf("webhooks type = %q, want array", got)
+	}
+	item := chartCRDNestedMap(t, webhooks, "items")
+	if got, _, _ := unstructured.NestedString(item, "type"); got != "object" {
+		t.Errorf("webhooks.items.type = %q, want object", got)
+	}
+	required := chartCRDNestedStrings(t, item, "required")
+	if !contains(required, "subject") {
+		t.Errorf("webhooks.items.required = %v, want it to contain subject", required)
+	}
+	properties := chartCRDNestedMap(t, item, "properties")
+	if got, _, _ := unstructured.NestedString(properties, "subject", "type"); got != "string" {
+		t.Errorf("webhooks subject type = %q, want string", got)
+	}
+	events := chartCRDNestedMap(t, properties, "events")
+	if got, _, _ := unstructured.NestedString(events, "type"); got != "array" {
+		t.Errorf("webhooks events type = %q, want array", got)
+	}
+	if got, _, _ := unstructured.NestedString(events, "items", "type"); got != "string" {
+		t.Errorf("webhooks events item type = %q, want string", got)
+	}
+	filters := chartCRDNestedMap(t, properties, "filters")
+	if got, _, _ := unstructured.NestedString(filters, "type"); got != "object" {
+		t.Errorf("webhooks filters type = %q, want object", got)
+	}
+	for _, list := range []string{"require", "reject"} {
+		entries := chartCRDNestedMap(t, filters, "properties", list)
+		if got, _, _ := unstructured.NestedString(entries, "type"); got != "array" {
+			t.Errorf("webhooks filters.%s type = %q, want array", list, got)
+		}
+		entry := chartCRDNestedMap(t, entries, "items")
+		entryRequired := chartCRDNestedStrings(t, entry, "required")
+		for _, want := range []string{"path", "values"} {
+			if !contains(entryRequired, want) {
+				t.Errorf("webhooks filters.%s.items.required = %v, want it to contain %q", list, entryRequired, want)
+			}
+		}
+		entryProperties := chartCRDNestedMap(t, entry, "properties")
+		if got, _, _ := unstructured.NestedString(entryProperties, "path", "type"); got != "string" {
+			t.Errorf("webhooks filters.%s path type = %q, want string", list, got)
+		}
+		values := chartCRDNestedMap(t, entryProperties, "values")
+		if got, _, _ := unstructured.NestedString(values, "type"); got != "array" {
+			t.Errorf("webhooks filters.%s values type = %q, want array", list, got)
+		}
+		if got, _, _ := unstructured.NestedString(values, "items", "type"); got != "string" {
+			t.Errorf("webhooks filters.%s values item type = %q, want string", list, got)
+		}
+	}
+}
+
 func TestChartOctobaConfigCRDListsTriggersAndSchedule(t *testing.T) {
 	resources := render(t, baseValues("shop"))
 	version := chartCRDVersion(t, find(t, resources, "CustomResourceDefinition", "", "octobaconfigs.octoba.io"))

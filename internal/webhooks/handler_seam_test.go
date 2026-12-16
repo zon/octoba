@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -322,9 +323,6 @@ func TestHandlerReturnsServiceUnavailableWhenNotReady(t *testing.T) {
 }
 
 func TestHandlerAcceptsFilteredOrIgnoredRequestWhenNotReady(t *testing.T) {
-	rejectBot := Filters{
-		Reject: []Filter{{Path: "sender.login", Values: []string{"dependabot[bot]"}}},
-	}
 	tests := []struct {
 		name     string
 		snapshot *Snapshot
@@ -344,16 +342,10 @@ func TestHandlerAcceptsFilteredOrIgnoredRequestWhenNotReady(t *testing.T) {
 			event:    "",
 		},
 		{
-			name:     "filtered event",
+			name:     "invalid event",
 			snapshot: testSnapshot(),
 			body:     `{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
-			event:    "issues",
-		},
-		{
-			name:     "rejected filter",
-			snapshot: filterSnapshot(rejectBot),
-			body:     `{"repository":{"html_url":"https://github.com/zon/octoba"},"sender":{"login":"dependabot[bot]"}}`,
-			event:    "push",
+			event:    "issues.opened",
 		},
 	}
 
@@ -393,9 +385,9 @@ func TestHandlerPublishesWhenReady(t *testing.T) {
 	}
 }
 
-func TestHandlerFiltersEvents(t *testing.T) {
+func TestHandlerPublishesEvents(t *testing.T) {
 	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
-	openBody := `{"repository":{"html_url":"https://gitlab.com/group/subgroup/project"}}`
+	nestedBody := `{"repository":{"html_url":"https://gitlab.com/group/subgroup/project"}}`
 
 	tests := []struct {
 		name          string
@@ -405,31 +397,25 @@ func TestHandlerFiltersEvents(t *testing.T) {
 		wantSubject   string
 	}{
 		{
-			name:          "configured event",
+			name:          "push",
 			body:          body,
 			event:         "push",
 			wantPublishes: 1,
 			wantSubject:   "github.zon/octoba.push",
 		},
 		{
-			name:          "configured event ignores case",
+			name:          "event ignores case",
 			body:          body,
 			event:         "Push",
 			wantPublishes: 1,
 			wantSubject:   "github.zon/octoba.push",
 		},
 		{
-			name:          "empty list matches every event",
-			body:          openBody,
+			name:          "issues",
+			body:          nestedBody,
 			event:         "issues",
 			wantPublishes: 1,
 			wantSubject:   "github.group/subgroup/project.issues",
-		},
-		{
-			name:          "filtered event",
-			body:          body,
-			event:         "issues",
-			wantPublishes: 0,
 		},
 		{
 			name:          "missing event header",
@@ -439,25 +425,25 @@ func TestHandlerFiltersEvents(t *testing.T) {
 		},
 		{
 			name:          "event with dot",
-			body:          openBody,
+			body:          nestedBody,
 			event:         "issues.opened",
 			wantPublishes: 0,
 		},
 		{
 			name:          "event with star",
-			body:          openBody,
+			body:          nestedBody,
 			event:         "issues.*",
 			wantPublishes: 0,
 		},
 		{
 			name:          "event with greater than",
-			body:          openBody,
+			body:          nestedBody,
 			event:         "issues.>",
 			wantPublishes: 0,
 		},
 		{
 			name:          "event with whitespace",
-			body:          openBody,
+			body:          nestedBody,
 			event:         "issues opened",
 			wantPublishes: 0,
 		},
@@ -485,213 +471,257 @@ func TestHandlerFiltersEvents(t *testing.T) {
 	}
 }
 
-func TestHandlerAppliesRepoFilters(t *testing.T) {
-	bodyWith := func(properties string) string {
-		body := `{"repository":{"html_url":"https://github.com/zon/octoba"}`
-		if properties != "" {
-			body += "," + properties
-		}
-		return body + "}"
-	}
+func TestHandlerSelectsRouteByNormalizedURI(t *testing.T) {
+	snapshot := testSnapshot()
+	snapshot.Routes = []Route{{
+		URI: "HTTPS://GitHub.com/Zon/Octoba.git/",
+		Webhooks: []RouteWebhook{{
+			Subject: "github.zon/octoba.pr-comment",
+		}},
+	}}
+	publisher := &fakeHandlerPublisher{}
+	handler := NewHandler(snapshot, publisher, 0)
 
-	requireRef := Filters{
-		Require: []Filter{{Path: "ref", Values: []string{"refs/heads/main"}}},
-	}
-	rejectBot := Filters{
-		Reject: []Filter{{Path: "sender.login", Values: []string{"dependabot[bot]"}}},
-	}
-	requireDraftFalse := Filters{
-		Require: []Filter{{Path: "draft", Values: []string{"false"}}},
-	}
-	rejectDraftTrue := Filters{
-		Reject: []Filter{{Path: "draft", Values: []string{"true"}}},
-	}
-	requireRefAndAction := Filters{
-		Require: []Filter{
-			{Path: "ref", Values: []string{"refs/heads/main"}},
-			{Path: "action", Values: []string{"opened"}},
-		},
-	}
+	response := serve(
+		handler,
+		http.MethodPost,
+		`{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+		"push",
+	)
 
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 1 || publisher.messages[0].Subject != "github.zon/octoba.pr-comment" {
+		t.Fatalf("publishes = %d, subjects = %#v", publisher.publishes, publisher.messages)
+	}
+}
+
+func TestHandlerIgnoresRouteWithoutRepoConfigEntry(t *testing.T) {
+	snapshot := testSnapshot()
+	snapshot.Config.Repos = []Repo{{URI: "github.com/zon/octoba", Secret: "octoba"}}
+	snapshot.Routes = []Route{{
+		URI: "github.com/zon/other",
+		Webhooks: []RouteWebhook{{
+			Subject: "github.zon/other.push",
+		}},
+	}}
+	publisher := &fakeHandlerPublisher{}
+	handler := NewHandler(snapshot, publisher, 0)
+
+	response := serve(
+		handler,
+		http.MethodPost,
+		`{"repository":{"html_url":"https://github.com/zon/other"}}`,
+		"push",
+	)
+
+	if response.Code != http.StatusAccepted {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want none", publisher.publishes)
+	}
+}
+
+func TestHandlerReturnsAcceptedWithoutRoute(t *testing.T) {
+	snapshot := testSnapshot()
+	snapshot.Routes = nil
+	publisher := &fakeHandlerPublisher{}
+	handler := NewHandler(snapshot, publisher, 0)
+
+	response := serve(
+		handler,
+		http.MethodPost,
+		`{"repository":{"html_url":"https://github.com/zon/octoba"}}`,
+		"push",
+	)
+
+	if response.Code != http.StatusAccepted {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if publisher.publishes != 0 {
+		t.Errorf("publish calls = %d, want none", publisher.publishes)
+	}
+}
+
+func TestHandlerEvaluatesEachWebhookIndependently(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"},"ref":"refs/heads/main"}`
 	tests := []struct {
-		name          string
-		filters       Filters
-		body          string
-		event         string
-		wantPublishes int
-		wantSubject   string
+		name       string
+		webhooks   []RouteWebhook
+		event      string
+		body       string
+		wantStatus int
+		want       []string
 	}{
 		{
-			name:          "matching require",
-			filters:       requireRef,
-			body:          bodyWith(`"ref":"refs/heads/main"`),
-			event:         "push",
-			wantPublishes: 1,
-			wantSubject:   "github.zon/octoba.push",
+			name: "events filter each webhook",
+			webhooks: []RouteWebhook{
+				{Subject: "github.zon/octoba.push", Events: []string{"push"}},
+				{Subject: "github.zon/octoba.issues", Events: []string{"issues"}},
+			},
+			event: "push",
+			body:  body,
+			want:  []string{"github.zon/octoba.push"},
 		},
 		{
-			name:    "non-matching require",
-			filters: requireRef,
-			body:    bodyWith(`"ref":"refs/heads/other"`),
-			event:   "push",
+			name: "filters filter each webhook",
+			webhooks: []RouteWebhook{
+				{
+					Subject: "github.zon/octoba.main",
+					Events:  []string{"push"},
+					Filters: Filters{
+						Require: []Filter{{Path: "ref", Values: []string{"refs/heads/main"}}},
+					},
+				},
+				{
+					Subject: "github.zon/octoba.release",
+					Events:  []string{"push"},
+					Filters: Filters{
+						Require: []Filter{{Path: "ref", Values: []string{"refs/heads/release"}}},
+					},
+				},
+			},
+			event: "push",
+			body:  body,
+			want:  []string{"github.zon/octoba.main"},
 		},
 		{
-			name:    "matching reject",
-			filters: rejectBot,
-			body:    bodyWith(`"sender":{"login":"dependabot[bot]"}`),
-			event:   "push",
+			name: "empty events matches every event",
+			webhooks: []RouteWebhook{
+				{Subject: "github.zon/octoba.all"},
+			},
+			event: "issues",
+			body:  body,
+			want:  []string{"github.zon/octoba.all"},
 		},
 		{
-			name:          "non-matching reject",
-			filters:       rejectBot,
-			body:          bodyWith(`"sender":{"login":"zon"}`),
-			event:         "push",
-			wantPublishes: 1,
-			wantSubject:   "github.zon/octoba.push",
+			name: "events match without case sensitivity",
+			webhooks: []RouteWebhook{
+				{Subject: "github.zon/octoba.push", Events: []string{"Push"}},
+			},
+			event: "pUsH",
+			body:  body,
+			want:  []string{"github.zon/octoba.push"},
 		},
 		{
-			name:    "missing require property",
-			filters: requireDraftFalse,
-			body:    bodyWith(""),
-			event:   "push",
+			name: "several webhooks match",
+			webhooks: []RouteWebhook{
+				{Subject: "github.zon/octoba.a"},
+				{Subject: "github.zon/octoba.b", Events: []string{"push"}},
+			},
+			event: "push",
+			body:  body,
+			want:  []string{"github.zon/octoba.a", "github.zon/octoba.b"},
 		},
 		{
-			name:    "non-string require property",
-			filters: requireDraftFalse,
-			body:    bodyWith(`"draft":false`),
-			event:   "push",
+			name: "no matching webhook",
+			webhooks: []RouteWebhook{
+				{Subject: "github.zon/octoba.issues", Events: []string{"issues"}},
+			},
+			event: "push",
+			body:  body,
 		},
 		{
-			name:          "missing reject property",
-			filters:       rejectDraftTrue,
-			body:          bodyWith(""),
-			event:         "push",
-			wantPublishes: 1,
-			wantSubject:   "github.zon/octoba.push",
-		},
-		{
-			name:          "non-string reject property",
-			filters:       rejectDraftTrue,
-			body:          bodyWith(`"draft":true`),
-			event:         "push",
-			wantPublishes: 1,
-			wantSubject:   "github.zon/octoba.push",
-		},
-		{
-			name:          "every require matches",
-			filters:       requireRefAndAction,
-			body:          bodyWith(`"ref":"refs/heads/main","action":"opened"`),
-			event:         "push",
-			wantPublishes: 1,
-			wantSubject:   "github.zon/octoba.push",
-		},
-		{
-			name:    "one require fails",
-			filters: requireRefAndAction,
-			body:    bodyWith(`"ref":"refs/heads/main","action":"closed"`),
-			event:   "push",
-		},
-		{
-			name:    "case-sensitive require",
-			filters: requireRef,
-			body:    bodyWith(`"ref":"refs/heads/Main"`),
-			event:   "push",
-		},
-		{
-			name:          "empty filters",
-			filters:       Filters{},
-			body:          bodyWith(`"ref":"refs/heads/other"`),
-			event:         "push",
-			wantPublishes: 1,
-			wantSubject:   "github.zon/octoba.push",
-		},
-		{
-			name:          "empty lists",
-			filters:       Filters{Require: []Filter{}, Reject: []Filter{}},
-			body:          bodyWith(`"ref":"refs/heads/other"`),
-			event:         "push",
-			wantPublishes: 1,
-			wantSubject:   "github.zon/octoba.push",
-		},
-		{
-			name:          "matching require on issues event",
-			filters:       requireRef,
-			body:          bodyWith(`"ref":"refs/heads/main","action":"opened"`),
-			event:         "issues",
-			wantPublishes: 1,
-			wantSubject:   "github.zon/octoba.issues",
-		},
-		{
-			name:    "failing reject on issues event",
-			filters: rejectBot,
-			body:    bodyWith(`"sender":{"login":"dependabot[bot]"}`),
-			event:   "issues",
+			name: "failed filter matches nothing",
+			webhooks: []RouteWebhook{
+				{
+					Subject: "github.zon/octoba.release",
+					Filters: Filters{
+						Require: []Filter{{Path: "ref", Values: []string{"refs/heads/release"}}},
+					},
+				},
+			},
+			event: "push",
+			body:  body,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			snapshot := testSnapshot()
+			snapshot.Routes = []Route{{
+				URI:      "github.com/zon/octoba",
+				Webhooks: tt.webhooks,
+			}}
 			publisher := &fakeHandlerPublisher{}
-			handler := NewHandler(filterSnapshot(tt.filters), publisher, 0)
+			handler := NewHandler(snapshot, publisher, 0)
 
 			response := serve(handler, http.MethodPost, tt.body, tt.event)
 
 			if response.Code != http.StatusAccepted {
 				t.Errorf("status = %d, want %d", response.Code, http.StatusAccepted)
 			}
-			if publisher.publishes != tt.wantPublishes {
-				t.Fatalf("publish calls = %d, want %d", publisher.publishes, tt.wantPublishes)
+			if len(publisher.messages) != len(tt.want) {
+				t.Fatalf("published subjects = %#v, want %v", publisher.subjects(), tt.want)
 			}
-			if tt.wantSubject != "" {
-				if got := publisher.messages[0].Subject; got != tt.wantSubject {
-					t.Errorf("subject = %q, want %q", got, tt.wantSubject)
+			for index, subject := range tt.want {
+				message := publisher.messages[index]
+				if message.Subject != subject {
+					t.Errorf("message %d subject = %q, want %q", index, message.Subject, subject)
+				}
+				if string(message.Data) != tt.body {
+					t.Errorf("message %d data = %q, want raw body %q", index, message.Data, tt.body)
+				}
+				if got := message.Header.Get("X-GitHub-Event"); got != tt.event {
+					t.Errorf("message %d X-GitHub-Event = %q, want %q", index, got, tt.event)
+				}
+				if values := message.Header.Values("X-Other"); len(values) != 0 {
+					t.Errorf("message %d X-Other = %v, want it dropped", index, values)
 				}
 			}
 		})
 	}
 }
 
-func TestHandlerRejectsInvalidPublishSubject(t *testing.T) {
-	tests := []struct {
-		name  string
-		repo  *Repo
-		event string
-	}{
-		{
-			name:  "repo URI without path",
-			repo:  &Repo{URI: "github.com"},
-			event: "push",
+func TestHandlerPublishesToEveryMatchingWebhookSubject(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	snapshot := testSnapshot()
+	snapshot.Routes = []Route{{
+		URI: "github.com/zon/octoba",
+		Webhooks: []RouteWebhook{
+			{Subject: "github.zon/octoba.a", Events: []string{"push"}},
+			{Subject: "github.zon/octoba.b", Events: []string{"push"}},
+			{Subject: "github.zon/octoba.c", Events: []string{"issues"}},
 		},
-		{
-			name:  "event with dot",
-			repo:  &Repo{URI: "github.com/zon/octoba"},
-			event: "issues.opened",
-		},
-		{
-			name:  "event with wildcard",
-			repo:  &Repo{URI: "github.com/zon/octoba"},
-			event: "issues.*",
-		},
-		{
-			name:  "event with whitespace",
-			repo:  &Repo{URI: "github.com/zon/octoba"},
-			event: "issues opened",
-		},
+	}}
+	publisher := &fakeHandlerPublisher{}
+	handler := NewHandler(snapshot, publisher, 0)
+
+	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+	request.Header.Set("X-GitHub-Event", "push")
+	request.Header.Set("X-GitHub-Delivery", "delivery-1")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("User-Agent", "GitHub-Hookshot/test")
+	request.Header.Set("X-Other", "drop")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+
+	if response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			publisher := &fakeHandlerPublisher{}
-			handler := newTestHandler(publisher)
-
-			err := handler.publish(tt.repo, tt.event, []byte(`{}`), http.Header{})
-			if err == nil {
-				t.Fatal("publish() error = nil, want error")
+	if got := publisher.subjects(); !reflect.DeepEqual(got, []string{"github.zon/octoba.a", "github.zon/octoba.b"}) {
+		t.Fatalf("published subjects = %#v, want both matching subjects", got)
+	}
+	for _, message := range publisher.messages {
+		if string(message.Data) != body {
+			t.Errorf("data = %q, want raw body", message.Data)
+		}
+		for key, value := range map[string]string{
+			"X-GitHub-Event":    "push",
+			"X-GitHub-Delivery": "delivery-1",
+			"Content-Type":      "application/json",
+			"User-Agent":        "GitHub-Hookshot/test",
+		} {
+			if got := message.Header.Get(key); got != value {
+				t.Errorf("%s = %q, want %q", key, got, value)
 			}
-			if publisher.publishes != 0 {
-				t.Errorf("publish calls = %d, want none", publisher.publishes)
-			}
-		})
+		}
+		if values := message.Header.Values("X-Other"); len(values) != 0 {
+			t.Errorf("X-Other = %v, want it dropped", values)
+		}
 	}
 }
 
@@ -739,8 +769,16 @@ func TestHandlerCopiesAllowedHeadersAndDropsOthers(t *testing.T) {
 	}
 }
 
-func TestHandlerSetsMessageIDFromDelivery(t *testing.T) {
+func TestHandlerSetsMessageIDFromDeliveryAndSubject(t *testing.T) {
 	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	snapshot := testSnapshot()
+	snapshot.Routes = []Route{{
+		URI: "github.com/zon/octoba",
+		Webhooks: []RouteWebhook{
+			{Subject: "github.zon/octoba.a", Events: []string{"push"}},
+			{Subject: "github.zon/octoba.b", Events: []string{"push"}},
+		},
+	}}
 	request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
 	request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
 	request.Header.Set("X-GitHub-Event", "push")
@@ -748,18 +786,104 @@ func TestHandlerSetsMessageIDFromDelivery(t *testing.T) {
 
 	publisher := &fakeHandlerPublisher{}
 	response := httptest.NewRecorder()
-	newTestHandler(publisher).ServeHTTP(response, request)
+	NewHandler(snapshot, publisher, 0).ServeHTTP(response, request)
 
 	if response.Code != http.StatusAccepted {
 		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
 	}
-	if publisher.publishes != 1 {
-		t.Fatalf("publish calls = %d, want one", publisher.publishes)
+	if publisher.publishes != 2 {
+		t.Fatalf("publish calls = %d, want two", publisher.publishes)
 	}
 
-	message := publisher.messages[0]
-	if got := message.Header.Get(nats.MsgIdHdr); got != "delivery-1" {
-		t.Errorf("%s = %q, want %q", nats.MsgIdHdr, got, "delivery-1")
+	ids := make(map[string]string, len(publisher.messages))
+	for _, message := range publisher.messages {
+		id := message.Header.Get(nats.MsgIdHdr)
+		if id == "" {
+			t.Fatalf("subject %q has no %s", message.Subject, nats.MsgIdHdr)
+		}
+		if id == "delivery-1" {
+			t.Errorf("subject %q %s = %q, want it to include the target subject", message.Subject, nats.MsgIdHdr, id)
+		}
+		ids[message.Subject] = id
+	}
+	if ids["github.zon/octoba.a"] == ids["github.zon/octoba.b"] {
+		t.Errorf("message IDs are equal: %q", ids["github.zon/octoba.a"])
+	}
+	if got := webhookMessageID("delivery-1", "github.zon/octoba.a"); got != ids["github.zon/octoba.a"] {
+		t.Errorf("webhookMessageID() = %q, want %q", got, ids["github.zon/octoba.a"])
+	}
+	if got := webhookMessageID("delivery-2", "github.zon/octoba.a"); got == ids["github.zon/octoba.a"] {
+		t.Errorf("webhookMessageID() = %q, want it to depend on the delivery", got)
+	}
+	if got := webhookMessageID("delivery-1", "github.zon/octoba.b"); got == ids["github.zon/octoba.a"] {
+		t.Errorf("webhookMessageID() = %q, want it to depend on the subject", got)
+	}
+}
+
+func TestHandlerSuppressesRedeliveryToSameSubject(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	publisher := &fakeHandlerPublisher{}
+	handler := newTestHandler(publisher)
+
+	for range 2 {
+		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+		request.Header.Set("X-GitHub-Event", "push")
+		request.Header.Set("X-GitHub-Delivery", "delivery-1")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+		}
+	}
+
+	if len(publisher.messages) != 1 {
+		t.Fatalf("stored messages = %d, want 1 after a redelivery", len(publisher.messages))
+	}
+}
+
+func TestHandlerRetriesAfterPartialPublishFailure(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	snapshot := testSnapshot()
+	snapshot.Routes = []Route{{
+		URI: "github.com/zon/octoba",
+		Webhooks: []RouteWebhook{
+			{Subject: "github.zon/octoba.a", Events: []string{"push"}},
+			{Subject: "github.zon/octoba.b", Events: []string{"push"}},
+		},
+	}}
+	publisher := &fakeHandlerPublisher{
+		failSubjects: map[string]error{"github.zon/octoba.b": errors.New("publish failed")},
+	}
+	handler := NewHandler(snapshot, publisher, 0)
+
+	send := func() *httptest.ResponseRecorder {
+		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request.Header.Set("X-Hub-Signature-256", sign(testSecret, body))
+		request.Header.Set("X-GitHub-Event", "push")
+		request.Header.Set("X-GitHub-Delivery", "delivery-1")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+
+	if response := send(); response.Code != http.StatusServiceUnavailable {
+		t.Fatalf("first status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+	if got := publisher.subjects(); !reflect.DeepEqual(got, []string{"github.zon/octoba.a"}) {
+		t.Fatalf("stored subjects = %#v, want only the first subject", got)
+	}
+
+	delete(publisher.failSubjects, "github.zon/octoba.b")
+	publisher.attempts = nil
+	if response := send(); response.Code != http.StatusAccepted {
+		t.Fatalf("retry status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if got := publisher.attempts; !reflect.DeepEqual(got, []string{"github.zon/octoba.b"}) {
+		t.Fatalf("retry publish attempts = %#v, want only the second subject", got)
+	}
+	if got := publisher.subjects(); !reflect.DeepEqual(got, []string{"github.zon/octoba.a", "github.zon/octoba.b"}) {
+		t.Fatalf("stored subjects after retry = %#v, want each subject once", got)
 	}
 }
 
@@ -794,6 +918,31 @@ func TestHandlerReturnsServiceUnavailableWithoutAcknowledgement(t *testing.T) {
 
 	if response.Code != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+}
+
+func TestHandlerReturnsServiceUnavailableWhenAnyMessageIsNotStored(t *testing.T) {
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+	snapshot := testSnapshot()
+	snapshot.Routes = []Route{{
+		URI: "github.com/zon/octoba",
+		Webhooks: []RouteWebhook{
+			{Subject: "github.zon/octoba.a", Events: []string{"push"}},
+			{Subject: "github.zon/octoba.b", Events: []string{"push"}},
+		},
+	}}
+	publisher := &fakeHandlerPublisher{
+		failSubjects: map[string]error{"github.zon/octoba.b": errors.New("publish failed")},
+	}
+	handler := NewHandler(snapshot, publisher, 0)
+
+	response := serve(handler, http.MethodPost, body, "push")
+
+	if response.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", response.Code, http.StatusServiceUnavailable)
+	}
+	if got := publisher.attempts; !reflect.DeepEqual(got, []string{"github.zon/octoba.a", "github.zon/octoba.b"}) {
+		t.Errorf("publish attempts = %#v, want both subjects", got)
 	}
 }
 
@@ -871,11 +1020,11 @@ func TestHandlerReloadAcceptsNewSecret(t *testing.T) {
 repos:
   - uri: github.com/zon/octoba
     secret: octoba-webhooks
-    events: [push]
 `
 	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
 		t.Fatalf("write config: %v", err)
 	}
+	writeRoutesFile(t, dir, "github.com/zon/octoba", "github.zon/octoba.push")
 	writeRepoSecret(t, secretsDir, "octoba-webhooks", "old-secret")
 
 	snapshot, err := LoadSnapshot(configPath, secretsDir)
@@ -917,6 +1066,63 @@ repos:
 	}
 }
 
+func TestHandlerReloadAcceptsNewRoutes(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, ConfigFilename)
+	secretsDir := filepath.Join(dir, "repos")
+
+	config := `tls:
+  secret: octoba-webhooks-tls
+repos:
+  - uri: github.com/zon/octoba
+    secret: octoba-webhooks
+`
+	if err := os.WriteFile(configPath, []byte(config), 0o600); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+	writeRoutesFile(t, dir, "github.com/zon/octoba", "github.zon/octoba.old")
+	writeRepoSecret(t, secretsDir, "octoba-webhooks", testSecret)
+
+	snapshot, err := LoadSnapshot(configPath, secretsDir)
+	if err != nil {
+		t.Fatalf("LoadSnapshot() error = %v", err)
+	}
+	publisher := &fakeHandlerPublisher{}
+	handler := NewHandler(snapshot, publisher, 0)
+	body := `{"repository":{"html_url":"https://github.com/zon/octoba"}}`
+
+	if response := serve(handler, http.MethodPost, body, "push"); response.Code != http.StatusAccepted {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if got := publisher.messages[0].Subject; got != "github.zon/octoba.old" {
+		t.Fatalf("subject = %q, want old route", got)
+	}
+
+	writeRoutesFile(t, dir, "github.com/zon/octoba", "github.zon/octoba.new")
+	if err := handler.Reload(configPath, secretsDir); err != nil {
+		t.Fatalf("Reload() error = %v", err)
+	}
+
+	if response := serve(handler, http.MethodPost, body, "push"); response.Code != http.StatusAccepted {
+		t.Errorf("status after reload = %d, want %d", response.Code, http.StatusAccepted)
+	}
+	if got := publisher.messages[1].Subject; got != "github.zon/octoba.new" {
+		t.Errorf("subject after reload = %q, want new route", got)
+	}
+}
+
+func writeRoutesFile(t *testing.T, dir, uri, subject string) {
+	t.Helper()
+
+	routes := "routes:\n" +
+		"  - uri: " + uri + "\n" +
+		"    webhooks:\n" +
+		"      - subject: " + subject + "\n"
+	if err := os.WriteFile(filepath.Join(dir, RoutesConfigMapKey), []byte(routes), 0o600); err != nil {
+		t.Fatalf("write routes: %v", err)
+	}
+}
+
 func writeRepoSecret(t *testing.T, dir, name, value string) {
 	t.Helper()
 
@@ -937,31 +1143,37 @@ func testSnapshot() *Snapshot {
 	return &Snapshot{
 		Config: &Config{
 			Repos: []Repo{
-				{URI: "github.com/zon/octoba", Events: []string{"push"}, Secret: "octoba"},
-				{URI: "github.com/zon/v1.0", Events: []string{"push"}, Secret: "octoba"},
+				{URI: "github.com/zon/octoba", Secret: "octoba"},
+				{URI: "github.com/zon/v1.0", Secret: "octoba"},
 				{URI: "gitlab.com/group/subgroup/project", Secret: "gitlab"},
+			},
+		},
+		Routes: []Route{
+			{
+				URI: "github.com/zon/octoba",
+				Webhooks: []RouteWebhook{
+					{Subject: "github.zon/octoba.push", Events: []string{"push"}},
+					{Subject: "github.zon/octoba.issues", Events: []string{"issues"}},
+				},
+			},
+			{
+				URI: "github.com/zon/v1.0",
+				Webhooks: []RouteWebhook{
+					{Subject: "github.zon/v1%2E0.push", Events: []string{"push"}},
+				},
+			},
+			{
+				URI: "gitlab.com/group/subgroup/project",
+				Webhooks: []RouteWebhook{
+					{Subject: "github.group/subgroup/project.push", Events: []string{"push"}},
+					{Subject: "github.group/subgroup/project.issues", Events: []string{"issues"}},
+				},
 			},
 		},
 		Secrets: map[string]string{
 			"octoba": testSecret,
 			"gitlab": testSecret,
 		},
-	}
-}
-
-func filterSnapshot(filters Filters) *Snapshot {
-	return &Snapshot{
-		Config: &Config{
-			Repos: []Repo{
-				{
-					URI:     "github.com/zon/octoba",
-					Events:  []string{"push", "issues"},
-					Filters: filters,
-					Secret:  "octoba",
-				},
-			},
-		},
-		Secrets: map[string]string{"octoba": testSecret},
 	}
 }
 
@@ -1015,11 +1227,25 @@ func (failingBodyReader) Read([]byte) (int, error) {
 }
 
 type fakeHandlerPublisher struct {
-	mu        sync.Mutex
-	err       error
-	skipAck   bool
-	publishes int
-	messages  []*nats.Msg
+	mu           sync.Mutex
+	err          error
+	skipAck      bool
+	failSubjects map[string]error
+	attempts     []string
+	publishes    int
+	messages     []*nats.Msg
+	messageIDs   map[string]struct{}
+}
+
+func (p *fakeHandlerPublisher) subjects() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	subjects := make([]string, 0, len(p.messages))
+	for _, message := range p.messages {
+		subjects = append(subjects, message.Subject)
+	}
+	return subjects
 }
 
 func (p *fakeHandlerPublisher) PublishMsg(message *nats.Msg, options ...nats.PubOpt) (*nats.PubAck, error) {
@@ -1027,11 +1253,25 @@ func (p *fakeHandlerPublisher) PublishMsg(message *nats.Msg, options ...nats.Pub
 	defer p.mu.Unlock()
 
 	p.publishes++
+	p.attempts = append(p.attempts, message.Subject)
 	if p.err != nil {
 		return nil, p.err
 	}
+	if err := p.failSubjects[message.Subject]; err != nil {
+		return nil, err
+	}
 	if p.skipAck {
 		return nil, nil
+	}
+	id := message.Header.Get(nats.MsgIdHdr)
+	if id != "" {
+		if p.messageIDs == nil {
+			p.messageIDs = make(map[string]struct{})
+		}
+		if _, duplicate := p.messageIDs[id]; duplicate {
+			return &nats.PubAck{Duplicate: true}, nil
+		}
+		p.messageIDs[id] = struct{}{}
 	}
 	p.messages = append(p.messages, message)
 	return &nats.PubAck{Stream: "octoba", Sequence: uint64(len(p.messages))}, nil

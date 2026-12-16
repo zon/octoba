@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/nats-io/nats.go"
@@ -24,6 +25,7 @@ type MessagePublisher interface {
 // Snapshot is the gateway configuration used to handle one request.
 type Snapshot struct {
 	Config  *Config
+	Routes  []Route
 	Secrets map[string]string
 }
 
@@ -36,6 +38,8 @@ type Handler struct {
 	publisher    MessagePublisher
 	payloadLimit int64
 	ready        func() bool
+	mu           sync.Mutex
+	pending      map[string]map[string]struct{}
 }
 
 // NewHandler returns a handler that serves the snapshot. A ready function
@@ -104,13 +108,20 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	event := strings.ToLower(request.Header.Get("X-GitHub-Event"))
-	if event == "" || validateEvent(event) != nil || !matchesEvent(repo.Events, event) {
+	route := findRoute(snapshot.Routes, repo.URI)
+	if route == nil {
 		response.WriteHeader(http.StatusAccepted)
 		return
 	}
 
-	if !matchesFilters(repo.Filters, body) {
+	event := strings.ToLower(request.Header.Get("X-GitHub-Event"))
+	if event == "" || validateEvent(event) != nil {
+		response.WriteHeader(http.StatusAccepted)
+		return
+	}
+
+	subjects := matchingSubjects(route.Webhooks, event, body)
+	if len(subjects) == 0 {
 		response.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -120,11 +131,36 @@ func (h *Handler) ServeHTTP(response http.ResponseWriter, request *http.Request)
 		return
 	}
 
-	if err := h.publish(repo, event, body, request.Header); err != nil {
+	if err := h.publish(subjects, body, request.Header); err != nil {
 		response.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	response.WriteHeader(http.StatusAccepted)
+}
+
+func findRoute(routes []Route, uri string) *Route {
+	for index := range routes {
+		normalized, err := normalizeURI(routes[index].URI)
+		if err != nil || normalized != uri {
+			continue
+		}
+		return &routes[index]
+	}
+	return nil
+}
+
+func matchingSubjects(webhooks []RouteWebhook, event string, body []byte) []string {
+	var subjects []string
+	for _, webhook := range webhooks {
+		if !matchesEvent(webhook.Events, event) {
+			continue
+		}
+		if !matchesFilters(webhook.Filters, body) {
+			continue
+		}
+		subjects = append(subjects, webhook.Subject)
+	}
+	return subjects
 }
 
 func matchesEvent(events []string, event string) bool {
@@ -215,37 +251,82 @@ func (h *Handler) logf(format string, values ...any) {
 	logger.Printf(format, values...)
 }
 
-func (h *Handler) publish(repo *Repo, event string, body []byte, requestHeader http.Header) error {
+func (h *Handler) publish(subjects []string, body []byte, requestHeader http.Header) error {
 	if h.publisher == nil {
 		return errors.New("publish webhook: publisher is nil")
 	}
-	if err := validateEvent(event); err != nil {
-		return fmt.Errorf("publish webhook: %w", err)
-	}
-
-	_, path, found := strings.Cut(repo.URI, "/")
-	if !found || path == "" {
-		return errors.New("publish webhook: repo URI has no path")
-	}
 
 	headers := forwardHeaders(requestHeader)
-	if delivery := requestHeader.Get("X-GitHub-Delivery"); delivery != "" {
-		headers.Set(nats.MsgIdHdr, delivery)
+	delivery := requestHeader.Get("X-GitHub-Delivery")
+	stored := h.pendingFor(delivery)
+	var failures []error
+	for _, subject := range subjects {
+		messageHeaders := cloneHeader(headers)
+		messageID := ""
+		if delivery != "" {
+			messageID = webhookMessageID(delivery, subject)
+			if _, ok := stored[messageID]; ok {
+				continue
+			}
+			messageHeaders.Set(nats.MsgIdHdr, messageID)
+		}
+		message := &nats.Msg{
+			Subject: subject,
+			Header:  messageHeaders,
+			Data:    body,
+		}
+		ack, err := h.publisher.PublishMsg(message)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("publish webhook to %q: %w", subject, err))
+			continue
+		}
+		if ack == nil {
+			failures = append(failures, fmt.Errorf("publish webhook to %q: no acknowledgement", subject))
+			continue
+		}
+		if delivery != "" {
+			stored[messageID] = struct{}{}
+		}
 	}
+	h.recordPending(delivery, stored, len(failures) == 0)
+	return errors.Join(failures...)
+}
 
-	message := &nats.Msg{
-		Subject: "github." + repoSubjectPath(repo.URI) + "." + event,
-		Header:  headers,
-		Data:    body,
+func (h *Handler) pendingFor(delivery string) map[string]struct{} {
+	if delivery == "" {
+		return nil
 	}
-	ack, err := h.publisher.PublishMsg(message)
-	if err != nil {
-		return err
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	stored := make(map[string]struct{}, len(h.pending[delivery]))
+	for messageID := range h.pending[delivery] {
+		stored[messageID] = struct{}{}
 	}
-	if ack == nil {
-		return errors.New("publish webhook: no acknowledgement")
+	return stored
+}
+
+func (h *Handler) recordPending(delivery string, stored map[string]struct{}, complete bool) {
+	if delivery == "" {
+		return
 	}
-	return nil
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if complete {
+		delete(h.pending, delivery)
+		return
+	}
+	if h.pending == nil {
+		h.pending = make(map[string]map[string]struct{})
+	}
+	h.pending[delivery] = stored
+}
+
+const webhookMessageKind = "webhook"
+
+func webhookMessageID(delivery, subject string) string {
+	value := strings.Join([]string{webhookMessageKind, delivery, subject}, "\x00")
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }
 
 var forwardedHeaders = []string{
@@ -265,6 +346,14 @@ func forwardHeaders(source http.Header) nats.Header {
 		if len(values) == 0 {
 			continue
 		}
+		headers[key] = append([]string(nil), values...)
+	}
+	return headers
+}
+
+func cloneHeader(source nats.Header) nats.Header {
+	headers := make(nats.Header, len(source))
+	for key, values := range source {
 		headers[key] = append([]string(nil), values...)
 	}
 	return headers
