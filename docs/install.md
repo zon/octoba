@@ -125,9 +125,11 @@ The command uses the Git origin as the repository. Pass `--repo` to override it.
 
 ### 7. Enable webhooks when the cluster receives GitHub webhooks
 
-Create one Secret per repository. For TLS, use cert-manager when the cluster has it, or create the TLS Secret yourself.
+Create one repo Secret per repository in the Octoba namespace with the GitHub webhook secret under the `secret` key. See [Webhooks Config](design/webhooks-config.md#repos).
 
-With cert-manager, set `webhooks.enabled: true` and add the gateway config:
+For TLS, use cert-manager when the cluster has it, or create the TLS Secret yourself.
+
+With cert-manager, set `webhooks.enabled: true` and add the gateway config to `values.yaml`:
 
 ```yaml
 certManager:
@@ -143,7 +145,6 @@ webhooks:
       - webhooks.example.com
   repos:
     - uri: github.com/zon/octoba
-      events: [push]
       secret: octoba-webhooks
 ```
 
@@ -158,6 +159,14 @@ helm upgrade octoba oci://ghcr.io/zon/charts/octoba \
   --values values.yaml
 ```
 
-The controller watches the `webhooks` ConfigMap and adds the subjects. You do not run a command. Wait for the controller to reconcile after the chart upgrade.
+Add a `webhooks` entry to the repository config:
 
-See [Webhooks Config](design/webhooks-config.md), [Webhook TLS](design/webhooks.md#tls), [Webhooks](design/webhooks.md#subjects), and [Helm](design/helm.md#webhooks).
+```yaml
+webhooks:
+  github.zon/octoba.push:
+    events: [push]
+```
+
+Run `octoba apply` in the repository. The controller adds the webhook subject to the stream and writes the route to the `webhook-routes` ConfigMap. The gateway reloads the route. Run `octoba apply` again after you change a webhook.
+
+See [Config Webhooks](design/config.md#webhooks), [Webhooks Config](design/webhooks-config.md), [Webhook TLS](design/webhooks.md#tls), [Webhooks](design/webhooks.md#routing), and [Helm](design/helm.md#webhooks).

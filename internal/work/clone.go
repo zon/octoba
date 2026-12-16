@@ -67,7 +67,7 @@ func (GitCloner) Clone(ctx context.Context, clone Clone) error {
 
 	output, err := command.CombinedOutput()
 	if err != nil {
-		message := redactToken(strings.TrimSpace(string(output)), clone.Token)
+		message := redactToken(strings.TrimSpace(string(output)), strings.TrimSpace(clone.Token))
 		if message == "" {
 			return fmt.Errorf("clone %q into %q: %w", clone.URL, clone.Directory, err)
 		}

@@ -9,7 +9,7 @@ Test each behavior at the lowest layer that can prove it. Most tests should run 
 | Unit | Config, naming, subject matching, start position, outputs, dead letters | Nothing | `just test-unit` | Every change |
 | Seam | Controller state machine, `work`, webhooks, `validate` | Fakes | `just test-seam` | Every change |
 | Integration | Kubernetes and NATS behavior | API server, NATS server | `just test-integration` | Pull requests |
-| End to end | Deployed components | kind, Argo Workflows | `just test-e2e` | Dev, main, and nightly |
+| End to end | Deployed components | kind, Argo Workflows | `just test-e2e` | Dev and main |
 
 Each command runs its layer and the layers below it. `just test` runs the fast layers. `just test-all` runs every layer.
 
@@ -55,7 +55,7 @@ Test the authoring config conversion to `OctobaConfig`. Cover every shorthand, d
 
 Test [`octoba work`](design/work.md) with a temporary directory and a fake runner. Cover exit codes 0, 1, and 3, a missing output with and without a default, an empty output, invalid JSON, a payload that is too large, and the message ID.
 
-Test the [webhook gateway](design/webhooks.md) with `httptest`. Cover each response code, URI normalization, event filtering, header copying, and HMAC verification.
+Test the [webhook gateway](design/webhooks.md) with `httptest`. Cover each response code, URI normalization, route selection and reloads, independent event and filter evaluation, multi-subject publishing, header copying, HMAC verification, message IDs, and store failures.
 
 Test [`octoba validate`](design/commands.md#octoba-validate-subject-file) with files, standard input, a payload limit, and each exit code.
 
@@ -73,11 +73,12 @@ Add one path test that applies a fixture, dispatches a message, runs work, and c
 
 Run a small smoke suite on kind with Argo Workflows and Helm installed:
 
-* Install the Helm chart with `webhooks.enabled` and a webhook TLS Secret
-* `octoba apply` with a repository fixture, and wait for `Ready`
+* Install the Helm chart with `webhooks.enabled`, a webhook TLS Secret, and a repo Secret
+* `octoba apply` with a repository fixture that has a webhook, and wait for `Ready`
+* Check that the controller adds the webhook subject and route
 * Publish a message and check for the Workflow and its output
-* Send a signed webhook
-* `octoba delete`
+* Send a signed webhook through the gateway
+* `octoba delete` and check that the route is removed while the subject stays
 * Replay a message
 
 Keep this suite to the few cases that prove the Deployments, RBAC, Secrets, and Argo wiring work. The files live in `e2e/` with `//go:build e2e`.
@@ -97,7 +98,7 @@ go vet ./...
 staticcheck ./...
 ```
 
-Run `just test-e2e` and longer fuzz targets on main, dev, and nightly. Use short fuzz runs on pull requests.
+Run `just test-e2e` and longer fuzz targets on main and dev. Use short fuzz runs on pull requests.
 
 Treat coverage as a signal for the controller and apply conversion. Do not set a global coverage target.
 

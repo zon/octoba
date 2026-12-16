@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 )
@@ -16,6 +17,23 @@ import (
 const portForwardTimeout = 30 * time.Second
 
 var portForwardLine = regexp.MustCompile(`^Forwarding from 127\.0\.0\.1:([0-9]+) -> `)
+
+type syncBuffer struct {
+	mu     sync.Mutex
+	buffer bytes.Buffer
+}
+
+func (b *syncBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.Write(data)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buffer.String()
+}
 
 func portForwardArgs(c cluster, namespace, service string, port int32) []string {
 	args := []string{
@@ -50,7 +68,7 @@ func startServicePortForward(t *testing.T, ctx context.Context, namespace, servi
 		cancel()
 		t.Fatalf("start port-forward for Service %q: %v", service, err)
 	}
-	var stderr bytes.Buffer
+	var stderr syncBuffer
 	command.Stderr = &stderr
 	if err := command.Start(); err != nil {
 		cancel()

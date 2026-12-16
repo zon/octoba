@@ -13,6 +13,81 @@ app.kubernetes.io/name: octoba
 app.kubernetes.io/component: common
 {{- end -}}
 
+{{/*
+octoba.workflowProperties is the shared OpenAPI schema for trigger and schedule
+workflow items. Each list adds its own fields.
+*/}}
+{{- define "octoba.workflowProperties" -}}
+prompt:
+  type: string
+command:
+  type: array
+  items:
+    type: string
+args:
+  type: array
+  items:
+    type: string
+image:
+  type: object
+  required:
+    - repository
+  properties:
+    repository:
+      type: string
+    tag:
+      type: string
+model:
+  type: string
+deadLetter:
+  type: object
+  nullable: true
+  required:
+    - subject
+  properties:
+    subject:
+      type: string
+    attempts:
+      type: integer
+      minimum: 1
+ttl:
+  type: string
+mutex:
+  type: string
+out:
+  type: array
+  items:
+    type: object
+    required:
+      - subject
+    properties:
+      subject:
+        type: string
+      env:
+        type: string
+      file:
+        type: string
+      default:
+        type: string
+      schema:
+        type: string
+      fanout:
+        type: boolean
+secrets:
+  type: array
+  items:
+    type: object
+    required:
+      - name
+    properties:
+      name:
+        type: string
+      destFile:
+        type: string
+      destDir:
+        type: string
+{{- end -}}
+
 {{- define "octoba.controllerLabels" -}}
 app.kubernetes.io/managed-by: Helm
 app.kubernetes.io/name: controller
@@ -145,72 +220,6 @@ that emits no resource so helm fails before installing anything.
 {{- fail (printf "webhooks.repos[%d].uri: duplicate repository %q" $index $normalized) -}}
 {{- end -}}
 {{- $uris = append $uris $normalized -}}
-{{- with $repo.events -}}
-{{- if not (kindIs "slice" .) -}}
-{{- fail (printf "webhooks.repos[%d].events: expected a list" $index) -}}
-{{- end -}}
-{{- range $event := . -}}
-{{- $name := $event | toString | lower -}}
-{{- if or (eq $name "") (contains "." $name) (contains "*" $name) (contains ">" $name) (regexMatch "[[:space:]]" $name) -}}
-{{- fail (printf "webhooks.repos[%d].events: invalid event %q" $index $event) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- if hasKey $repo "filters" -}}
-{{- $filters := index $repo "filters" -}}
-{{- if and (not (kindIs "invalid" $filters)) (not (kindIs "map" $filters)) -}}
-{{- fail (printf "webhooks.repos[%d].filters: expected an object" $index) -}}
-{{- end -}}
-{{- if kindIs "map" $filters -}}
-{{- range $listName := list "require" "reject" -}}
-{{- if hasKey $filters $listName -}}
-{{- $entries := index $filters $listName -}}
-{{- if and (not (kindIs "invalid" $entries)) (not (kindIs "slice" $entries)) -}}
-{{- fail (printf "webhooks.repos[%d].filters.%s: expected a list" $index $listName) -}}
-{{- end -}}
-{{- if kindIs "slice" $entries -}}
-{{- range $entryIndex, $entry := $entries -}}
-{{- $field := printf "webhooks.repos[%d].filters.%s[%d]" $index $listName $entryIndex -}}
-{{- if not (kindIs "map" $entry) -}}
-{{- fail (printf "%s: expected an object" $field) -}}
-{{- end -}}
-{{- $rawPath := $entry.path -}}
-{{- if and (not (kindIs "invalid" $rawPath)) (not (kindIs "string" $rawPath)) -}}
-{{- fail (printf "%s.path: expected a string" $field) -}}
-{{- end -}}
-{{- $path := $rawPath | default "" | toString -}}
-{{- if eq $path "" -}}
-{{- fail (printf "%s.path: required" $field) -}}
-{{- end -}}
-{{- range $segment := splitList "." $path -}}
-{{- if eq $segment "" -}}
-{{- fail (printf "%s.path: path %q has an empty segment" $field $path) -}}
-{{- end -}}
-{{- end -}}
-{{- $values := $entry.values -}}
-{{- if and (not (kindIs "invalid" $values)) (not (kindIs "slice" $values)) -}}
-{{- fail (printf "%s.values: expected a list" $field) -}}
-{{- end -}}
-{{- if kindIs "invalid" $values -}}
-{{- fail (printf "%s.values: required" $field) -}}
-{{- end -}}
-{{- if eq (len $values) 0 -}}
-{{- fail (printf "%s.values: required" $field) -}}
-{{- end -}}
-{{- range $valueIndex, $value := $values -}}
-{{- if not (kindIs "string" $value) -}}
-{{- fail (printf "%s.values[%d]: expected a string" $field $valueIndex) -}}
-{{- end -}}
-{{- if eq $value "" -}}
-{{- fail (printf "%s.values[%d]: value is empty" $field $valueIndex) -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
-{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

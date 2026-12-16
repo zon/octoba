@@ -446,9 +446,9 @@ The work ConfigMap SHALL hold the workflow's dead letter and attempt limit. A wo
 
 In trigger mode, after a work failure that follows a successful fetch and input validation, `octoba work` SHALL publish the work dead letter only on the last attempt. Every attempt SHALL exit with code 1 so Argo retries the earlier attempts. A dead-letter publish failure SHALL fail the step.
 
-In trigger mode, the dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body.
+In trigger mode, the dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body. An input failure SHALL use phase `input`.
 
-In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase. A retry within the duplicate window MUST NOT publish a second dead letter.
+In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase. An input failure and a work failure for the same source message SHALL have different `Nats-Msg-Id` values. A retry within the duplicate window MUST NOT publish a second dead letter.
 
 In trigger mode, `octoba work` SHALL publish a header-only dead letter when it cannot fetch the source message, the epoch differs, the source body is not JSON, the source body fails the input schema, or the envelope does not fit the payload limit. The header-only failure SHALL set `Octoba-Body-Missing: true`.
 
@@ -493,7 +493,17 @@ In schedule mode, the dead letter SHALL omit the source message and carry the sc
 - WHEN `octoba work` publishes the dead letter
 - THEN the dead letter has no body
 - AND it sets `Octoba-Body-Missing: true`
+- AND its phase is `input`
 - AND it exits with code 3
+
+#### Scenario: Input and work failures have separate dead letters
+
+- GIVEN a source message that first fails input validation
+- AND the same source message later fails the command within the duplicate window
+- WHEN `octoba work` publishes each dead letter
+- THEN the stream holds both dead letters
+- AND the input dead letter has phase `input`
+- AND the work dead letter has phase `work`
 
 #### Scenario: Oversized envelope is header-only
 

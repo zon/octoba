@@ -22,6 +22,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
+	"github.com/zon/octoba/internal/webhooks"
 	"github.com/zon/octoba/internal/work"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -79,6 +80,7 @@ func TestWebhookWorkflowOnKind(t *testing.T) {
 	tlsDir := filepath.Join(dir, "tls")
 	secretDir := filepath.Join(dir, "repos")
 	writeWebhookWorkConfig(t, configDir)
+	writeWebhookWorkRoutes(t, configDir)
 	writeWebhookWorkCredential(t, credentialDir)
 	writeWebhookWorkTLS(t, tlsDir)
 	writeWebhookWorkRepoSecret(t, secretDir)
@@ -121,8 +123,8 @@ func TestWebhookWorkflowOnKind(t *testing.T) {
 			t.Errorf("stored header %s = %q, want %q", name, got, want)
 		}
 	}
-	if got := stored.Header.Get(nats.MsgIdHdr); got != webhookWorkE2EDelivery {
-		t.Errorf("%s = %q, want %q", nats.MsgIdHdr, got, webhookWorkE2EDelivery)
+	if got := stored.Header.Get(nats.MsgIdHdr); got == "" {
+		t.Errorf("%s is empty, want an id from the delivery and subject", nats.MsgIdHdr)
 	}
 
 	before := streamMessageCount(t, jetstream, stream)
@@ -149,6 +151,9 @@ octobaNamespace: %s
 image:
   repository: %s
   tag: %q
+webhooks:
+  %s:
+    events: [push]
 triggers:
   %s:
     name: %s
@@ -160,7 +165,7 @@ triggers:
     out:
       - subject: %s
         file: %q
-`, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag, webhookWorkE2ESubject, webhookWorkE2EName, webhookWorkE2EOutput, outputFile)
+`, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag, webhookWorkE2ESubject, webhookWorkE2ESubject, webhookWorkE2EName, webhookWorkE2EOutput, outputFile)
 
 	dir := filepath.Join(root, ".octoba")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -179,6 +184,27 @@ func writeWebhookWorkConfig(t *testing.T, dir string) {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "webhooks.yaml"), []byte(webhooksConfigData()), 0o600); err != nil {
 		t.Fatalf("write webhooks config: %v", err)
+	}
+}
+
+func writeWebhookWorkRoutes(t *testing.T, dir string) {
+	t.Helper()
+
+	data, err := webhooks.MarshalRoutes([]webhooks.Route{{
+		URI: webhooksE2ERepo,
+		Webhooks: []webhooks.RouteWebhook{{
+			Subject: webhookWorkE2ESubject,
+			Events:  []string{"push"},
+		}},
+	}})
+	if err != nil {
+		t.Fatalf("encode webhook routes: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("create routes config directory: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, webhooks.RoutesFilename), data, 0o600); err != nil {
+		t.Fatalf("write webhook routes: %v", err)
 	}
 }
 

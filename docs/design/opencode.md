@@ -8,13 +8,13 @@ A work image that runs `opencode` includes it on `PATH`. See [Work Image](releas
 
 ## Model
 
-A config file may set a root model. A workflow may set its own model:
+A repository config may set a root model. A workflow may set its own model:
 
 ```yaml
 model: anthropic/claude-sonnet-5-5
 ```
 
-The provider is the part before the first `/`. A workflow's effective model is its own model when set, otherwise the root model.
+The provider is the part before the first `/`. A workflow's effective model is its own model when the workflow sets it, otherwise the root model.
 
 The effective model does two things:
 
@@ -38,19 +38,17 @@ A credential never goes in the repository or the `OctobaConfig`. The cloned repo
 
 ## Secret
 
-[`octoba apply`](commands.md#octoba-apply) writes the provider keys as JSON and stores them under the `opencode.json` key in an `Opaque` Secret. The Secret name is `<repository identifier>-opencode`, truncated to 63 characters like other generated names.
+[`octoba apply`](commands.md#octoba-apply) writes the provider keys as JSON and stores them under the `opencode.json` key in an `Opaque` Secret. The Secret name is `<repository identifier>-opencode`. Octoba truncates it to 63 characters like other generated names.
 
 `octoba apply` writes the Secret when any workflow has an effective model. It carries the standard labels, `app.kubernetes.io/component: opencode`, and the repository annotation. It sets `spec.openCodeSecret` to the Secret name.
 
 The controller rechecks the Secret exists and adopts it with an ownerReference. It mounts the Secret in the WorkflowTemplates. [`octoba delete`](commands.md#octoba-delete) removes the Secret.
 
-Octoba stores the keys only in the Secret.
-
 ## Mount
 
 The WorkflowTemplate mounts the Secret key `opencode.json` at `/etc/opencode/opencode.json` read-only. OpenCode reads it as its system config. The mount replaces the file only, so other files under `/etc/opencode` stay.
 
-The controller mounts the Secret only when `spec.openCodeSecret` is set.
+The controller mounts the Secret only when `spec.openCodeSecret` names a Secret.
 
 ## Prompt
 
@@ -68,8 +66,8 @@ The prompt is one argument and may use input mapping.
 
 * A model value lacks a `/` or has an empty provider or model.
 * A workflow sets neither or both of `prompt` and `command`.
-* `prompt` is empty or `args` is also set.
+* `prompt` is empty or the workflow also sets `args`.
 * A provider from an effective model has no key from either source.
-* The rendered Secret exceeds the Kubernetes Secret size limit.
+* The rendered Secret is larger than the Kubernetes Secret size limit.
 
 The [controller](controller.md) reports a missing or invalid OpenCode Secret as `Ready=False` with `MissingSecret`.

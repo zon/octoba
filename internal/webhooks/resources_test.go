@@ -17,13 +17,10 @@ tls:
 repos:
   - uri: https://github.com/zon/octoba.git
     secret: octoba-webhooks
-    events: [Push]
   - uri: https://gitlab.com/zon/other
     secret: octoba-webhooks
-    events: [issues]
   - uri: https://gitlab.com/zon/third
     secret: third-hook
-    events: [push]
 `
 	config, err := Load(writeConfig(t, original))
 	if err != nil {
@@ -78,6 +75,18 @@ repos:
 	assertGatewayLabels(t, deployment.Spec.Template.Labels, true)
 
 	podSpec := deployment.Spec.Template.Spec
+	if podSpec.SecurityContext == nil {
+		t.Fatal("pod security context = nil, want a security context")
+	}
+	if podSpec.SecurityContext.RunAsNonRoot == nil || !*podSpec.SecurityContext.RunAsNonRoot {
+		t.Errorf("pod runAsNonRoot = %v, want true", podSpec.SecurityContext.RunAsNonRoot)
+	}
+	if podSpec.SecurityContext.FSGroup == nil || *podSpec.SecurityContext.FSGroup != 65532 {
+		t.Errorf("pod fsGroup = %v, want 65532", podSpec.SecurityContext.FSGroup)
+	}
+	if podSpec.SecurityContext.SeccompProfile == nil || podSpec.SecurityContext.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Errorf("pod seccomp profile = %+v, want RuntimeDefault", podSpec.SecurityContext.SeccompProfile)
+	}
 	if len(podSpec.Containers) != 1 {
 		t.Fatalf("got %d containers, want 1", len(podSpec.Containers))
 	}
@@ -90,6 +99,18 @@ repos:
 	}
 	if len(container.Command) != 2 || container.Command[0] != "octoba" || container.Command[1] != "gateway" {
 		t.Errorf("container command = %v, want [octoba gateway]", container.Command)
+	}
+	if container.SecurityContext == nil {
+		t.Fatal("container security context = nil, want a security context")
+	}
+	if container.SecurityContext.AllowPrivilegeEscalation == nil || *container.SecurityContext.AllowPrivilegeEscalation {
+		t.Errorf("container allowPrivilegeEscalation = %v, want false", container.SecurityContext.AllowPrivilegeEscalation)
+	}
+	if container.SecurityContext.ReadOnlyRootFilesystem == nil || !*container.SecurityContext.ReadOnlyRootFilesystem {
+		t.Errorf("container readOnlyRootFilesystem = %v, want true", container.SecurityContext.ReadOnlyRootFilesystem)
+	}
+	if capabilities := container.SecurityContext.Capabilities; capabilities == nil || len(capabilities.Drop) != 1 || capabilities.Drop[0] != "ALL" {
+		t.Errorf("container capabilities = %+v, want drop ALL", capabilities)
 	}
 	if len(container.Ports) != 1 || container.Ports[0].ContainerPort != 8443 {
 		t.Errorf("container ports = %v, want container port 8443", container.Ports)
@@ -126,22 +147,39 @@ repos:
 
 	volumes := volumesByName(podSpec.Volumes)
 	configVolume, ok := volumes["config"]
-	if !ok || configVolume.ConfigMap == nil || configVolume.ConfigMap.Name != ConfigMapName {
-		t.Errorf("config volume = %+v, want ConfigMap %q", configVolume, ConfigMapName)
+	if !ok || configVolume.Projected == nil || len(configVolume.Projected.Sources) != 2 {
+		t.Errorf("config volume = %+v, want a projected volume with two ConfigMap sources", configVolume)
+	} else {
+		webhooksSource := configVolume.Projected.Sources[0].ConfigMap
+		if webhooksSource == nil || webhooksSource.Name != ConfigMapName {
+			t.Errorf("config projection source = %+v, want ConfigMap %q", webhooksSource, ConfigMapName)
+		}
+		routesSource := configVolume.Projected.Sources[1].ConfigMap
+		if routesSource == nil || routesSource.Name != RoutesConfigMapName {
+			t.Errorf("routes projection source = %+v, want ConfigMap %q", routesSource, RoutesConfigMapName)
+		} else if routesSource.Optional == nil || !*routesSource.Optional {
+			t.Errorf("routes projection source optional = %v, want true", routesSource.Optional)
+		}
 	}
 	natsVolume, ok := volumes["nats"]
 	if !ok || natsVolume.Secret == nil || natsVolume.Secret.SecretName != nats.Secret {
 		t.Errorf("NATS volume = %+v, want Secret %q", natsVolume, nats.Secret)
+	} else {
+		assertSecretDefaultMode(t, natsVolume.Secret)
 	}
 	tlsVolume, ok := volumes["tls"]
 	if !ok || tlsVolume.Secret == nil || tlsVolume.Secret.SecretName != config.TLS.Secret {
 		t.Errorf("TLS volume = %+v, want Secret %q", tlsVolume, config.TLS.Secret)
+	} else {
+		assertSecretDefaultMode(t, tlsVolume.Secret)
 	}
-
 	mounts := mountsByPath(container.VolumeMounts)
 	assertMount(t, mounts, "/etc/octoba", "config")
 	assertMount(t, mounts, "/etc/octoba/nats", "nats")
 	assertMount(t, mounts, "/etc/octoba/tls", "tls")
+	if _, ok := mounts[RoutesMountPath]; ok {
+		t.Errorf("routes are mounted separately at %q, want them projected into %q", RoutesMountPath, ConfigMountPath)
+	}
 	assertRepoMount(t, mounts, volumes, "/etc/octoba/repos/octoba-webhooks", "octoba-webhooks")
 	assertRepoMount(t, mounts, volumes, "/etc/octoba/repos/third-hook", "third-hook")
 
@@ -182,20 +220,37 @@ func TestRenderResourcesRejectsMissingInputs(t *testing.T) {
 		TLS:   TLS{Secret: "tls"},
 		Repos: []Repo{{URI: "github.com/zon/octoba", Secret: "hook"}},
 	}
+	nats := NATSConfig{Secret: "nats"}
 
 	tests := []struct {
 		name   string
 		config *Config
+		nats   NATSConfig
 		image  string
 		want   string
 	}{
-		{name: "missing config", config: nil, image: "octoba:1", want: "config"},
-		{name: "missing image", config: config, image: " ", want: "image"},
+		{name: "missing config", config: nil, nats: nats, image: "octoba:1", want: "config"},
+		{name: "missing image", config: config, nats: nats, image: " ", want: "image"},
+		{name: "missing NATS secret", config: config, nats: NATSConfig{}, image: "octoba:1", want: "NATS secret"},
+		{
+			name:   "missing TLS secret",
+			config: &Config{Repos: []Repo{{URI: "github.com/zon/octoba", Secret: "hook"}}},
+			nats:   nats,
+			image:  "octoba:1",
+			want:   "TLS secret",
+		},
+		{
+			name:   "missing repo secret",
+			config: &Config{TLS: TLS{Secret: "tls"}, Repos: []Repo{{URI: "github.com/zon/octoba"}}},
+			nats:   nats,
+			image:  "octoba:1",
+			want:   "repo secret",
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := RenderResources("octoba", tt.config, NATSConfig{}, tt.image)
+			_, err := RenderResources("octoba", tt.config, tt.nats, tt.image)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("RenderResources() error = %v, want it to name %q", err, tt.want)
 			}
@@ -285,8 +340,18 @@ func assertRepoMount(t *testing.T, mounts map[string]corev1.VolumeMount, volumes
 	}
 	if volume.Secret == nil || volume.Secret.SecretName != secret {
 		t.Errorf("volume %q = %+v, want Secret %q", mount.Name, volume.VolumeSource, secret)
+	} else {
+		assertSecretDefaultMode(t, volume.Secret)
 	}
 	if !mount.ReadOnly {
 		t.Errorf("mount %q is not read-only", path)
+	}
+}
+
+func assertSecretDefaultMode(t *testing.T, source *corev1.SecretVolumeSource) {
+	t.Helper()
+
+	if source.DefaultMode == nil || *source.DefaultMode != 0o400 {
+		t.Errorf("secret volume default mode = %v, want 0400", source.DefaultMode)
 	}
 }
