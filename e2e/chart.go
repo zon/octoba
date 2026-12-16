@@ -16,7 +16,6 @@ import (
 
 	"github.com/zon/octoba/internal/apply"
 	"github.com/zon/octoba/internal/bootstrap"
-	"github.com/zon/octoba/internal/webhooks"
 	"go.yaml.in/yaml/v4"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -45,21 +44,9 @@ var configCRDResource = schema.GroupVersionResource{
 	Resource: "customresourcedefinitions",
 }
 
-type chartWebhookFilter struct {
-	Path   string
-	Values []string
-}
-
-type chartWebhookFilters struct {
-	Require []chartWebhookFilter
-	Reject  []chartWebhookFilter
-}
-
 type chartWebhookRepo struct {
-	URI     string
-	Secret  string
-	Events  []string
-	Filters chartWebhookFilters
+	URI    string
+	Secret string
 }
 
 type chartWebhooks struct {
@@ -154,38 +141,9 @@ func chartValues(options chartOptions) map[string]any {
 func webhookValues(repos []chartWebhookRepo) []any {
 	values := make([]any, 0, len(repos))
 	for _, repo := range repos {
-		value := map[string]any{
+		values = append(values, map[string]any{
 			"uri":    repo.URI,
 			"secret": repo.Secret,
-		}
-		if len(repo.Events) > 0 {
-			value["events"] = stringValues(repo.Events)
-		}
-		if filters := filterValues(repo.Filters); len(filters) > 0 {
-			value["filters"] = filters
-		}
-		values = append(values, value)
-	}
-	return values
-}
-
-func filterValues(filters chartWebhookFilters) map[string]any {
-	values := map[string]any{}
-	if len(filters.Require) > 0 {
-		values["require"] = filterEntries(filters.Require)
-	}
-	if len(filters.Reject) > 0 {
-		values["reject"] = filterEntries(filters.Reject)
-	}
-	return values
-}
-
-func filterEntries(entries []chartWebhookFilter) []any {
-	values := make([]any, 0, len(entries))
-	for _, entry := range entries {
-		values = append(values, map[string]any{
-			"path":   entry.Path,
-			"values": stringValues(entry.Values),
 		})
 	}
 	return values
@@ -250,9 +208,6 @@ func installChart(t *testing.T, ctx context.Context, options chartOptions) {
 	})
 
 	waitForDeployment(t, ctx, options.namespace, chartControllerName)
-	if options.webhooks != nil {
-		waitForDeployment(t, ctx, options.namespace, webhooks.DeploymentName)
-	}
 }
 
 func resolveChartPath(root string) string {

@@ -67,17 +67,6 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 		Repos: []chartWebhookRepo{{
 			URI:    webhooksE2ERepo,
 			Secret: webhooksE2ERepoSecret,
-			Events: []string{"push"},
-			Filters: chartWebhookFilters{
-				Require: []chartWebhookFilter{{
-					Path:   "ref",
-					Values: []string{"refs/heads/main"},
-				}},
-				Reject: []chartWebhookFilter{{
-					Path:   "sender.login",
-					Values: []string{"dependabot[bot]"},
-				}},
-			},
 		}},
 	})
 
@@ -94,6 +83,20 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 	)...)
 
 	waitForWebhooksSubjects(t, ctx, server, stream, webhookGatewayE2ESubject)
+	waitForWebhookRoute(t, ctx, octobaNamespace, webhooksE2ERepo, []webhooks.RouteWebhook{{
+		Subject: webhookGatewayE2ESubject,
+		Events:  []string{"push"},
+		Filters: webhooks.Filters{
+			Require: []webhooks.Filter{{
+				Path:   "ref",
+				Values: []string{"refs/heads/main"},
+			}},
+			Reject: []webhooks.Filter{{
+				Path:   "sender.login",
+				Values: []string{"dependabot[bot]"},
+			}},
+		},
+	}})
 	waitForWebhookGateway(t, ctx, octobaNamespace)
 	url := startServicePortForward(t, ctx, octobaNamespace, webhooks.ServiceName, webhooks.ServicePort)
 
@@ -166,6 +169,20 @@ func TestWebhookGatewayOnKind(t *testing.T) {
 	if after := streamMessageCount(t, jetstream, stream); after != before {
 		t.Errorf("stream messages after filtered pushes = %d, want %d", after, before)
 	}
+
+	runOctoba(t, root, repositoryApplyTimeout, withContext(
+		"delete",
+		"--repo", webhooksE2ERepo,
+	)...)
+	waitForWebhookRoute(t, ctx, octobaNamespace, webhooksE2ERepo, nil)
+
+	info, err := jetstream.StreamInfo(stream)
+	if err != nil {
+		t.Fatalf("read stream %q: %v", stream, err)
+	}
+	if !contains(info.Config.Subjects, webhookGatewayE2ESubject) {
+		t.Errorf("stream subjects after delete = %v, want subject %q to stay", info.Config.Subjects, webhookGatewayE2ESubject)
+	}
 }
 
 func webhookGatewayPushHeaders(delivery string) map[string]string {
@@ -188,6 +205,17 @@ octobaNamespace: %s
 image:
   repository: %s
   tag: %q
+webhooks:
+  %s:
+    events: [push]
+    filters:
+      require:
+        - path: ref
+          values: [refs/heads/main]
+      reject:
+        - path: sender.login
+          values:
+            - "dependabot[bot]"
 triggers:
   %s:
     name: %s
@@ -200,6 +228,7 @@ triggers:
       - subject: %s
         env: RESULT
 `, workflowNamespace, octobaNamespace, e2eWorkImage.repository, e2eWorkImage.tag,
+		webhookGatewayE2ESubject,
 		webhookGatewayE2ESubject, webhookGatewayE2EName, webhookGatewayE2EOutputBody, webhookGatewayE2EOutput)
 
 	dir := filepath.Join(root, ".octoba")
