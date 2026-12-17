@@ -290,6 +290,28 @@ When the work ConfigMap lists only SSH repos, it SHALL NOT set any of these vari
 - AND it does not run the command
 - AND it publishes no output
 
+### Requirement: Git Identity
+
+`octoba work` SHALL read the Git user identity from the work ConfigMap. It SHALL use `git.user.name` and `git.user.email` as the Git author and committer identity for repository clones and the workflow command. The identity SHALL override any Git identity in the work image.
+
+Commits and annotated tags the workflow command creates SHALL use the configured name and email for both author and committer.
+
+#### Scenario: Workflow commits use the work ConfigMap identity
+
+- GIVEN a work ConfigMap with `git.user.name` `octocat` and `git.user.email` `octocat@example.com`
+- AND a work image with a different Git identity
+- WHEN the command runs `git commit` and `git tag -a`
+- THEN the commit author and committer name is `octocat`
+- AND the commit author and committer email is `octocat@example.com`
+- AND the tagger uses the same identity
+
+#### Scenario: Default identity applies
+
+- GIVEN a work ConfigMap with `git.user.name` `ralph-zon[bot]` and `git.user.email` `ralph-zon[bot]@users.noreply.github.com`
+- WHEN the command runs `git commit`
+- THEN the commit author and committer name is `ralph-zon[bot]`
+- AND the commit author and committer email is `ralph-zon[bot]@users.noreply.github.com`
+
 ### Requirement: Command Execution
 
 `octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`, so the command can run `octoba validate` and `octoba output`.

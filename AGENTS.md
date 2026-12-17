@@ -4,13 +4,15 @@ We use Ralph to run coding projects. Run `ralph --help` to learn more.
 
 ## Releases
 
-Set `VERSION` at the repository root and `version` in `chart/Chart.yaml` to the next prod release, then commit both before posting each pull request. Compute the version from `VERSION` on `main`, not from the version already on `dev`. Increment `main`'s major, minor, or patch number once to match the whole change from `main` to `dev`, including this pull request plus any changes already on `dev` that have not shipped. Set the highest level that combined change needs. If `dev` already holds that version, keep it and do not bump it again. A smaller pull request does not lower it while larger changes are still unreleased:
+Set `VERSION` at the repository root to the next prod app release and `version` in `chart/Chart.yaml` to the next prod chart release. The app and chart versions are independent. Bump the chart version only when the chart changes. Commit each changed version before posting each pull request.
 
-* major — breaking change to the CLI, config format, or cluster resources
-* minor — new backward-compatible behavior
+Compute each version from its value on `main`, not from the version already on `dev`. Increment `main`'s major, minor, or patch number once to match the whole change from `main` to `dev`, including this pull request plus any changes already on `dev` that have not shipped. Set the highest level that combined change needs. If `dev` already holds that version, keep it and do not bump it again. A smaller pull request does not lower it while larger changes are still unreleased:
+
+* major — breaking change to the CLI, config format, chart values, or cluster resources
+* minor — new backward-compatible behavior or chart feature
 * patch — fixes and other backward-compatible changes to existing behavior
 
-See [Release Design](docs/design/release.md#version-file) for how the pipeline uses the file.
+See [Release Design](docs/design/release.md#version-file) for how the pipeline uses the files.
 
 ## Zpecs
 

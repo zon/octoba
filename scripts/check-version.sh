@@ -57,8 +57,8 @@ if [[ ! "$app_version" =~ $semver ]]; then
     die "VERSION on $head_ref must be semver, got '$app_version'"
 fi
 chart_version="$(read_chart_version "$head_ref")"
-if [[ "$chart_version" != "$app_version" ]]; then
-    die "chart/Chart.yaml version '$chart_version' must match VERSION '$app_version'"
+if [[ ! "$chart_version" =~ $semver ]]; then
+    die "chart/Chart.yaml version on $head_ref must be semver, got '$chart_version'"
 fi
 
 base_app_version="$(read_app_version "$base_ref")"
@@ -71,7 +71,7 @@ if [[ ! "$base_app_version" =~ $semver ]]; then
     die "VERSION on $base_ref must be semver, got '$base_app_version'"
 fi
 base_chart_version="$(read_chart_version "$base_ref")"
-base_chart_version="${base_chart_version:-$base_app_version}"
+base_chart_version="${base_chart_version:-0.0.0}"
 
 version_gt() {
     [[ "$1" != "$2" ]] && [[ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" == "$1" ]]

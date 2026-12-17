@@ -33,6 +33,7 @@ jobs:
       image-tag: ${{ steps.version.outputs.image-tag }}
       channel-tag: ${{ steps.version.outputs.channel-tag }}
       version: ${{ steps.version.outputs.version }}
+      chart-version: ${{ steps.version.outputs.chart-version }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,6 +74,7 @@ jobs:
             scripts/check-version.sh "$base_ref" HEAD
           fi
           app_version="$(tr -d '[:space:]' < VERSION)"
+          chart_base="$(sed -n 's/^version:[[:space:]]*//p' chart/Chart.yaml | head -n 1 | tr -d '[:space:]"')"
 
           skip_build() {
             {
@@ -106,6 +108,7 @@ jobs:
               echo "image-tag=${version#v}"
               echo "channel-tag=latest"
               echo "version=$version"
+              echo "chart-version=$chart_base"
             } >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -115,6 +118,7 @@ jobs:
           latest="$(git tag --list | grep -E "$dev" | sed -E 's/.*-d([0-9]+)$/\1/' | sort -n | tail -n 1 || true)"
           next=$((${latest:-0} + 1))
           version="$version-d$next"
+          chart_version="$chart_base-d$next"
           {
             echo "build=true"
             echo "branch=$branch"
@@ -124,6 +128,7 @@ jobs:
             echo "image-tag=${version#v}"
             echo "channel-tag=dev"
             echo "version=$version"
+            echo "chart-version=$chart_version"
           } >> "$GITHUB_OUTPUT"
 
   release:
@@ -190,19 +195,15 @@ jobs:
       - name: Package chart
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          CHART_VERSION: ${{ needs.version.outputs.chart-version }}
         run: |
-          chart_version="${VERSION#v}"
-          app_version="$chart_version"
-          if [[ "$VERSION" != v* ]]; then
-            chart_version="0.0.0-$VERSION"
-            app_version="$VERSION"
-          fi
+          app_version="${VERSION#v}"
           mkdir -p /tmp/octoba-chart
           helm package chart \
-            --version "$chart_version" \
+            --version "$CHART_VERSION" \
             --app-version "$app_version" \
             --destination /tmp/octoba-chart
-          echo "OCTOBA_E2E_CHART=/tmp/octoba-chart/octoba-${chart_version}.tgz" >> "$GITHUB_ENV"
+          echo "OCTOBA_E2E_CHART=/tmp/octoba-chart/octoba-${CHART_VERSION}.tgz" >> "$GITHUB_ENV"
       - name: Run kind suite
         env:
           OCTOBA_E2E_IMAGE_REPOSITORY: ghcr.io/zon/octoba
@@ -241,7 +242,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE: ghcr.io/zon/octoba:${{ needs.version.outputs.image-tag }}
-          CHART: ghcr.io/zon/charts/octoba:${{ needs.version.outputs.image-tag }}
+          CHART: ghcr.io/zon/charts/octoba:${{ needs.version.outputs.chart-version }}
           VERSION: ${{ needs.version.outputs.version }}
           PRERELEASE: ${{ needs.version.outputs.prerelease }}
           SHA: ${{ needs.version.outputs.sha }}

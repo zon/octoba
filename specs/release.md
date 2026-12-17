@@ -42,14 +42,20 @@ A work image SHALL include the `octoba` binary from a release image, `git`, and 
 
 ### Requirement: Chart
 
-Octoba SHALL publish the Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version MUST be the release version without `v`. The chart and the image SHALL share the version.
+Octoba SHALL publish the Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version MUST come from `chart/Chart.yaml` and MUST be independent of the app release version. The pipeline SHALL set the chart `appVersion` to the app release version without `v`. A prod release SHALL use the chart version as written. A dev release SHALL append `-d<d>` to the chart version using the same build number as the app dev release.
 
 The chart SHALL install the shared resources described in [Cluster Config](cluster-config.md#requirement-shared-resources). It SHALL install the `OctobaConfig` CRD. It SHALL NOT create a namespace.
 
-#### Scenario: Chart uses the release version
-- GIVEN release `v1.2.3`
+#### Scenario: Chart uses its own version
+- GIVEN app release `v1.2.3` and `chart/Chart.yaml` version `0.4.0`
 - WHEN the pipeline publishes the chart
-- THEN the chart version is `1.2.3`
+- THEN the chart version is `0.4.0`
+- AND the chart `appVersion` is `1.2.3`
+
+#### Scenario: Dev chart version uses the dev build number
+- GIVEN `chart/Chart.yaml` version `0.4.0` and the next dev number is 42
+- WHEN the dev pipeline publishes the chart
+- THEN the chart version is `0.4.0-d42`
 
 #### Scenario: Chart installs the shared resources
 - GIVEN the published chart and existing namespaces
@@ -91,13 +97,13 @@ A prod tag SHALL be immutable.
 
 ### Requirement: Version File
 
-The repository SHALL hold a `VERSION` file at its root. The file SHALL contain the next prod release as `<major>.<minor>.<patch>` without `v`. The pipeline SHALL fail on any other value.
+The repository SHALL hold a `VERSION` file at its root. The file SHALL contain the next prod app release as `<major>.<minor>.<patch>` without `v`. The pipeline SHALL fail on any other value.
 
-`chart/Chart.yaml` SHALL hold the same `version`. The pipeline SHALL fail when it differs from `VERSION`.
+`chart/Chart.yaml` `version` SHALL hold the next prod chart release as `<major>.<minor>.<patch>`. The chart version SHALL be independent of `VERSION`. The pipeline SHALL fail when the chart version is not semver.
 
-The version SHALL be set relative to `main`: increment `main`'s major, minor, or patch number once to match the combined change from `main` to `dev`. It SHALL NOT increment the version already on `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base SHALL be `0.0.0`.
+Each version SHALL be set relative to `main`: increment its major, minor, or patch number once to match the combined change from `main` to `dev`. It SHALL NOT increment a version already on `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the app base. With no prod tag, the app base SHALL be `0.0.0`. With no chart version on `main`, the chart base SHALL be `0.0.0`.
 
-`VERSION` SHALL cover the pull request that writes it and every unreleased change already on `dev`. A pull request SHALL set the highest level the combined change needs. It SHALL keep that version when `dev` already holds it and SHALL NOT bump it again. It SHALL NOT lower `VERSION` while larger changes remain unreleased. Both branches SHALL read it directly.
+`VERSION` SHALL cover the app changes in the pull request that writes it and every unreleased app change already on `dev`. The chart version SHALL cover the chart changes in the pull request and every unreleased chart change already on `dev`. A pull request SHALL bump the chart version only when the chart changes. It SHALL set the highest level each combined change needs. It SHALL keep a version when `dev` already holds it and SHALL NOT bump it again. It SHALL NOT lower a version while larger changes remain unreleased. Both branches SHALL read the files directly.
 
 Pull request CI SHALL run the same version bump check against `main` before tests.
 
@@ -105,21 +111,21 @@ On `dev`, the pipeline SHALL fail before building or testing when Go code change
 
 On `main`, the pipeline SHALL fail before building or testing when Go code changed since the previous `main` commit and `VERSION` is not greater than the previous `VERSION`. It SHALL also fail before building or testing when `chart/` changed since the previous `main` commit and `chart/Chart.yaml` version is not greater than the previous chart version.
 
-A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one more than the newest dev tag's number, or 1 when no dev tag exists. It SHALL make every dev version unique.
+A dev release SHALL prepend `v` to `VERSION` and append `-d<d>`. It SHALL append `-d<d>` to the chart version. The dev number SHALL be one more than the newest dev tag's number, or 1 when no dev tag exists. It SHALL make every dev version unique.
 
 #### Scenario: Patch change
-- GIVEN `main` has `VERSION` set to `1.2.3` and the combined change is a patch
-- WHEN a pull request updates `VERSION` and `chart/Chart.yaml`
+- GIVEN `main` has `VERSION` set to `1.2.3` and the combined app change is a patch
+- WHEN a pull request updates `VERSION`
 - THEN the version is `1.2.4` and the prod version is `v1.2.4`
 
 #### Scenario: Minor change
-- GIVEN `main` has `VERSION` set to `1.2.3` and the combined change is a minor change
-- WHEN a pull request updates `VERSION` and `chart/Chart.yaml`
+- GIVEN `main` has `VERSION` set to `1.2.3` and the combined app change is a minor change
+- WHEN a pull request updates `VERSION`
 - THEN the version is `1.3.0` and the prod version is `v1.3.0`
 
 #### Scenario: Major change
-- GIVEN `main` has `VERSION` set to `1.2.3` and the combined change is a major change
-- WHEN a pull request updates `VERSION` and `chart/Chart.yaml`
+- GIVEN `main` has `VERSION` set to `1.2.3` and the combined app change is a major change
+- WHEN a pull request updates `VERSION`
 - THEN the version is `2.0.0` and the prod version is `v2.0.0`
 
 #### Scenario: No prod tag
@@ -147,24 +153,33 @@ A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one 
 - GIVEN `main` has `VERSION` set to `1.2.3` and `dev` already holds `VERSION` set to `1.3.0`
 - WHEN a pull request with a patch change updates `VERSION`
 - THEN `VERSION` stays `1.3.0`
-- AND `chart/Chart.yaml` stays `1.3.0`
 - AND the next dev release is `v1.3.0-d<d>`
 
 #### Scenario: Patch pull request keeps the single dev bump
 - GIVEN `main` has `VERSION` set to `1.2.3` and `dev` already holds `VERSION` set to `1.2.4`
 - WHEN another pull request with a patch change updates `VERSION`
 - THEN `VERSION` stays `1.2.4`
-- AND `chart/Chart.yaml` stays `1.2.4`
+
+#### Scenario: Chart version stays when the chart does not change
+- GIVEN `main` has `VERSION` set to `1.2.3` and `chart/Chart.yaml` version `0.4.0`
+- AND `dev` already holds `VERSION` set to `1.3.0`
+- WHEN a pull request changes Go code and does not change the chart
+- THEN `chart/Chart.yaml` version stays `0.4.0`
 
 #### Scenario: Invalid version
 - GIVEN `VERSION` is not semver
 - WHEN the pipeline runs
 - THEN it fails before building an image
 
-#### Scenario: Chart version differs
-- GIVEN `VERSION` is `1.3.0` and `chart/Chart.yaml` holds `1.2.3`
+#### Scenario: Invalid chart version
+- GIVEN `chart/Chart.yaml` version is not semver
 - WHEN the pipeline runs
 - THEN it fails before building an image
+
+#### Scenario: Chart version is independent
+- GIVEN `VERSION` is `1.3.0` and `chart/Chart.yaml` holds `0.4.0`
+- WHEN the pipeline runs
+- THEN the version check passes
 
 #### Scenario: Go code change without version bump
 - GIVEN `main` has `VERSION` set to `1.2.3`
@@ -179,14 +194,14 @@ A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one 
 - THEN the version bump check passes
 
 #### Scenario: Chart change without version bump
-- GIVEN `main` has `VERSION` and `chart/Chart.yaml` set to `1.2.3`
-- AND `dev` changes `chart/` and keeps both at `1.2.3`
+- GIVEN `main` has `VERSION` set to `1.2.3` and `chart/Chart.yaml` set to `0.4.0`
+- AND `dev` changes `chart/` and keeps the chart version at `0.4.0`
 - WHEN the dev pipeline runs
 - THEN it fails before building or testing
 
 #### Scenario: Chart change with version bump
-- GIVEN `main` has `VERSION` and `chart/Chart.yaml` set to `1.2.3`
-- AND `dev` changes `chart/` and sets both to `1.2.4`
+- GIVEN `main` has `VERSION` set to `1.2.3` and `chart/Chart.yaml` set to `0.4.0`
+- AND `dev` changes `chart/` and sets the chart version to `0.4.1`
 - WHEN the dev pipeline runs
 - THEN the version bump check passes
 
@@ -197,8 +212,8 @@ A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one 
 - THEN it fails before tests
 
 #### Scenario: Pull request chart change without version bump
-- GIVEN `main` has `VERSION` and `chart/Chart.yaml` set to `1.2.3`
-- AND a pull request changes `chart/` and keeps both at `1.2.3`
+- GIVEN `main` has `VERSION` set to `1.2.3` and `chart/Chart.yaml` set to `0.4.0`
+- AND a pull request changes `chart/` and keeps the chart version at `0.4.0`
 - WHEN CI runs
 - THEN it fails before tests
 
@@ -215,14 +230,14 @@ A dev release SHALL prepend `v` and append `-d<d>`. The dev number SHALL be one 
 - THEN the version bump check passes
 
 #### Scenario: Prod chart change without version bump
-- GIVEN the previous `main` commit has `VERSION` and `chart/Chart.yaml` set to `1.2.3`
-- AND the new `main` commit changes `chart/` and keeps both at `1.2.3`
+- GIVEN the previous `main` commit has `VERSION` set to `1.2.3` and `chart/Chart.yaml` set to `0.4.0`
+- AND the new `main` commit changes `chart/` and keeps the chart version at `0.4.0`
 - WHEN the prod pipeline runs
 - THEN it fails before building or testing
 
 #### Scenario: Prod chart change with version bump
-- GIVEN the previous `main` commit has `VERSION` and `chart/Chart.yaml` set to `1.2.3`
-- AND the new `main` commit changes `chart/` and sets both to `1.2.4`
+- GIVEN the previous `main` commit has `VERSION` set to `1.2.3` and `chart/Chart.yaml` set to `0.4.0`
+- AND the new `main` commit changes `chart/` and sets the chart version to `0.4.1`
 - WHEN the prod pipeline runs
 - THEN the version bump check passes
 
@@ -244,11 +259,11 @@ The repository SHALL protect prod tags with a tag ruleset. The ruleset SHALL inc
 
 The repository SHALL have a `dev` branch and a `main` branch. An hourly schedule SHALL publish a dev release for the `dev` tip when it has no dev tag. A push to `main` SHALL publish a prod release. The pipeline SHALL:
 
-* Read `VERSION` and check `chart/Chart.yaml` matches
-* On `dev`, require version bumps for Go code and chart changes since `main` before testing
-* On `main`, require version bumps for Go code and chart changes since the previous `main` commit before testing
-* On `dev`, prepend `v` and append `-d<d>` with one more than the newest dev tag's number
-* On `main`, prepend `v` to `VERSION`
+* Read `VERSION` and the `chart/Chart.yaml` version, and check both are semver
+* On `dev`, require a `VERSION` bump for Go code changes and a chart version bump for chart changes since `main` before testing
+* On `main`, require a `VERSION` bump for Go code changes and a chart version bump for chart changes since the previous `main` commit before testing
+* On `dev`, prepend `v` to `VERSION` and append `-d<d>` to both versions with one more than the newest dev tag's number
+* On `main`, prepend `v` to `VERSION` and use the chart version as written
 * Build the image for linux/amd64
 * Run the kind suite against the built image
 * Scan the image with Trivy and stop on a high or critical vulnerability
@@ -259,10 +274,10 @@ The repository SHALL have a `dev` branch and a `main` branch. An hourly schedule
 The release SHALL name the published image and chart. The pipeline SHALL authenticate to GHCR with the repository `GITHUB_TOKEN` and pin every action by commit SHA. See [Testing](../docs/testing.md).
 
 #### Scenario: Dev build publishes a dev release
-- GIVEN a `dev` tip with no dev tag, `VERSION` set to `1.3.0`, and the newest dev tag `v1.3.0-d41`, that passes the kind suite and the scan
+- GIVEN a `dev` tip with no dev tag, `VERSION` set to `1.3.0`, `chart/Chart.yaml` version `0.4.0`, and the newest dev tag `v1.3.0-d41`, that passes the kind suite and the scan
 - WHEN the hourly pipeline completes
 - THEN GHCR holds the `1.3.0-d42` and `dev` tags
-- AND GHCR holds chart `1.3.0-d42`
+- AND GHCR holds chart `0.4.0-d42`
 - AND a prerelease `v1.3.0-d42` names the published image
 
 #### Scenario: Each dev build publishes a new version
@@ -278,11 +293,11 @@ The release SHALL name the published image and chart. The pipeline SHALL authent
 - THEN it does not build an image, push an image, or create a release
 
 #### Scenario: Main push publishes a prod release
-- GIVEN a push to `main` with `VERSION` set to `1.3.0`, that passes the kind suite and the scan
+- GIVEN a push to `main` with `VERSION` set to `1.3.0` and `chart/Chart.yaml` version `0.4.0`, that passes the kind suite and the scan
 - WHEN the pipeline completes
 - THEN GHCR holds the `1.3.0` and `latest` tags
 - AND a GitHub release `v1.3.0` names the published image
-- AND GHCR holds chart `1.3.0`
+- AND GHCR holds chart `0.4.0`
 
 #### Scenario: Main publishes without a dev release at the commit
 - GIVEN no dev tag at the pushed `main` commit
@@ -334,24 +349,37 @@ The recipe SHALL refuse to merge when the working tree is dirty, when `dev` does
 - THEN it exits non-zero without merging
 
 #### Scenario: Chart change without a chart version bump
-- GIVEN `main` has `VERSION` and `chart/Chart.yaml` set to `1.2.3`
-- AND `dev` changes `chart/` and keeps both at `1.2.3`
+- GIVEN `main` has `VERSION` set to `1.2.3` and `chart/Chart.yaml` set to `0.4.0`
+- AND `dev` changes `chart/` and keeps the chart version at `0.4.0`
 - WHEN the maintainer runs `just release`
 - THEN it exits non-zero without merging
 
 ### Requirement: Version Before Pull Request
 
-`AGENTS.md` SHALL instruct agents to update `VERSION` and `chart/Chart.yaml` and commit both before posting each pull request. The agent SHALL compare the pull request and the unreleased changes already on `dev` with `main`. It SHALL compute the version from `main`, set the highest level the combined change needs, and keep that version when `dev` already holds it.
+`AGENTS.md` SHALL instruct agents to update `VERSION` and `chart/Chart.yaml` independently and commit each changed version before posting each pull request. Bump the chart version only when the chart changes. The agent SHALL compare the pull request and the unreleased changes already on `dev` with `main`. It SHALL compute each version from its value on `main`, set the highest level each combined change needs, and keep a version when `dev` already holds it.
 
-#### Scenario: Agent sets version
-- GIVEN an agent about to post a pull request
+#### Scenario: Agent sets the app version
+- GIVEN an agent about to post a pull request that changes Go code
 - WHEN it follows `AGENTS.md`
 - THEN it compares the pull request and the pending `dev` changes with `main`
-- AND it computes the version from `main`
-- AND it sets the highest level the combined change needs
-- AND it does not bump the version again when `dev` already holds it
-- AND it writes the version to `VERSION` and `chart/Chart.yaml`
-- AND it commits both files before posting the pull request
+- AND it computes `VERSION` from `main`
+- AND it sets the highest level the combined app change needs
+- AND it does not bump `VERSION` again when `dev` already holds it
+- AND it writes `VERSION` and commits it before posting the pull request
+
+#### Scenario: Agent bumps the chart version only when the chart changes
+- GIVEN an agent about to post a pull request that does not change the chart
+- WHEN it follows `AGENTS.md`
+- THEN it leaves the `chart/Chart.yaml` version at its value on `main`
+- AND it does not commit a chart version change
+
+#### Scenario: Agent sets the chart version
+- GIVEN an agent about to post a pull request that changes the chart
+- WHEN it follows `AGENTS.md`
+- THEN it compares the pull request and the pending `dev` chart changes with `main`
+- AND it computes the chart version from `main`, independently of `VERSION`
+- AND it sets the highest level the combined chart change needs
+- AND it writes and commits `chart/Chart.yaml` before posting the pull request
 
 ### Requirement: Install
 
@@ -402,7 +430,7 @@ Install SHALL follow these steps:
 Octoba SHALL document upgrade in `docs/upgrade.md`. Upgrade SHALL follow these steps:
 
 1. Install the new CLI.
-2. Upgrade the Helm chart with the new release version. It installs the new CRD and controller.
+2. Upgrade the Helm chart with the new chart version. It installs the new CRD and controller.
 3. Run `octoba apply` to rewrite each `OctobaConfig` and wait for `Ready`.
 4. Rebuild work images with the new binary when moving to a new major version.
 5. Delete nothing.

@@ -26,7 +26,7 @@ A work image should use a binary from the same major version as the cluster. It 
 
 ## Chart
 
-The release publishes the `octoba` Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version is the release version without the `v`. The chart and the image share the version, so the controller and webhook gateway stay on the same build. The chart installs the `OctobaConfig` CRD. See [Helm](helm.md).
+The release publishes the `octoba` Helm chart as an OCI artifact at `ghcr.io/zon/charts/octoba`. The chart version is independent of the app version. `chart/Chart.yaml` holds the next prod chart version. A dev release appends `-d<d>` to the chart version using the same dev build number as the app release. The chart's `appVersion` names the app release it ships. The chart installs the `OctobaConfig` CRD. See [Helm](helm.md).
 
 ## Branches
 
@@ -43,13 +43,13 @@ A dev release is a Git tag `v<major>.<minor>.<patch>-d<d>`, where `<d>` is one m
 
 ### Version File
 
-The `VERSION` file at the repository root holds the next prod release as `<major>.<minor>.<patch>` without `v`. `chart/Chart.yaml` holds the same `version`.
+The `VERSION` file at the repository root holds the next prod app release as `<major>.<minor>.<patch>` without `v`. `chart/Chart.yaml` holds the next prod chart release as `version`, independently of `VERSION`.
 
-Set the version relative to `main`: increment the major, minor, or patch number once to match the upcoming changes. Do not increment the version already on `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the base. With no prod tag, the base is `0.0.0`.
+Set each version relative to `main`: increment its major, minor, or patch number once to match the upcoming changes. Do not increment a version already on `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the app base. With no prod tag, the app base is `0.0.0`. With no chart version on `main`, the chart base is `0.0.0`.
 
-`VERSION` covers the pull request that writes it and every unreleased change already on `dev`. Set the highest level the combined change needs. Keep that version while `dev` already holds it. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit both files before posting each pull request. See [AGENTS.md](../../AGENTS.md).
+`VERSION` covers the app changes in the pull request that writes it and every unreleased app change already on `dev`. The chart version covers the chart changes in the pull request and every unreleased chart change already on `dev`. Bump the chart version only when the chart changes. Set the highest level each combined change needs. Keep a version while `dev` already holds it. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit each changed version before posting each pull request. See [AGENTS.md](../../AGENTS.md).
 
-The pipeline fails when `VERSION` is not semver or `chart/Chart.yaml` holds a different version.
+The pipeline fails when `VERSION` or the `chart/Chart.yaml` version is not semver.
 
 ### Dev Release
 
@@ -71,12 +71,12 @@ The ruleset lives in GitHub repository settings. Nothing in the repository confi
 
 The prod release workflow runs on a push to `main`. The dev release workflow runs hourly on `dev`. Both run:
 
-* Compute the release version. See [Version](#version)
+* Compute the app and chart versions. See [Version](#version)
 * Build the image for linux/amd64
 * Run the kind suite against the built image
 * Scan the image with Trivy and stop on a high or critical vulnerability
 * Push the version image tag to GHCR
-* Package and push the Helm chart to GHCR
+* Package and push the Helm chart to GHCR using the chart version
 * Create the Git tag and GitHub release for the commit after the push succeeds
 * Push the channel image tag last, after the release succeeds
 
@@ -104,7 +104,7 @@ Promotion uses the `dev` tip. The prod version comes from `VERSION`. For example
 
 Octoba needs a Kubernetes cluster with Argo Workflows, a NATS JetStream stream, and the NATS Secret. See [Cluster Config](cluster-config.md#stream).
 
-The [Helm chart](helm.md) uses the release image for the controller and, when `webhooks.enabled` is true, the webhook gateway. The chart version and image tag come from the release version. Work images include the `octoba` binary from the same major version. See [Work image](#work-image).
+The [Helm chart](helm.md) uses the release image for the controller and, when `webhooks.enabled` is true, the webhook gateway. The chart version comes from `chart/Chart.yaml`. The image tag comes from `VERSION`. Work images include the `octoba` binary from the same major version. See [Work image](#work-image).
 
 [Install](../install.md) gives the steps. [README](../../README.md) links it.
 
