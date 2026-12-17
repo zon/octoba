@@ -55,5 +55,21 @@ func LoadConfig(path string) (Config, error) {
 	if err := yaml.Unmarshal(data, &work); err != nil {
 		return Config{}, fmt.Errorf("parse work ConfigMap %q: %w", path, err)
 	}
+	identity, err := resolveGitIdentity(work.Git)
+	if err != nil {
+		return Config{}, fmt.Errorf("parse work ConfigMap %q: %w", path, err)
+	}
+	work.Git = &config.Git{User: identity}
 	return work, nil
+}
+
+func resolveGitIdentity(git *config.Git) (config.GitUser, error) {
+	var user config.GitUser
+	if git != nil {
+		user = git.User
+	}
+	if err := user.Resolve("git.user"); err != nil {
+		return config.GitUser{}, err
+	}
+	return user, nil
 }

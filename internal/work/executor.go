@@ -51,7 +51,11 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 	if err != nil {
 		return e.fail(ctx, plan, err)
 	}
-	if err := e.clone(ctx, plan, tokens); err != nil {
+	identity, err := resolveGitIdentity(plan.Config.Git)
+	if err != nil {
+		return e.fail(ctx, plan, err)
+	}
+	if err := e.clone(ctx, plan, tokens, identity); err != nil {
 		return e.fail(ctx, plan, err)
 	}
 	auth, err := mintCommandAuth(ctx, tokens, plan.Config.Repos)
@@ -59,7 +63,7 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 		return e.fail(ctx, plan, err)
 	}
 
-	command, err := e.command(plan, auth)
+	command, err := e.command(plan, auth, identity)
 	if err != nil {
 		return e.fail(ctx, plan, err)
 	}
@@ -144,7 +148,7 @@ func (e *Executor) publishOutput(
 	return publishOutput(ctx, e.Publisher, plan, output)
 }
 
-func (e *Executor) clone(ctx context.Context, plan *Plan, tokens TokenSource) error {
+func (e *Executor) clone(ctx context.Context, plan *Plan, tokens TokenSource, identity config.GitUser) error {
 	if len(plan.Config.Repos) == 0 {
 		return nil
 	}
@@ -157,6 +161,10 @@ func (e *Executor) clone(ctx context.Context, plan *Plan, tokens TokenSource) er
 	clones, err := cloneSpecs(ctx, plan.Config.Repos, workspace, gitDir, tokens)
 	if err != nil {
 		return err
+	}
+	for index := range clones {
+		clones[index].GitName = identity.Name
+		clones[index].GitEmail = identity.Email
 	}
 
 	cloner := e.Cloner
@@ -216,15 +224,18 @@ func (e *Executor) now() time.Time {
 	return e.Clock.Now()
 }
 
-func (e *Executor) command(plan *Plan, auth *commandAuth) (Command, error) {
+func (e *Executor) command(plan *Plan, auth *commandAuth, identity config.GitUser) (Command, error) {
 	if len(plan.Config.Command) == 0 || strings.TrimSpace(plan.Config.Command[0]) == "" {
 		return Command{}, fmt.Errorf("run work command: command is empty")
 	}
 
+	environment := commandEnvironment(e.Environ, e.Executable, plan.Config.Out, auth)
+	environment = applyGitIdentity(environment, identity.Name, identity.Email)
+
 	return Command{
 		Name:    plan.Config.Command[0],
 		Args:    append(append([]string(nil), plan.Config.Command[1:]...), plan.Config.Args...),
-		Env:     commandEnvironment(e.Environ, e.Executable, plan.Config.Out, auth),
+		Env:     environment,
 		Dir:     repositoryWorkingDirectory(e.WorkspaceDir, plan.Config.Repos),
 		Stdin:   e.Stdin,
 		Stdout:  writerOrStdout(e.Stdout),

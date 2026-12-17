@@ -691,3 +691,63 @@ func TestRedactToken(t *testing.T) {
 		t.Errorf("redactToken() = %q, want the redacted text", got)
 	}
 }
+
+func TestCloneCommandAppliesGitIdentity(t *testing.T) {
+	privateKey := filepath.Join(t.TempDir(), GitPrivateKeyFile)
+	if err := os.WriteFile(privateKey, []byte("key"), 0o600); err != nil {
+		t.Fatalf("write private key: %v", err)
+	}
+	t.Setenv("GIT_AUTHOR_NAME", "image")
+	t.Setenv("GIT_COMMITTER_NAME", "image")
+	t.Setenv("GIT_AUTHOR_EMAIL", "image@example.com")
+	t.Setenv("GIT_COMMITTER_EMAIL", "image@example.com")
+
+	tests := []struct {
+		name  string
+		clone Clone
+	}{
+		{
+			name: "ssh",
+			clone: Clone{
+				URL:        "git@github.com:zon/octoba",
+				Directory:  filepath.Join(t.TempDir(), "octoba"),
+				PrivateKey: privateKey,
+				GitName:    "octocat",
+				GitEmail:   "octocat@example.com",
+			},
+		},
+		{
+			name: "https",
+			clone: Clone{
+				URL:       "https://github.com/zon/octoba",
+				Directory: filepath.Join(t.TempDir(), "octoba"),
+				Host:      "github.com",
+				Token:     "token",
+				GitName:   "octocat",
+				GitEmail:  "octocat@example.com",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			command, cleanup, err := cloneCommand(context.Background(), tt.clone)
+			if err != nil {
+				t.Fatalf("cloneCommand() error = %v", err)
+			}
+			defer cleanup()
+
+			want := map[string]string{
+				"GIT_AUTHOR_NAME":     "octocat",
+				"GIT_COMMITTER_NAME":  "octocat",
+				"GIT_AUTHOR_EMAIL":    "octocat@example.com",
+				"GIT_COMMITTER_EMAIL": "octocat@example.com",
+			}
+			for name, value := range want {
+				if got := environmentValue(command.Env, name); got != value {
+					t.Errorf("%s = %q, want %q", name, got, value)
+				}
+			}
+		})
+	}
+}
