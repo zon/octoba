@@ -1,4 +1,0 @@
-- "The repository config supports optional `git.user.name` and `git.user.email`, defaulting to `ralph-zon[bot]` and `ralph-zon[bot]@users.noreply.github.com`. Partial overrides keep the remaining default. Empty or whitespace-only values and input mapping in either field are rejected with errors naming the field."
-- "`OctobaConfig` accepts `spec.git.user.name` and `spec.git.user.email`. `octoba apply` writes the resolved identity into the resource. The controller rejects empty identity values, uses the defaults when the resource omits them, and renders the resolved identity into every work ConfigMap."
-- "`octoba work` applies the Git user identity from the work ConfigMap as the author and committer identity for repository clones and the workflow command, overriding any identity in the work image. Commits and annotated tags created by the command use it."
-- "Apply a minor version bump to `VERSION` and to the chart version when the implementation changes the chart."
