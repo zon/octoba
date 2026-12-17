@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -41,20 +42,50 @@ func (u *GitUser) UnmarshalYAML(value *yaml.Node) error {
 	return nil
 }
 
-func (c *Config) resolveGit() error {
-	if err := resolveGitValue(&c.Git.User.Name, c.Git.User.nameSet, DefaultGitUserName, c.File, "git.user.name"); err != nil {
+// UnmarshalJSON records whether name and email are set, so an explicit empty
+// value is rejected instead of falling back to the default.
+func (u *GitUser) UnmarshalJSON(data []byte) error {
+	type gitUser GitUser
+	var parsed gitUser
+	if err := json.Unmarshal(data, &parsed); err != nil {
 		return err
 	}
-	return resolveGitValue(&c.Git.User.Email, c.Git.User.emailSet, DefaultGitUserEmail, c.File, "git.user.email")
+	*u = GitUser(parsed)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, u.nameSet = fields["name"]
+	_, u.emailSet = fields["email"]
+	return nil
 }
 
-func resolveGitValue(value *string, set bool, fallback, file, field string) error {
+// Resolve fills omitted identity fields with defaults and rejects set empty
+// values. Field errors name fields under fieldPrefix.
+func (u *GitUser) Resolve(fieldPrefix string) error {
+	if err := resolveGitValue(&u.Name, u.nameSet, DefaultGitUserName, fieldPrefix+".name"); err != nil {
+		return err
+	}
+	return resolveGitValue(&u.Email, u.emailSet, DefaultGitUserEmail, fieldPrefix+".email")
+}
+
+func (c *Config) resolveGit() error {
+	if err := c.Git.User.Resolve("git.user"); err != nil {
+		if configErr, ok := err.(*Error); ok {
+			configErr.File = c.File
+		}
+		return err
+	}
+	return nil
+}
+
+func resolveGitValue(value *string, set bool, fallback, field string) error {
 	if strings.TrimSpace(*value) == "" {
-		if !set {
+		if !set && *value == "" {
 			*value = fallback
 			return nil
 		}
-		return &Error{File: file, Field: field, Message: "must not be empty"}
+		return &Error{Field: field, Message: "must not be empty"}
 	}
 	return nil
 }

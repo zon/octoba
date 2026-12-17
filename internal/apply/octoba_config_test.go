@@ -652,6 +652,73 @@ triggers:
 	}
 }
 
+func TestConvertConfigResolvesGitIdentity(t *testing.T) {
+	tests := []struct {
+		name      string
+		config    string
+		wantName  string
+		wantEmail string
+	}{
+		{
+			name:      "defaults",
+			config:    "",
+			wantName:  config.DefaultGitUserName,
+			wantEmail: config.DefaultGitUserEmail,
+		},
+		{
+			name: "explicit identity",
+			config: `git:
+  user:
+    name: octocat
+    email: octocat@example.com
+`,
+			wantName:  "octocat",
+			wantEmail: "octocat@example.com",
+		},
+		{
+			name: "name override keeps default email",
+			config: `git:
+  user:
+    name: octocat
+`,
+			wantName:  "octocat",
+			wantEmail: config.DefaultGitUserEmail,
+		},
+		{
+			name: "email override keeps default name",
+			config: `git:
+  user:
+    email: octocat@example.com
+`,
+			wantName:  config.DefaultGitUserName,
+			wantEmail: "octocat@example.com",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := renderTestConfig(t, "config", "namespace: shop\n"+tt.config+`triggers:
+  orders.created:
+    command: [run]
+`)
+
+			got, err := ConvertConfig(cfg, renderTestIdentity())
+			if err != nil {
+				t.Fatalf("ConvertConfig() error = %v", err)
+			}
+			if got.Spec.Git == nil {
+				t.Fatal("spec.git = nil, want a resolved Git identity")
+			}
+			if got.Spec.Git.User.Name != tt.wantName {
+				t.Errorf("spec.git.user.name = %q, want %q", got.Spec.Git.User.Name, tt.wantName)
+			}
+			if got.Spec.Git.User.Email != tt.wantEmail {
+				t.Errorf("spec.git.user.email = %q, want %q", got.Spec.Git.User.Email, tt.wantEmail)
+			}
+		})
+	}
+}
+
 func octobaConfigWorkflow(t *testing.T, cfg *OctobaConfig, name string) OctobaWorkflow {
 	t.Helper()
 

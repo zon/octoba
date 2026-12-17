@@ -61,6 +61,23 @@ out:
 	}
 }
 
+func TestLoadConfigReadsGitIdentity(t *testing.T) {
+	work, err := LoadConfig(writeConfig(t, `
+command: [run]
+attempts: 1
+git:
+  user:
+    name: octocat
+    email: octocat@example.com
+`))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if work.Git.User.Name != "octocat" || work.Git.User.Email != "octocat@example.com" {
+		t.Errorf("Git = %+v, want octocat identity", work.Git)
+	}
+}
+
 func TestLoadConfigReadsCron(t *testing.T) {
 	work, err := LoadConfig(writeConfig(t, `
 cron: "0 9 * * 1-5"

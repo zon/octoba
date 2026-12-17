@@ -155,6 +155,12 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if e.File == "" {
+		if e.Field == "" {
+			return e.Message
+		}
+		return fmt.Sprintf("%s: %s", e.Field, e.Message)
+	}
 	if e.Field == "" {
 		return fmt.Sprintf("%s: %s", e.File, e.Message)
 	}

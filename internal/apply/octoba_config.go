@@ -56,6 +56,7 @@ type OctobaConfigSpec struct {
 	DeadLetter      *OctobaDeadLetter         `json:"deadLetter,omitempty" yaml:"deadLetter,omitempty"`
 	OpenCodeSecret  string                    `json:"openCodeSecret,omitempty" yaml:"openCodeSecret,omitempty"`
 	Secrets         []OctobaSecret            `json:"secrets,omitempty" yaml:"secrets,omitempty"`
+	Git             *OctobaGit                `json:"git,omitempty" yaml:"git,omitempty"`
 	Repos           []OctobaRepo              `json:"repos,omitempty" yaml:"repos,omitempty"`
 	Webhooks        []OctobaWebhook           `json:"webhooks,omitempty" yaml:"webhooks,omitempty"`
 	Triggers        []OctobaTrigger           `json:"triggers,omitempty" yaml:"triggers,omitempty"`
@@ -94,6 +95,9 @@ type OctobaDeadLetter = config.DeadLetter
 
 // OctobaSecret is one Kubernetes Secret mount for a workflow.
 type OctobaSecret = config.Secret
+
+// OctobaGit holds the resolved Git author and committer identity.
+type OctobaGit = config.Git
 
 // OctobaRepo is one Git repository the work step clones.
 type OctobaRepo = config.Repo
@@ -144,6 +148,14 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 		publishImage = config.DefaultPublishImage()
 	}
 
+	git := cfg.Git
+	if err := git.User.Resolve("git.user"); err != nil {
+		if configErr, ok := err.(*config.Error); ok {
+			configErr.File = cfg.File
+		}
+		return nil, err
+	}
+
 	return &OctobaConfig{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: OctobaConfigAPIVersion,
@@ -164,6 +176,7 @@ func RenderOctobaConfig(cfg *config.Config, identity repository.Identity, openCo
 			DeadLetter:      convertDeadLetter(cfg.DeadLetter),
 			OpenCodeSecret:  secret,
 			Secrets:         convertSecrets(cfg.Secrets),
+			Git:             convertGit(git),
 			Repos:           convertRepos(cfg.Repos),
 			Webhooks:        convertWebhooks(cfg),
 			Triggers:        convertTriggers(cfg),
@@ -392,6 +405,11 @@ func convertSecrets(secrets []config.Secret) []config.Secret {
 		return nil
 	}
 	return append([]config.Secret(nil), secrets...)
+}
+
+func convertGit(git config.Git) *config.Git {
+	copied := git
+	return &copied
 }
 
 func convertRepos(repos []config.Repo) []config.Repo {

@@ -135,6 +135,7 @@ type WorkConfig struct {
 	Command    []string                  `yaml:"command"`
 	Args       []string                  `yaml:"args,omitempty"`
 	Repos      []config.Repo             `yaml:"repos,omitempty"`
+	Git        *config.Git               `yaml:"git,omitempty"`
 	Input      *config.Input             `yaml:"input,omitempty"`
 	Schemas    map[string]map[string]any `yaml:"schemas,omitempty"`
 	Out        []config.Output           `yaml:"out,omitempty"`

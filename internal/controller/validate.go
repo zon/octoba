@@ -157,6 +157,9 @@ func validateSpec(cfg *apply.OctobaConfig) error {
 	if err := validateWebhooks(cfg); err != nil {
 		return err
 	}
+	if err := validateGit(cfg); err != nil {
+		return err
+	}
 	if err := validateSchemas(cfg); err != nil {
 		return err
 	}
@@ -206,6 +209,17 @@ func validateWebhooks(cfg *apply.OctobaConfig) error {
 		if err := config.ValidateWebhookFilters(webhook.Filters, field+".filters"); err != nil {
 			return conditionError(ReasonInvalid, "%v", err)
 		}
+	}
+	return nil
+}
+
+func validateGit(cfg *apply.OctobaConfig) error {
+	if cfg.Spec.Git == nil {
+		return nil
+	}
+	user := cfg.Spec.Git.User
+	if err := user.Resolve("spec.git.user"); err != nil {
+		return conditionError(ReasonInvalid, "%v", err)
 	}
 	return nil
 }
