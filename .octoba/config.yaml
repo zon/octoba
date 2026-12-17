@@ -47,8 +47,6 @@ webhooks:
           values: [completed]
         - path: workflow_run.conclusion
           values: [failure]
-        - path: workflow_run.head_branch
-          values: [dev]
 
 triggers:
   github.zon/octoba.pr-comment:
