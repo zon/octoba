@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -875,4 +876,181 @@ func (f *failingCommandTokenSource) Token(_ context.Context, _ config.Repo) (str
 		return "", f.err
 	}
 	return f.token, nil
+}
+
+func TestRunCommandUsesGitIdentityForCommitsAndTags(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	workspace := t.TempDir()
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[user]\n\tname = image\n\temail = image@example.com\n"), 0o644); err != nil {
+		t.Fatalf("write image git config: %v", err)
+	}
+	script := filepath.Join(t.TempDir(), "commit.sh")
+	if err := os.WriteFile(script, []byte(`#!/bin/sh
+set -e
+git init -q .
+git config user.name image-local
+git config user.email image-local@example.com
+echo hello > file.txt
+git add file.txt
+git commit -q -m initial
+git tag -a v1 -m release
+`), 0o755); err != nil {
+		t.Fatalf("write command script: %v", err)
+	}
+
+	err := Run(context.Background(), Args{
+		Stream:   "octoba",
+		Epoch:    created.Format(time.RFC3339),
+		Sequence: 42,
+		Subject:  "orders.created",
+	}, Runtime{
+		ConfigPath: writeConfig(t, `
+command: [sh, `+script+`]
+git:
+  user:
+    name: octocat
+    email: octocat@example.com
+attempts: 1
+`),
+		InputDir:     "/inputs",
+		WorkspaceDir: workspace,
+		Getenv:       workEnvironment(),
+		Environ: func() []string {
+			return []string{
+				"HOME=" + home,
+				"PATH=" + os.Getenv("PATH"),
+				"GIT_AUTHOR_NAME=image",
+				"GIT_AUTHOR_EMAIL=image@example.com",
+				"GIT_COMMITTER_NAME=image",
+				"GIT_COMMITTER_EMAIL=image@example.com",
+			}
+		},
+		Filesystem: newFakeFilesystem(),
+		JetStream: &fakeJetStream{
+			message: &nats.RawStreamMsg{Data: []byte(`{}`)},
+			info:    &nats.StreamInfo{Created: created},
+		},
+		Clock:  fakeClock{now: created},
+		Secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+
+	commit := gitOutput(t, workspace, "log", "-1", "--format=%an <%ae> / %cn <%ce>")
+	if commit != "octocat <octocat@example.com> / octocat <octocat@example.com>" {
+		t.Errorf("commit identity = %q, want the configured identity", commit)
+	}
+	tagger := gitOutput(t, workspace, "for-each-ref", "refs/tags/v1", "--format=%(taggername) %(taggeremail)")
+	if tagger != "octocat <octocat@example.com>" {
+		t.Errorf("tagger identity = %q, want the configured identity", tagger)
+	}
+}
+
+func TestRunCommandUsesDefaultGitIdentity(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	runner := &fakeRunner{}
+
+	err := Run(context.Background(), Args{
+		Stream:   "octoba",
+		Epoch:    created.Format(time.RFC3339),
+		Sequence: 42,
+		Subject:  "orders.created",
+	}, Runtime{
+		ConfigPath: writeConfig(t, "command: [run]\nattempts: 1\n"),
+		InputDir:   "/inputs",
+		Getenv:     workEnvironment(),
+		Environ: func() []string {
+			return []string{
+				"GIT_AUTHOR_NAME=image",
+				"GIT_AUTHOR_EMAIL=image@example.com",
+				"GIT_COMMITTER_NAME=image",
+				"GIT_COMMITTER_EMAIL=image@example.com",
+				"KEEP=value",
+			}
+		},
+		Filesystem: newFakeFilesystem(),
+		JetStream: &fakeJetStream{
+			message: &nats.RawStreamMsg{Data: []byte(`{}`)},
+			info:    &nats.StreamInfo{Created: created},
+		},
+		Clock:  fakeClock{now: created},
+		Runner: runner,
+		Secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(runner.commands) != 1 {
+		t.Fatalf("commands = %d, want one", len(runner.commands))
+	}
+	command := runner.commands[0]
+	for name, want := range map[string]string{
+		"GIT_AUTHOR_NAME":     "ralph-zon[bot]",
+		"GIT_COMMITTER_NAME":  "ralph-zon[bot]",
+		"GIT_AUTHOR_EMAIL":    "ralph-zon[bot]@users.noreply.github.com",
+		"GIT_COMMITTER_EMAIL": "ralph-zon[bot]@users.noreply.github.com",
+		"KEEP":                "value",
+	} {
+		if got := environmentValue(command.Env, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestRunScheduleCommandUsesGitIdentity(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	runner := &fakeRunner{}
+
+	err := Run(context.Background(), Args{
+		Run:       "weekday-report-4k2p9",
+		Namespace: "orders",
+		Name:      "weekday-report",
+		Retry:     1,
+	}, Runtime{
+		ConfigPath: writeConfig(t, `
+cron: "0 9 * * 1-5"
+command: [run]
+git:
+  user:
+    name: octocat
+    email: octocat@example.com
+attempts: 1
+`),
+		InputDir:   "/inputs",
+		Getenv:     workEnvironment(),
+		Filesystem: newFakeFilesystem(),
+		JetStream:  &fakeJetStream{},
+		Clock:      fakeClock{now: created},
+		Runner:     runner,
+		Secret:     &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(runner.commands) != 1 {
+		t.Fatalf("commands = %d, want one", len(runner.commands))
+	}
+	command := runner.commands[0]
+	for name, want := range map[string]string{
+		"GIT_AUTHOR_NAME":     "octocat",
+		"GIT_COMMITTER_NAME":  "octocat",
+		"GIT_AUTHOR_EMAIL":    "octocat@example.com",
+		"GIT_COMMITTER_EMAIL": "octocat@example.com",
+	} {
+		if got := environmentValue(command.Env, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+}
+
+func gitOutput(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	command := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, output)
+	}
+	return strings.TrimSpace(string(output))
 }

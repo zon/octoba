@@ -83,6 +83,16 @@ spec:
                         type: string
                       destDir:
                         type: string
+                git:
+                  type: object
+                  properties:
+                    user:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        email:
+                          type: string
                 repos:
                   type: array
                   items:

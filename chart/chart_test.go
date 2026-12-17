@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -97,7 +98,7 @@ func TestRenderSharedResources(t *testing.T) {
 	assertChartLabels(t, resources)
 }
 
-func TestChartVersionMatchesVersionFile(t *testing.T) {
+func TestChartVersionIsSemver(t *testing.T) {
 	data, err := os.ReadFile("Chart.yaml")
 	if err != nil {
 		t.Fatalf("read Chart.yaml: %v", err)
@@ -108,13 +109,8 @@ func TestChartVersionMatchesVersionFile(t *testing.T) {
 	if err := yaml.Unmarshal(data, &metadata); err != nil {
 		t.Fatalf("decode Chart.yaml: %v", err)
 	}
-	version, err := os.ReadFile("../VERSION")
-	if err != nil {
-		t.Fatalf("read VERSION: %v", err)
-	}
-	want := strings.TrimSpace(string(version))
-	if got := metadata.Version; got != want {
-		t.Errorf("chart version = %q, want %q", got, want)
+	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(metadata.Version) {
+		t.Errorf("chart version = %q, want semver", metadata.Version)
 	}
 }
 

@@ -76,6 +76,8 @@ attempts: 1
 			Transport:  config.SSHTransport,
 			PrivateKey: privateKey,
 			KnownHosts: knownHosts,
+			GitName:    config.DefaultGitUserName,
+			GitEmail:   config.DefaultGitUserEmail,
 		},
 		{
 			URL:        "git@gitlab.com:group/service.git",
@@ -84,6 +86,8 @@ attempts: 1
 			Transport:  config.SSHTransport,
 			PrivateKey: privateKey,
 			KnownHosts: knownHosts,
+			GitName:    config.DefaultGitUserName,
+			GitEmail:   config.DefaultGitUserEmail,
 		},
 	}
 	for index, expected := range want {
@@ -380,6 +384,8 @@ attempts: 1
 			Directory:  "/workspace/octoba",
 			Transport:  config.SSHTransport,
 			PrivateKey: privateKey,
+			GitName:    config.DefaultGitUserName,
+			GitEmail:   config.DefaultGitUserEmail,
 		},
 		{
 			URL:       "https://github.com/zon/other",
@@ -387,6 +393,8 @@ attempts: 1
 			Transport: config.HTTPSTransport,
 			Token:     "mixed-token",
 			Host:      "github.com",
+			GitName:   config.DefaultGitUserName,
+			GitEmail:  config.DefaultGitUserEmail,
 		},
 	}
 	for index, expected := range want {
@@ -573,4 +581,53 @@ func (f *fakeTokenSource) Token(_ context.Context, repo config.Repo) (string, er
 		return "", f.err
 	}
 	return f.token, nil
+}
+
+func TestRunClonesUseConfiguredGitIdentity(t *testing.T) {
+	created := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	gitDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(gitDir, GitPrivateKeyFile), []byte("key"), 0o600); err != nil {
+		t.Fatalf("write private key: %v", err)
+	}
+	cloner := &fakeCloner{}
+
+	err := Run(context.Background(), Args{
+		Stream:   "octoba",
+		Epoch:    created.Format(time.RFC3339),
+		Sequence: 42,
+		Subject:  "orders.created",
+	}, Runtime{
+		ConfigPath: writeConfig(t, `
+command: [run]
+repos:
+  - uri: github.com/zon/octoba
+git:
+  user:
+    name: octocat
+    email: octocat@example.com
+attempts: 1
+`),
+		InputDir:     "/inputs",
+		WorkspaceDir: "/workspace",
+		GitDir:       gitDir,
+		Getenv:       workEnvironment(),
+		Filesystem:   newFakeFilesystem(),
+		JetStream: &fakeJetStream{
+			message: &nats.RawStreamMsg{Data: []byte(`{}`)},
+			info:    &nats.StreamInfo{Created: created},
+		},
+		Clock:  fakeClock{now: created},
+		Cloner: cloner,
+		Runner: &fakeRunner{},
+		Secret: &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "nats"}},
+	})
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if len(cloner.clones) != 1 {
+		t.Fatalf("clones = %+v, want one repository", cloner.clones)
+	}
+	if cloner.clones[0].GitName != "octocat" || cloner.clones[0].GitEmail != "octocat@example.com" {
+		t.Errorf("clone git identity = %q <%q>, want octocat <octocat@example.com>", cloner.clones[0].GitName, cloner.clones[0].GitEmail)
+	}
 }

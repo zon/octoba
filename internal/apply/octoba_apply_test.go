@@ -98,6 +98,11 @@ triggers:
 	if store.applied.Spec.Image == nil || store.applied.Spec.Image.Tag != "1.0.0" {
 		t.Errorf("applied image = %#v, want the converted image", store.applied.Spec.Image)
 	}
+	if store.applied.Spec.Git == nil ||
+		store.applied.Spec.Git.User.Name != config.DefaultGitUserName ||
+		store.applied.Spec.Git.User.Email != config.DefaultGitUserEmail {
+		t.Errorf("applied git = %#v, want the default Git identity", store.applied.Spec.Git)
+	}
 	if got := store.applied.Labels[ManagedByLabel]; got != managedByValue {
 		t.Errorf("managed-by label = %q, want %q", got, managedByValue)
 	}

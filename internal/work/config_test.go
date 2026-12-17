@@ -61,6 +61,23 @@ out:
 	}
 }
 
+func TestLoadConfigReadsGitIdentity(t *testing.T) {
+	work, err := LoadConfig(writeConfig(t, `
+command: [run]
+attempts: 1
+git:
+  user:
+    name: octocat
+    email: octocat@example.com
+`))
+	if err != nil {
+		t.Fatalf("LoadConfig() error = %v", err)
+	}
+	if work.Git.User.Name != "octocat" || work.Git.User.Email != "octocat@example.com" {
+		t.Errorf("Git = %+v, want octocat identity", work.Git)
+	}
+}
+
 func TestLoadConfigReadsCron(t *testing.T) {
 	work, err := LoadConfig(writeConfig(t, `
 cron: "0 9 * * 1-5"
@@ -144,4 +161,64 @@ func writeConfig(t *testing.T, content string) string {
 		t.Fatalf("write work config: %v", err)
 	}
 	return path
+}
+
+func TestLoadConfigResolvesGitIdentityDefaultsAndOverrides(t *testing.T) {
+	tests := []struct {
+		name      string
+		git       string
+		wantName  string
+		wantEmail string
+	}{
+		{
+			name:      "defaults",
+			git:       "",
+			wantName:  "ralph-zon[bot]",
+			wantEmail: "ralph-zon[bot]@users.noreply.github.com",
+		},
+		{
+			name: "partial name",
+			git: `git:
+  user:
+    name: octocat
+`,
+			wantName:  "octocat",
+			wantEmail: "ralph-zon[bot]@users.noreply.github.com",
+		},
+		{
+			name: "partial email",
+			git: `git:
+  user:
+    email: octocat@example.com
+`,
+			wantName:  "ralph-zon[bot]",
+			wantEmail: "octocat@example.com",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			work, err := LoadConfig(writeConfig(t, "command: [run]\nattempts: 1\n"+tt.git))
+			if err != nil {
+				t.Fatalf("LoadConfig() error = %v", err)
+			}
+			if work.Git == nil {
+				t.Fatal("Git = nil, want a resolved identity")
+			}
+			if work.Git.User.Name != tt.wantName || work.Git.User.Email != tt.wantEmail {
+				t.Errorf("Git = %+v, want %q <%q>", work.Git.User, tt.wantName, tt.wantEmail)
+			}
+		})
+	}
+}
+
+func TestLoadConfigRejectsEmptyGitIdentity(t *testing.T) {
+	for _, field := range []string{"name", "email"} {
+		t.Run(field, func(t *testing.T) {
+			_, err := LoadConfig(writeConfig(t, "command: [run]\nattempts: 1\ngit:\n  user:\n    "+field+": \" \"\n"))
+			if err == nil || !strings.Contains(err.Error(), "git.user."+field) {
+				t.Fatalf("LoadConfig() error = %v, want git.user.%s", err, field)
+			}
+		})
+	}
 }

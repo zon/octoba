@@ -199,10 +199,15 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 		attempts = workflow.DeadLetter.Attempts
 	}
 	command, args := workCommand(workflow, effectiveModel(cfg, workflow))
+	git, err := resolvedGit(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("resolve git identity: %w", err)
+	}
 	data, err := yaml.Marshal(apply.WorkConfig{
 		Command:    command,
 		Args:       args,
 		Repos:      cfg.Spec.Repos,
+		Git:        &git,
 		Input:      workflow.Input,
 		Schemas:    workflowSchemas(cfg, workflow),
 		Out:        workflow.Out,
@@ -224,6 +229,17 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 		},
 		Data: map[string]string{apply.WorkConfigMapKey: string(data)},
 	}, nil
+}
+
+func resolvedGit(cfg *apply.OctobaConfig) (config.Git, error) {
+	git := config.Git{}
+	if cfg.Spec.Git != nil {
+		git = *cfg.Spec.Git
+	}
+	if err := git.User.Resolve("spec.git.user"); err != nil {
+		return config.Git{}, err
+	}
+	return git, nil
 }
 
 func workflowSchemas(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow) map[string]map[string]any {

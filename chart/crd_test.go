@@ -93,6 +93,30 @@ func TestChartOctobaConfigCRDRequiresWorkflowFields(t *testing.T) {
 	}
 }
 
+func TestChartOctobaConfigCRDListsGitIdentity(t *testing.T) {
+	resources := render(t, baseValues("shop"))
+	version := chartCRDVersion(t, find(t, resources, "CustomResourceDefinition", "", "octobaconfigs.octoba.io"))
+
+	git := chartCRDNestedMap(
+		t,
+		version,
+		"schema", "openAPIV3Schema", "properties", "spec", "properties", "git",
+	)
+	if got, _, _ := unstructured.NestedString(git, "type"); got != "object" {
+		t.Errorf("git type = %q, want object", got)
+	}
+	user := chartCRDNestedMap(t, git, "properties", "user")
+	if got, _, _ := unstructured.NestedString(user, "type"); got != "object" {
+		t.Errorf("git.user type = %q, want object", got)
+	}
+	for _, field := range []string{"name", "email"} {
+		property := chartCRDNestedMap(t, user, "properties", field)
+		if got, _, _ := unstructured.NestedString(property, "type"); got != "string" {
+			t.Errorf("git.user.%s type = %q, want string", field, got)
+		}
+	}
+}
+
 func TestChartOctobaConfigCRDListsWebhooks(t *testing.T) {
 	resources := render(t, baseValues("shop"))
 	version := chartCRDVersion(t, find(t, resources, "CustomResourceDefinition", "", "octobaconfigs.octoba.io"))

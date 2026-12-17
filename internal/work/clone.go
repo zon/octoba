@@ -34,6 +34,8 @@ type Clone struct {
 	KnownHosts string
 	Token      string
 	Host       string
+	GitName    string
+	GitEmail   string
 }
 
 // Cloner clones one repository into its work directory.
@@ -167,8 +169,9 @@ func sshCloneCommand(ctx context.Context, clone Clone) (*exec.Cmd, func(), error
 	}
 	sshCommand := gitSSHCommand(privateKey, clone.KnownHosts)
 	command := exec.CommandContext(ctx, "git", cloneArgs(clone)...)
-	command.Env = setEnvironment(os.Environ(), "GIT_TERMINAL_PROMPT", "0")
-	command.Env = setEnvironment(command.Env, "GIT_SSH_COMMAND", sshCommand)
+	environment := setEnvironment(os.Environ(), "GIT_TERMINAL_PROMPT", "0")
+	environment = setEnvironment(environment, "GIT_SSH_COMMAND", sshCommand)
+	command.Env = applyGitIdentity(environment, clone.GitName, clone.GitEmail)
 	return command, cleanup, nil
 }
 
@@ -201,10 +204,23 @@ func httpsCloneCommand(ctx context.Context, clone Clone) (*exec.Cmd, func(), err
 	}
 	environment = setEnvironment(environment, "GH_CONFIG_DIR", configDir)
 	environment = configureCredentialHelper(environment, host)
+	environment = applyGitIdentity(environment, clone.GitName, clone.GitEmail)
 
 	command := exec.CommandContext(ctx, "git", cloneArgs(clone)...)
 	command.Env = environment
 	return command, cleanup, nil
+}
+
+func applyGitIdentity(environment []string, name, email string) []string {
+	if name != "" {
+		environment = setEnvironment(environment, "GIT_AUTHOR_NAME", name)
+		environment = setEnvironment(environment, "GIT_COMMITTER_NAME", name)
+	}
+	if email != "" {
+		environment = setEnvironment(environment, "GIT_AUTHOR_EMAIL", email)
+		environment = setEnvironment(environment, "GIT_COMMITTER_EMAIL", email)
+	}
+	return environment
 }
 
 func cloneArgs(clone Clone) []string {
