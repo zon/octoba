@@ -24,6 +24,7 @@ It SHALL carry `app.kubernetes.io/managed-by: Octoba`, `app.kubernetes.io/part-o
 * `deadLetter` — optional default dead letter
 * `openCodeSecret` — optional OpenCode Secret name
 * `secrets` — optional default Secret mounts
+* `git` — optional Git user identity
 * `repos` — optional Git repositories
 * `webhooks` — optional GitHub webhook list
 * `triggers` — optional subject-triggered workflow list
@@ -123,6 +124,7 @@ It SHALL:
 * Load each schema file, then copy the documents, each trigger `input`, and each output `schema` into the CR
 * Move `namespace` to `metadata.namespace`
 * Set `publishImage` to the plain Octoba image when the config omits it
+* Set `git.user.name` and `git.user.email` to the configured values or their defaults
 * Set `openCodeSecret` when any trigger or schedule has an effective model
 
 #### Scenario: Shorthands are expanded
@@ -177,6 +179,19 @@ It SHALL:
 - WHEN apply converts the config
 - THEN its CR `name` holds the derived default
 
+#### Scenario: Git identity defaults during conversion
+
+- GIVEN a config without `git`
+- WHEN apply converts the config
+- THEN `spec.git.user.name` holds `ralph-zon[bot]`
+- AND `spec.git.user.email` holds `ralph-zon[bot]@users.noreply.github.com`
+
+#### Scenario: Git identity overrides are converted
+
+- GIVEN a config with `git.user.name` and `git.user.email`
+- WHEN apply converts the config
+- THEN `spec.git.user` holds the configured name and email
+
 ### Requirement: Spec Validation
 
 `octoba apply` SHALL validate the authoring config before it writes the resource. The controller SHALL validate the resource again.
@@ -190,6 +205,7 @@ The controller SHALL reject a resource when:
 * A trigger name exceeds 63 characters or a schedule name exceeds 52 characters after normalization
 * A schedule holds `subjects` or `input`, or uses input mapping
 * A schedule cron expression is invalid
+* A `git.user.name` or `git.user.email` value is empty
 * A schema document does not compile, or an input or output names a missing schema
 * A fanout output schema conflicts with an array
 * The `CronWorkflow` CRD is missing when the spec holds a schedule
@@ -207,6 +223,12 @@ A rejected resource SHALL set `Ready=False` with a reason and leave the last goo
 #### Scenario: Invalid webhook is rejected
 
 - GIVEN an `OctobaConfig` whose webhook names a wildcard subject or has an invalid event or filter
+- WHEN the controller reconciles it
+- THEN it sets `Ready=False` with `reason: Invalid`
+
+#### Scenario: Empty Git user identity is rejected
+
+- GIVEN an `OctobaConfig` with an empty `git.user.name` or `git.user.email`
 - WHEN the controller reconciles it
 - THEN it sets `Ready=False` with `reason: Invalid`
 
@@ -402,7 +424,7 @@ The WorkflowTemplate SHALL run `octoba work` with the connection and limits from
 
 A trigger WorkflowTemplate SHALL accept the source stream, epoch, sequence, subject, namespace, and workflow name as parameters, and SHALL pass the retry number. A schedule WorkflowTemplate SHALL accept the namespace and workflow name as parameters, SHALL pass the retry number, and SHALL use `{{workflow.name}}` as its run name. See [Schedule](schedule.md#requirement-cronworkflow-resource).
 
-The work ConfigMap SHALL hold the command, args, repos, outputs, dead-letter settings, the input schema reference, and the schema documents named by the workflow input and outputs. For a schedule it SHALL also hold the cron expression. It MUST NOT hold Secret data. It MUST NOT hold a schema document the workflow does not name. See [Schema Distribution](schema.md#requirement-schema-distribution).
+The work ConfigMap SHALL hold the command, args, repos, Git user identity, outputs, dead-letter settings, the input schema reference, and the schema documents named by the workflow input and outputs. For a schedule it SHALL also hold the cron expression. When the spec omits `git.user.name` or `git.user.email`, the controller SHALL use `ralph-zon[bot]` or `ralph-zon[bot]@users.noreply.github.com`. It MUST NOT hold Secret data. It MUST NOT hold a schema document the workflow does not name. See [Schema Distribution](schema.md#requirement-schema-distribution).
 
 The CronWorkflow SHALL reference the schedule's WorkflowTemplate and hold the schedule fields. See [Schedule](schedule.md#requirement-cronworkflow-resource).
 
@@ -440,6 +462,12 @@ The controller SHALL delete generated resources that the spec no longer produces
 - WHEN the controller renders the trigger work ConfigMap
 - THEN the ConfigMap holds the named document
 - AND it does not hold the unused document
+
+#### Scenario: Work ConfigMap holds the Git identity
+
+- GIVEN an `OctobaConfig` with `git.user.name` and `git.user.email`
+- WHEN the controller renders a work ConfigMap
+- THEN it holds the configured name and email
 
 #### Scenario: Generated resources are owned
 

@@ -154,6 +154,45 @@ The top-level `publishImage` MUST use the same forms. It SHALL set the image for
 - WHEN the config is validated
 - THEN the command reports an error naming `publishImage.repository`
 
+### Requirement: Git Identity
+
+A config MAY set `git.user.name` and `git.user.email`. `git.user.name` MUST default to `ralph-zon[bot]`. `git.user.email` MUST default to `ralph-zon[bot]@users.noreply.github.com`. Each field MUST be non-empty when set. A workflow MUST NOT override them.
+
+The values MUST NOT use input mapping.
+
+#### Scenario: Default Git identity
+
+- GIVEN a config without `git`
+- WHEN the config is validated
+- THEN `git.user.name` is `ralph-zon[bot]`
+- AND `git.user.email` is `ralph-zon[bot]@users.noreply.github.com`
+
+#### Scenario: Explicit Git identity
+
+- GIVEN a config with `git.user.name: octocat` and `git.user.email: octocat@example.com`
+- WHEN the config is validated
+- THEN `git.user.name` is `octocat`
+- AND `git.user.email` is `octocat@example.com`
+
+#### Scenario: Partial Git identity override
+
+- GIVEN a config with `git.user.name: octocat` and no `git.user.email`
+- WHEN the config is validated
+- THEN `git.user.name` is `octocat`
+- AND `git.user.email` is `ralph-zon[bot]@users.noreply.github.com`
+
+#### Scenario: Empty Git identity field is rejected
+
+- GIVEN a config with an empty or whitespace-only `git.user.name` or `git.user.email`
+- WHEN the config is validated
+- THEN the command reports an error naming the field
+
+#### Scenario: Mapping in a Git identity
+
+- GIVEN `git.user.name` or `git.user.email` that contains an input mapping
+- WHEN the config is validated
+- THEN the command reports an error naming the field
+
 ### Requirement: Repository List
 
 A config MAY set `repos` as a list. Every trigger and schedule in the file MUST use the same list. An entry MAY be a string or an object. A string MUST be short form for `{uri: <string>}`.
@@ -816,7 +855,7 @@ A trigger workflow's `prompt`, `command`, `args`, and every output `default` MAY
 
 A schedule workflow MUST NOT contain input mapping. It has no source message.
 
-Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, `deadLetter`, `secrets`, `repos`, `input`, an output string, or the output `subject`, `env`, `file`, or `schema`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
+Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, `deadLetter`, `secrets`, `git`, `repos`, `input`, an output string, or the output `subject`, `env`, `file`, or `schema`. A mapping in any of those fields MUST be an error. `octoba work` resolves the mapping at runtime.
 
 #### Scenario: Mapping in allowed trigger fields
 
@@ -834,7 +873,7 @@ Input mapping MUST NOT appear in `context`, `name`, `subjects`, `cron`, `image`,
 
 #### Scenario: Mapping in a disallowed field
 
-- GIVEN a `context`, workflow `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, or `deadLetter`, a `repos`, `secrets`, or `input` field, or an output `schema`, that contains an input mapping
+- GIVEN a `context`, workflow `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, or `deadLetter`, a `git`, `repos`, `secrets`, or `input` field, or an output `schema`, that contains an input mapping
 - WHEN the config is validated
 - THEN the command reports an error naming the field
 
