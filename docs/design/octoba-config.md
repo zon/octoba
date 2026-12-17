@@ -46,6 +46,10 @@ spec:
   secrets:
   - name: shared
     destDir: /etc/octoba/secrets/shared
+  git:
+    user:
+      name: ralph-zon[bot]
+      email: ralph-zon[bot]@users.noreply.github.com
   repos:
   - uri: github.com/zon/octoba
     dir: octoba
@@ -90,6 +94,7 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 | `deadLetter` | no | Default dead-letter settings |
 | `openCodeSecret` | no | Existing OpenCode Secret to mount |
 | `secrets` | no | Default Secret mounts |
+| `git` | no | Git author and committer identity for workflows |
 | `repos` | no | Git repositories the work step clones |
 | `webhooks` | no | GitHub webhook filter list |
 | `triggers` | no | Subject-triggered workflow list |
@@ -97,7 +102,7 @@ The resource is rigid. It uses objects, not strings. It lists triggers and sched
 
 A config holds at least one trigger, schedule, or webhook. The CRD allows each list to be empty. The controller rejects a resource with none.
 
-`image` and `publishImage` hold `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `schemas` maps a name to a JSON Schema document. [`octoba apply`](commands.md#octoba-apply) reads a schema file and stores the document, so `spec.schemas` never holds a path. `secrets` entries hold `name`, `destFile`, and `destDir`. `repos` entries hold `uri`, `dir`, `branch`, `workingDir`, and `githubInstallationId`.
+`image` and `publishImage` hold `repository` and `tag`. `deadLetter` holds `subject` and `attempts`. `schemas` maps a name to a JSON Schema document. [`octoba apply`](commands.md#octoba-apply) reads a schema file and stores the document, so `spec.schemas` never holds a path. `secrets` entries hold `name`, `destFile`, and `destDir`. `git.user` holds the resolved `name` and `email`, defaulting to `ralph-zon[bot]` and `ralph-zon[bot]@users.noreply.github.com`. `repos` entries hold `uri`, `dir`, `branch`, `workingDir`, and `githubInstallationId`.
 
 A webhook holds:
 

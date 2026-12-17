@@ -12,6 +12,7 @@ model: string           # default OpenCode model
 schemas: {<name>: <jsonschema | file>} # schemas that validate input and output
 deadLetter: <subject | <dead-letter>> # default for every trigger and schedule
 secrets: [<secret>]     # mounts on every trigger and schedule
+git: <git>              # Git identity for workflow commits, defaults to Ralph's
 repos: [<repo>]
 webhooks:
   <subject>: <webhook>
@@ -30,6 +31,7 @@ schedule:
 * `schemas` — Maps a name to a JSON Schema document. Workflow input and output may name one. See [Schema](#schemas)
 * `deadLetter` — Default settings for a workflow that fails. See [Dead Letter](#dead-letter)
 * `secrets` — Mounts Secrets on every workflow. A workflow can add or override a mount. See [Secrets](#secrets)
+* `git` — Sets the Git author and committer identity for workflows. It defaults to Ralph's bot identity. See [Git](#git)
 * `<repo>` — Lists Git repositories the work step clones before it runs the workflow command. See [Repos](#repos)
 * `<webhooks>` — Maps a target NATS subject to a [webhook](#webhooks)
 * `<triggers>` — Maps a NATS subject pattern to a [trigger](#triggers)
@@ -116,6 +118,23 @@ It also accepts an object:
 subject: string   # required
 attempts: integer # default: 1, work only
 ```
+
+## Git
+
+`git` sets the Git author and committer identity for workflow commands.
+
+```yaml
+git:
+  user:
+    name: string  # default: ralph-zon[bot]
+    email: string # default: ralph-zon[bot]@users.noreply.github.com
+```
+
+`git.user.name` defaults to `ralph-zon[bot]`. `git.user.email` defaults to `ralph-zon[bot]@users.noreply.github.com`. Each must be non-empty when set. A workflow cannot override them.
+
+The work step uses the identity for Git operations in the step. Commits and tags the workflow command creates use it. It overrides the work image's Git identity. See [Work](work.md#repositories).
+
+The values cannot use input mapping.
 
 ## Repos
 
@@ -322,7 +341,7 @@ A trigger workflow's `prompt`, `command`, `args`, and output `default` may conta
 
 A schedule workflow cannot use input mapping. It has no source message.
 
-`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, `deadLetter`, `secrets`, `repos`, and `input` fields cannot use input mapping.
+`octoba work` resolves the mapping at runtime. The `context`, `name`, `subjects`, `cron`, `image`, `publishImage`, `model`, `deadLetter`, `secrets`, `git`, `repos`, and `input` fields cannot use input mapping.
 
 ### Output
 
