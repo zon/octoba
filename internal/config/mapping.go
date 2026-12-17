@@ -27,6 +27,9 @@ func (c *Config) validateInputMappings() error {
 	if err := validateSecretMappings(c.Secrets, c.File, "secrets"); err != nil {
 		return err
 	}
+	if err := validateGitMappings(c.Git, c.File); err != nil {
+		return err
+	}
 
 	for _, pattern := range triggerPatterns(c.Triggers) {
 		workflow := c.Triggers[pattern]

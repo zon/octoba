@@ -50,6 +50,7 @@ type Config struct {
 	PublishImage    *Image               `yaml:"publishImage"`
 	Model           string               `yaml:"model"`
 	Schemas         map[string]*Schema   `yaml:"schemas"`
+	Git             Git                  `yaml:"git"`
 	DeadLetter      *DeadLetter          `yaml:"deadLetter"`
 	Secrets         []Secret             `yaml:"secrets"`
 	Repos           []Repo               `yaml:"repos"`
@@ -244,6 +245,9 @@ func loadFile(root string, load loadOptions) (*Config, error) {
 	}
 	if config.PublishImage == nil {
 		config.PublishImage = DefaultPublishImage()
+	}
+	if err := config.resolveGit(); err != nil {
+		return nil, err
 	}
 	if err := config.resolveSchemas(root); err != nil {
 		return nil, err
