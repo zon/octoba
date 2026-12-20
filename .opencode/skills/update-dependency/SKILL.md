@@ -43,8 +43,8 @@ In a workflow, read the dependency item from `/inputs/body.json`. When the user 
    - Update the manifest and lockfile with the package manager, not by hand.
    - Update a pin outside a manifest in the file that sets it, and in every place that repeats it. When copies of one pin already disagree, align every copy to the new version.
    - Fix the code the update breaks.
-   - When that fix changes a component boundary, public API, or data model, the change is significant. Write a spec and project as described in [docs/zpecs/specs.md](docs/zpecs/specs.md) and [docs/zpecs/project.md](docs/zpecs/project.md), and a design under `docs/design`, before coding it.
-   - Otherwise the change is small. Add no design, spec, or project. An update that passes verification without a code change is small, even across a major version.
+   - When that fix changes a component boundary, public API, or data model, the change is significant. Write a spec and project as described in [docs/zpecs/specs.md](docs/zpecs/specs.md) and [docs/zpecs/project.md](docs/zpecs/project.md), before coding it.
+   - Otherwise the change is small. Add no spec or project. An update that passes verification without a code change is small, even across a major version.
    - Follow the repository's rules for changelogs and version bumps.
 
 7. **Verify.** Run the build and tests, and fix what the update breaks before reporting. When the update changes a container image or a tool in it, build the image before reporting.

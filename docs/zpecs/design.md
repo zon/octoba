@@ -2,11 +2,22 @@
 
 How to write high level design docs.
 
+## Formats
+
+### Objectives
+
+Objective docs live in `design/objectives/`. They outline at a high level what the repo should do.
+
+### Experience
+
+Experience docs live in `design/experience/`. They outline at a high level how the repo meets its objectives through user experience, such as a CLI tool, website, app interaction flow, or API design.
+
 ## Organization
 
-* Follow milestones. Everything mentioned in next milestone should have a complete design
+* Separate objective and experience docs by scope. Each doc covers one scope
 * Keep scope narrow. Major design elements should have their own files
-* Keep in the repo's `/docs/design` directory
+* Include a `README.md` in `design/` that indexes all objective and experience docs
+* Follow milestones. Everything mentioned in next milestone should have a complete design
 
 ## Writing
 
