@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	argoVersion              = "v4.1.7"
+	argoVersion              = "v4.1.8"
 	argoNamespace            = "argo"
 	argoControllerDeployment = "workflow-controller"
 	argoInstallManifestURL   = "https://github.com/argoproj/argo-workflows/releases/download/%s/install.yaml"
