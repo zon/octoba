@@ -59,7 +59,7 @@ func TestValidateNATS(t *testing.T) {
 	}{
 		{
 			name:    "supported server",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(valid),
 		},
 		{
@@ -68,15 +68,21 @@ func TestValidateNATS(t *testing.T) {
 			stream:  stream(valid),
 		},
 		{
-			name:    "server minor version",
-			version: "2.10",
+			name:    "server without patch version",
+			version: "2.16",
 			stream:  stream(valid),
 		},
 		{
 			name:    "old server",
 			version: "2.9.11",
 			stream:  stream(valid),
-			wantErr: []string{"server version", "2.9.11", "2.10"},
+			wantErr: []string{"server version", "2.9.11", "2.15.4"},
+		},
+		{
+			name:    "old server patch version",
+			version: "2.15.3",
+			stream:  stream(valid),
+			wantErr: []string{"server version", "2.15.3", "2.15.4"},
 		},
 		{
 			name:    "unparseable server version",
@@ -86,59 +92,59 @@ func TestValidateNATS(t *testing.T) {
 		},
 		{
 			name:    "missing stream",
-			version: "2.10.0",
+			version: "2.15.4",
 			err:     nats.ErrStreamNotFound,
 			wantErr: []string{"stream", "octoba"},
 		},
 		{
 			name:    "interest retention",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.InterestPolicy, MaxAge: 24 * time.Hour, Duplicates: 2 * time.Hour}),
 			wantErr: []string{"retention"},
 		},
 		{
 			name:    "work queue retention",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.WorkQueuePolicy, MaxAge: 24 * time.Hour, Duplicates: 2 * time.Hour}),
 			wantErr: []string{"retention"},
 		},
 		{
 			name:    "max age equal to dispatch timeout",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: timeout, Duplicates: timeout}),
 			wantErr: []string{"max_age", "dispatch timeout"},
 		},
 		{
 			name:    "max age shorter than dispatch timeout",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 30 * time.Minute, Duplicates: timeout}),
 			wantErr: []string{"max_age", "dispatch timeout"},
 		},
 		{
 			name:    "unlimited max age",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, Duplicates: 2 * time.Hour}),
 		},
 		{
 			name:    "duplicate window shorter than dispatch timeout",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 24 * time.Hour, Duplicates: 30 * time.Minute}),
 			wantErr: []string{"duplicate_window", "dispatch timeout"},
 		},
 		{
 			name:    "duplicate window equal to dispatch timeout",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 24 * time.Hour, Duplicates: timeout}),
 		},
 		{
 			name:    "duplicate window longer than max age",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 2 * time.Hour, Duplicates: 3 * time.Hour}),
 			wantErr: []string{"duplicate_window", "max_age"},
 		},
 		{
 			name:    "duplicate window equal to max age",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  stream(nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 2 * time.Hour, Duplicates: 2 * time.Hour}),
 		},
 	}
@@ -168,7 +174,7 @@ func TestValidateNATS(t *testing.T) {
 
 func TestValidateNATSWrapsLookupError(t *testing.T) {
 	want := errors.New("connection lost")
-	client := &fakeNATS{version: "2.10.0", err: want}
+	client := &fakeNATS{version: "2.15.4", err: want}
 
 	err := ValidateNATS(client, "octoba", time.Hour)
 

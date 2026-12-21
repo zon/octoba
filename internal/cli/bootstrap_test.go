@@ -336,41 +336,41 @@ func TestBootstrapValidatesNATS(t *testing.T) {
 			name:    "old server",
 			version: "2.9.0",
 			stream:  validStream(),
-			wantErr: []string{"server version", "2.10"},
+			wantErr: []string{"server version", "2.15.4"},
 		},
 		{
 			name:    "missing stream",
-			version: "2.10.0",
+			version: "2.15.4",
 			err:     nats.ErrStreamNotFound,
 			wantErr: []string{"stream", "octoba"},
 		},
 		{
 			name:    "unsupported retention",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  &nats.StreamInfo{Config: nats.StreamConfig{Retention: nats.InterestPolicy, MaxAge: 24 * time.Hour, Duplicates: 2 * time.Hour}},
 			wantErr: []string{"retention"},
 		},
 		{
 			name:    "max age does not cover the dispatch timeout",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  &nats.StreamInfo{Config: nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 30 * time.Minute, Duplicates: 2 * time.Hour}},
 			wantErr: []string{"max_age", "dispatch timeout"},
 		},
 		{
 			name:    "duplicate window is too short",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  &nats.StreamInfo{Config: nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 24 * time.Hour, Duplicates: 30 * time.Minute}},
 			wantErr: []string{"duplicate_window", "dispatch timeout"},
 		},
 		{
 			name:    "duplicate window exceeds max age",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  &nats.StreamInfo{Config: nats.StreamConfig{Retention: nats.LimitsPolicy, MaxAge: 2 * time.Hour, Duplicates: 3 * time.Hour}},
 			wantErr: []string{"duplicate_window", "max_age"},
 		},
 		{
 			name:    "valid stream",
-			version: "2.10.0",
+			version: "2.15.4",
 			stream:  &nats.StreamInfo{Config: valid},
 		},
 	}
@@ -427,7 +427,7 @@ func TestBootstrapChangesNoResources(t *testing.T) {
 			objects := append(sentinelBootstrapResources(tt.namespace), secret)
 			client := fake.NewSimpleClientset(objects...)
 			connect := func(bootstrap.Connection, *corev1.Secret) (bootstrap.NATSClient, error) {
-				return &cliFakeNATS{version: "2.10.0", stream: validStream()}, nil
+				return &cliFakeNATS{version: "2.15.4", stream: validStream()}, nil
 			}
 			options := bootstrapOptions{
 				Namespace:       tt.namespace,
