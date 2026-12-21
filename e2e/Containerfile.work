@@ -6,9 +6,9 @@ FROM --platform=linux/amd64 ${RELEASE_IMAGE} AS release
 
 FROM --platform=linux/amd64 alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
-ARG OPENCODE_VERSION=2.5.1
+ARG OPENCODE_VERSION=2.6.6
 
-RUN apk add --no-cache bash ca-certificates curl git github-cli
+RUN apk add --no-cache bash ca-certificates curl git github-cli libstdc++
 
 RUN export HOME=/root \
     && curl -fsSL https://opencode.ai/v2/install | bash -s -- --version "${OPENCODE_VERSION}" --no-modify-path
