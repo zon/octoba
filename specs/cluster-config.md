@@ -231,7 +231,7 @@ It SHALL refresh the copy on install and upgrade. It MUST NOT remove the source 
 It SHALL fail when:
 
 * The Secret has keys for more than one auth method
-* The server is older than 2.10
+* The server is older than 2.15.4
 * The stream does not exist or does not use `limits` retention
 * The stream limits do not cover `dispatchTimeout`
 
@@ -304,7 +304,7 @@ The stream MUST use `limits` retention. Octoba SHALL use the stream creation tim
 - THEN it fails naming the retention
 
 #### Scenario: Old NATS server
-- GIVEN a server older than 2.10
+- GIVEN a server older than 2.15.4
 - WHEN the user runs `octoba bootstrap`
 - THEN it fails naming the server version
 

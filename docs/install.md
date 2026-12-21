@@ -5,7 +5,7 @@ How to install an Octoba release. See [Release](design/release.md) for the image
 ## Prerequisites
 
 * A Kubernetes cluster with [Argo Workflows](design/argo.md).
-* NATS 2.10 or later with JetStream and the stream described in [Cluster Config](design/cluster-config.md#stream).
+* NATS 2.15.4 or later with JetStream and the stream described in [Cluster Config](design/cluster-config.md#stream).
 * The NATS Secret described in [Cluster Config](design/cluster-config.md#secret).
 
 ## Steps

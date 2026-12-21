@@ -91,7 +91,7 @@ Checks the NATS Secret and stream against the [cluster config](cluster-config.md
 It fails when:
 
 * The Secret has keys for more than one auth method.
-* The server is older than 2.10.
+* The server is older than 2.15.4.
 * The stream does not exist or does not use `limits` retention.
 * The stream limits do not cover `dispatchTimeout`.
 

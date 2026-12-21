@@ -11,7 +11,8 @@ import (
 
 const (
 	minimumNATSMajor = 2
-	minimumNATSMinor = 10
+	minimumNATSMinor = 15
+	minimumNATSPatch = 4
 )
 
 // NATSClient is the subset of a NATS connection that Octoba needs.
@@ -40,17 +41,17 @@ func ValidateNATS(client NATSClient, stream string, dispatchTimeout time.Duratio
 }
 
 func validateServerVersion(version string) error {
-	major, minor, ok := parseServerVersion(version)
+	major, minor, patch, ok := parseServerVersion(version)
 	if !ok {
 		return fmt.Errorf("NATS server version %q: cannot parse", version)
 	}
-	if major < minimumNATSMajor || (major == minimumNATSMajor && minor < minimumNATSMinor) {
-		return fmt.Errorf("NATS server version %q: requires 2.10 or later", version)
+	if major < minimumNATSMajor || (major == minimumNATSMajor && (minor < minimumNATSMinor || (minor == minimumNATSMinor && patch < minimumNATSPatch))) {
+		return fmt.Errorf("NATS server version %q: requires 2.15.4 or later", version)
 	}
 	return nil
 }
 
-func parseServerVersion(version string) (int, int, bool) {
+func parseServerVersion(version string) (int, int, int, bool) {
 	core := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	if index := strings.IndexAny(core, "-+"); index >= 0 {
 		core = core[:index]
@@ -58,17 +59,24 @@ func parseServerVersion(version string) (int, int, bool) {
 
 	parts := strings.Split(core, ".")
 	if len(parts) < 2 {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	major, err := strconv.Atoi(parts[0])
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	minor, err := strconv.Atoi(parts[1])
 	if err != nil {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	return major, minor, true
+	patch := 0
+	if len(parts) >= 3 {
+		patch, err = strconv.Atoi(parts[2])
+		if err != nil {
+			return 0, 0, 0, false
+		}
+	}
+	return major, minor, patch, true
 }
 
 func validateStream(name string, config nats.StreamConfig, dispatchTimeout time.Duration) error {

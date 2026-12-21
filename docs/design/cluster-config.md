@@ -41,7 +41,7 @@ See [Secret](#secret) for the required keys. See [NATS Connection](nats-connecti
 
 `stream` names the JetStream stream that carries application messages. The cluster administrator creates it. The chart records it from `nats.stream`. `octoba work` and the webhook gateway publish to it. The [controller](controller.md) consumes it.
 
-The NATS server must be 2.10 or later. See [Consumers](consumers.md#filters).
+The NATS server must be 2.15.4 or later. See [Consumers](consumers.md#filters).
 
 A publisher waits only for the stream to store the message. It does not wait for a consumer or a Workflow. A message may have no consumer, and a consumer may fail after the publisher succeeds.
 
