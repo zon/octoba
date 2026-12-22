@@ -8,7 +8,7 @@
 
 ## Repositories
 
-* Repository owners manage only their repository config.
+* Repository owners manage only their [repository config](../experience/config.md).
 * They keep `.octoba/config.yaml` in the repository and use the CLI to apply or remove it. See [OctobaConfig](../experience/octoba-config.md) and [Commands](../experience/commands.md).
 * The controller creates, updates, and deletes the Argo resources, stream subjects, consumers, and webhook routes for each config. See [Controller](../experience/controller.md).
 * The controller rejects a config outside an allowed namespace or one that conflicts with another repository.
