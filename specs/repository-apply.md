@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Apply and delete a repository's `OctobaConfig` and the Secrets it needs. The controller owns rendering, stream changes, webhook routes, and consumers. See [Commands Design](../docs/design/commands.md#octoba-apply), [OctobaConfig Design](../docs/design/octoba-config.md), and [Git Auth Design](../docs/design/git-auth.md).
+Apply and delete a repository's `OctobaConfig` and the Secrets it needs. The controller owns rendering, stream changes, webhook routes, and consumers. See [Commands Design](../docs/design/experience/commands.md#octoba-apply), [OctobaConfig Design](../docs/design/experience/octoba-config.md), and [Git Auth Design](../docs/design/experience/git-auth.md).
 
 ## Requirements
 

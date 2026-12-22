@@ -12,7 +12,7 @@ Compute each version from its value on `main`, not from the version already on `
 * minor — new backward-compatible behavior or chart feature
 * patch — fixes and other backward-compatible changes to existing behavior
 
-See [Release Design](docs/design/release.md#version-file) for how the pipeline uses the files.
+See [Release Design](docs/design/experience/release.md#version-file) for how the pipeline uses the files.
 
 ## Zpecs
 

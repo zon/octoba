@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Run a workflow on a cron schedule. The controller owns one Argo `CronWorkflow` per schedule, and `octoba work` runs the scheduled command without a source message. See [Schedule Design](../docs/design/schedule.md), [Config](config.md#requirement-schedule-definition), and [Work](work.md).
+Run a workflow on a cron schedule. The controller owns one Argo `CronWorkflow` per schedule, and `octoba work` runs the scheduled command without a source message. See [Schedule Design](../docs/design/experience/schedule.md), [Config](config.md#requirement-schedule-definition), and [Work](work.md).
 
 ## Requirements
 
@@ -217,7 +217,7 @@ The dead letter SHALL carry a `failure` object with `phase` set to `work`, the w
 
 It SHALL carry `Octoba-Phase`, `Octoba-Workflow`, `Octoba-Namespace`, `Octoba-Attempt`, `Octoba-Error`, `Octoba-Time`, `Octoba-Schedule`, and `Octoba-Run` headers. It MUST NOT carry stream, epoch, sequence, or subject headers.
 
-`Nats-Msg-Id` SHALL be deterministic from the run name, target namespace, workflow name, and phase. A retry within the duplicate window MUST NOT publish a second dead letter. See [Dead Letter Design](../docs/design/dead-letter.md#schedule).
+`Nats-Msg-Id` SHALL be deterministic from the run name, target namespace, workflow name, and phase. A retry within the duplicate window MUST NOT publish a second dead letter. See [Dead Letter Design](../docs/design/experience/dead-letter.md#schedule).
 
 A schedule step MUST NOT exit with code 3.
 

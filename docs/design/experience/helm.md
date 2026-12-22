@@ -126,8 +126,8 @@ The [controller](controller.md) creates the WorkflowTemplates, work ConfigMaps, 
 
 ## Install
 
-Create the Octoba namespace, the repo namespaces, the NATS Secret, and the stream first. Then run [`octoba bootstrap`](commands.md#octoba-bootstrap) to check the Secret and stream, and install the chart. Set `webhooks.enabled` when the cluster receives GitHub webhooks. See [Install](../install.md).
+Create the Octoba namespace, the repo namespaces, the NATS Secret, and the stream first. Then run [`octoba bootstrap`](commands.md#octoba-bootstrap) to check the Secret and stream, and install the chart. Set `webhooks.enabled` when the cluster receives GitHub webhooks. See [Install](../../install.md).
 
 Install the CRD before the controller and before `octoba apply`. The chart does both.
 
-Upgrade with `helm upgrade` before re-applying repository configs. The chart replaces its resources in place. See [Upgrade](../upgrade.md).
+Upgrade with `helm upgrade` before re-applying repository configs. The chart replaces its resources in place. See [Upgrade](../../upgrade.md).

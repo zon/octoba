@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Validate workflow input and output bodies against named JSON Schema documents. See [Schema Design](../docs/design/schema.md#named-schemas).
+Validate workflow input and output bodies against named JSON Schema documents. See [Schema Design](../docs/design/experience/schema.md#named-schemas).
 
 ## Requirements
 
