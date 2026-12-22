@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, webhook, trigger, schedule, workflow, prompt, OpenCode model, subject, input, output, and schema settings. It also defines schema files, workflow prompts, OpenCode models, schedule cron expressions, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/config.md), [Schema Design](../docs/design/schema.md#named-schemas), and [Schedule Design](../docs/design/schedule.md).
+Parse and validate the `.octoba/config.yaml` repository config, resolve its defaults, and derive the repository, webhook, trigger, schedule, workflow, prompt, OpenCode model, subject, input, output, and schema settings. It also defines schema files, workflow prompts, OpenCode models, schedule cron expressions, and the string shorthands that [`octoba apply`](repository-apply.md#requirement-apply-command) converts to [`OctobaConfig`](octoba-config.md). See [Config Design](../docs/design/experience/config.md), [Schema Design](../docs/design/experience/schema.md#named-schemas), and [Schedule Design](../docs/design/experience/schedule.md).
 
 ## Requirements
 
@@ -197,7 +197,7 @@ The values MUST NOT use input mapping.
 
 A config MAY set `repos` as a list. Every trigger and schedule in the file MUST use the same list. An entry MAY be a string or an object. A string MUST be short form for `{uri: <string>}`.
 
-Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git@<host>:<path>` value MUST use SSH. An `ssh://` value MUST use SSH. An `https://` value MUST use HTTPS. Octoba MUST reject `http://` and any other scheme. It MUST reject userinfo, a query string, or a fragment. See [Git Auth](../docs/design/git-auth.md#transport).
+Each entry MUST set `uri` with a host and a path. A bare `<host>/<path>` or `git@<host>:<path>` value MUST use SSH. An `ssh://` value MUST use SSH. An `https://` value MUST use HTTPS. Octoba MUST reject `http://` and any other scheme. It MUST reject userinfo, a query string, or a fragment. See [Git Auth](../docs/design/experience/git-auth.md#transport).
 
 Octoba SHALL derive the default `dir` from the last path segment without a trailing `.git`. An entry MAY set `dir`, which MUST be one path segment and MUST NOT be empty, `.`, or `..`. Two entries in one config MUST NOT use the same `dir`.
 
@@ -205,7 +205,7 @@ An entry MAY set `branch`. When set, the work step checks out that branch. Witho
 
 An entry MAY set `workingDir`. It MUST default to `false`. At most one entry MAY set it to `true`. A second entry that sets it to `true` MUST be an error.
 
-An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUST be set only on an HTTPS repo. Without it, the work step resolves the installation. See [Git Auth](../docs/design/git-auth.md#installation).
+An entry MAY set `githubInstallationId`. It MUST hold a positive integer and MUST be set only on an HTTPS repo. Without it, the work step resolves the installation. See [Git Auth](../docs/design/experience/git-auth.md#installation).
 
 #### Scenario: String repository
 

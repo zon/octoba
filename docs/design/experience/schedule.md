@@ -89,9 +89,3 @@ The controller adds the schedule's dead-letter subject to the stream. See [Contr
 ## Delete
 
 [`octoba delete`](commands.md#octoba-delete) deletes the `OctobaConfig`. Garbage collection removes its CronWorkflows and the Workflows those CronWorkflows started. Workflows from triggers stay.
-
-## Non-Goals
-
-* Manual runs or backfill
-* Suspending a schedule without removing it
-* More than one workflow per cron key

@@ -1,7 +1,7 @@
 # Cluster Config Specification
 
 ## Purpose
-Cluster-wide Octoba settings, the Helm chart that installs the shared resources and the `OctobaConfig` CRD, and the bootstrap check. See [Cluster Config Design](../docs/design/cluster-config.md) and [Helm Design](../docs/design/helm.md).
+Cluster-wide Octoba settings, the Helm chart that installs the shared resources and the `OctobaConfig` CRD, and the bootstrap check. See [Cluster Config Design](../docs/design/experience/cluster-config.md) and [Helm Design](../docs/design/experience/helm.md).
 
 ## Requirements
 

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Deploy the webhook gateway with the Helm chart and turn signed GitHub webhook requests into stream messages on the subjects from repository configs. See [Webhooks Design](../docs/design/webhooks.md), [Webhooks Config Design](../docs/design/webhooks-config.md), [Config Webhooks](config.md#requirement-webhooks), [OctobaConfig](octoba-config.md#requirement-webhook-routes), and [Helm Design](../docs/design/helm.md#webhooks).
+Deploy the webhook gateway with the Helm chart and turn signed GitHub webhook requests into stream messages on the subjects from repository configs. See [Webhooks Design](../docs/design/experience/webhooks.md), [Webhooks Config Design](../docs/design/experience/webhooks-config.md), [Config Webhooks](config.md#requirement-webhooks), [OctobaConfig](octoba-config.md#requirement-webhook-routes), and [Helm Design](../docs/design/experience/helm.md#webhooks).
 
 ## Requirements
 

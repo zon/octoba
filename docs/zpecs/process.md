@@ -17,7 +17,7 @@ High level objectives, recorded in `milestones.md`. Milestones are separated by 
 
 ## Design Docs
 
-High level design docs in `design/` describing core concepts, their relationships, and key domain logic. Design docs define the language and structure of specs and code beneath them. A repo should gradually update its specs and code to follow the design.
+High level design docs live in `design/`. Objective docs in `design/objectives/` outline what the repo should do. Experience docs in `design/experience/` outline how the repo meets its objectives through user experience. Together they describe core concepts, their relationships, and key domain logic. Design docs define the language and structure of specs and code beneath them. A repo should gradually update its specs and code to follow the design.
 
 Design is its own step. Settle a scope's design before writing its specs or project.
 

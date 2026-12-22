@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Run one workflow step from a dispatched message or a scheduled run, validate its input and output schemas, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/work.md), [Dead Letter Design](../docs/design/dead-letter.md), [Config Specification](config.md#requirement-input-mapping), [Schema Specification](schema.md), and [Schedule Specification](schedule.md).
+Run one workflow step from a dispatched message or a scheduled run, validate its input and output schemas, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/experience/work.md), [Dead Letter Design](../docs/design/experience/dead-letter.md), [Config Specification](config.md#requirement-input-mapping), [Schema Specification](schema.md), and [Schedule Specification](schedule.md).
 
 ## Requirements
 
@@ -128,7 +128,7 @@ A scalar value SHALL resolve as its text. An object or array SHALL resolve as co
 
 ### Requirement: Repository Cloning
 
-`octoba work` SHALL read the repo list from the work ConfigMap. Before it runs the command, it SHALL clone each repo into `/workspace/<dir>`, where `<dir>` is the repo directory. It SHALL choose the transport from the repo `uri`. See [Git Auth](../docs/design/git-auth.md).
+`octoba work` SHALL read the repo list from the work ConfigMap. Before it runs the command, it SHALL clone each repo into `/workspace/<dir>`, where `<dir>` is the repo directory. It SHALL choose the transport from the repo `uri`. See [Git Auth](../docs/design/experience/git-auth.md).
 
 For an SSH repo, it SHALL clone `git@<host>:<path>` with the private key at `/etc/octoba/git/ssh-privatekey`. When the mounted Secret has `ssh-knownhosts`, it SHALL verify the host keys with that file. Otherwise it SHALL use the work image's known hosts.
 
@@ -468,7 +468,7 @@ The work ConfigMap SHALL hold the workflow's dead letter and attempt limit. A wo
 
 In trigger mode, after a work failure that follows a successful fetch and input validation, `octoba work` SHALL publish the work dead letter only on the last attempt. Every attempt SHALL exit with code 1 so Argo retries the earlier attempts. A dead-letter publish failure SHALL fail the step.
 
-In trigger mode, the dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body. An input failure SHALL use phase `input`.
+In trigger mode, the dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/experience/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body. An input failure SHALL use phase `input`.
 
 In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase. An input failure and a work failure for the same source message SHALL have different `Nats-Msg-Id` values. A retry within the duplicate window MUST NOT publish a second dead letter.
 

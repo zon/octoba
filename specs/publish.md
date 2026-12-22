@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Post a Workflow that publishes one message to a trigger subject. See [Commands Design](../docs/design/commands.md#octoba-publish-subject-file).
+Post a Workflow that publishes one message to a trigger subject. See [Commands Design](../docs/design/experience/commands.md#octoba-publish-subject-file).
 
 ## Requirements
 

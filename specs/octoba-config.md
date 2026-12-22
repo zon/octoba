@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define the `OctobaConfig` custom resource, its status, and the controller behavior that renders WorkflowTemplates, work ConfigMaps, CronWorkflows, webhook routes, and the stream consumer. See [OctobaConfig Design](../docs/design/octoba-config.md), [Controller Design](../docs/design/controller.md), and [Schedule Design](../docs/design/schedule.md).
+Define the `OctobaConfig` custom resource, its status, and the controller behavior that renders WorkflowTemplates, work ConfigMaps, CronWorkflows, webhook routes, and the stream consumer. See [OctobaConfig Design](../docs/design/experience/octoba-config.md), [Controller Design](../docs/design/experience/controller.md), and [Schedule Design](../docs/design/experience/schedule.md).
 
 ## Requirements
 
