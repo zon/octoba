@@ -95,10 +95,6 @@ triggers:
       - -c
       - |
         set -eu
-        mkdir -p "$HOME/.opencodereview"
-        jq '{provider: "deepseek", model: "deepseek-flash",
-          providers: {deepseek: {api_key: .providers.deepseek.settings.apiKey}}}' \
-          /etc/opencode/opencode.json > "$HOME/.opencodereview/config.json"
         ocr scan --format json --output /tmp/review-scan.json
         jq '[.comments[] | select(.severity == "critical" or .severity == "high" or .severity == "medium")]' /tmp/review-scan.json \
           | octoba output octoba.review.address

@@ -424,7 +424,7 @@ The WorkflowTemplate SHALL run `octoba work` with the connection and limits from
 
 A trigger WorkflowTemplate SHALL accept the source stream, epoch, sequence, subject, namespace, and workflow name as parameters, and SHALL pass the retry number. A schedule WorkflowTemplate SHALL accept the namespace and workflow name as parameters, SHALL pass the retry number, and SHALL use `{{workflow.name}}` as its run name. See [Schedule](schedule.md#requirement-cronworkflow-resource).
 
-The work ConfigMap SHALL hold the command, args, repos, Git user identity, outputs, dead-letter settings, the input schema reference, and the schema documents named by the workflow input and outputs. For a schedule it SHALL also hold the cron expression. When the spec omits `git.user.name` or `git.user.email`, the controller SHALL use `ralph-zon[bot]` or `ralph-zon[bot]@users.noreply.github.com`. It MUST NOT hold Secret data. It MUST NOT hold a schema document the workflow does not name. See [Schema Distribution](schema.md#requirement-schema-distribution).
+The work ConfigMap SHALL hold the command, args, effective model, repos, Git user identity, outputs, dead-letter settings, the input schema reference, and the schema documents named by the workflow input and outputs. For a schedule it SHALL also hold the cron expression. When the spec omits `git.user.name` or `git.user.email`, the controller SHALL use `ralph-zon[bot]` or `ralph-zon[bot]@users.noreply.github.com`. It MUST NOT hold Secret data. It MUST NOT hold a schema document the workflow does not name. See [Schema Distribution](schema.md#requirement-schema-distribution).
 
 The CronWorkflow SHALL reference the schedule's WorkflowTemplate and hold the schedule fields. See [Schedule](schedule.md#requirement-cronworkflow-resource).
 
@@ -468,6 +468,13 @@ The controller SHALL delete generated resources that the spec no longer produces
 - GIVEN an `OctobaConfig` with `git.user.name` and `git.user.email`
 - WHEN the controller renders a work ConfigMap
 - THEN it holds the configured name and email
+
+#### Scenario: Work ConfigMap holds the effective model
+
+- GIVEN a root model and a workflow with its own model
+- WHEN the controller renders the trigger work ConfigMaps
+- THEN the workflow without its own model holds the root model
+- AND the workflow with its own model holds the workflow model
 
 #### Scenario: Generated resources are owned
 

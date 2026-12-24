@@ -29,4 +29,5 @@
 * [Consumers](experience/consumers.md) — how the controller consumes the application stream
 * [Work](experience/work.md) — how a work step runs and publishes output
 * [OpenCode](experience/opencode.md) — how Octoba renders and mounts the OpenCode config
+* [OCR](experience/ocr.md) — how Octoba sets up OCR credentials for a work step
 * [Release](experience/release.md) — how Octoba builds, installs, and upgrades a release

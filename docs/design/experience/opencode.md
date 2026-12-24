@@ -50,6 +50,8 @@ The WorkflowTemplate mounts the Secret key `opencode.json` at `/etc/opencode/ope
 
 The controller mounts the Secret only when `spec.openCodeSecret` names a Secret.
 
+The work step also sets up OCR credentials from this config. See [OCR](ocr.md).
+
 ## Prompt
 
 A workflow sets exactly one of `prompt` and `command`. The controller renders a `prompt` workflow as:

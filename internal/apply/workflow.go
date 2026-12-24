@@ -140,6 +140,7 @@ type WorkConfig struct {
 	Schemas    map[string]map[string]any `yaml:"schemas,omitempty"`
 	Out        []config.Output           `yaml:"out,omitempty"`
 	DeadLetter *config.DeadLetter        `yaml:"deadLetter,omitempty"`
+	Model      string                    `yaml:"model,omitempty"`
 	Attempts   int                       `yaml:"attempts"`
 	Cron       string                    `yaml:"cron,omitempty"`
 }
@@ -277,6 +278,7 @@ func RenderWorkConfigMap(namespace string, workflow *config.Workflow, identity r
 		Schemas:    schemas,
 		Out:        workflow.Out,
 		DeadLetter: workflow.DeadLetter,
+		Model:      workflow.EffectiveModel,
 		Attempts:   attempts,
 	})
 	if err != nil {
