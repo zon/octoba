@@ -508,7 +508,7 @@ Two cron keys MAY name the same time and start separate workflows.
 
 A config MAY set a root `model`. A workflow MAY set its own `model`. A model MUST use `<provider>/<model>`, where the provider is the part before the first `/`. The provider and model parts MUST be non-empty. A workflow model MUST override the root model.
 
-A workflow's effective model MUST be its own model when set, otherwise the root model. The effective model SHALL set the `opencode --model` argument for a prompt workflow and SHALL signal that the workflow needs OpenCode credentials for its provider. Models MUST NOT use input mapping.
+A workflow's effective model MUST be its own model when set, otherwise the root model. The effective model SHALL set the `opencode --model` argument for a prompt workflow, SHALL signal that the workflow needs OpenCode credentials for its provider, and SHALL be held in the work ConfigMap for OCR credentials. Models MUST NOT use input mapping.
 
 #### Scenario: Root model applies
 

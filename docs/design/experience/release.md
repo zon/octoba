@@ -22,6 +22,8 @@ Install `git` and the [gh](https://cli.github.com/) CLI with the image's package
 
 A work image that runs `opencode` installs it with the OpenCode installer and pins the version.
 
+A work image that runs `ocr` includes it on `PATH`. OCR uses the same model and provider keys as OpenCode. See [OCR](ocr.md).
+
 A work image should use a binary from the same major version as the cluster. It keeps its own base and tools. Octoba does not check the image for the binary or tools. A workflow without them fails when it uses them. See [Work](work.md#step).
 
 ## Chart

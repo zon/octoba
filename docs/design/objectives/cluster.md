@@ -16,5 +16,5 @@
 ## Credentials
 
 * The controller, gateway, and work steps share one NATS credential.
-* Secrets for NATS, Git, OpenCode, and webhooks stay in Kubernetes. See [Git Auth](../experience/git-auth.md) and [OpenCode](../experience/opencode.md).
+* Secrets for NATS, Git, OpenCode, OCR, and webhooks stay in Kubernetes. See [Git Auth](../experience/git-auth.md), [OpenCode](../experience/opencode.md), and [OCR](../experience/ocr.md).
 * Repository configs hold no credentials.

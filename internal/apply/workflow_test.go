@@ -663,6 +663,7 @@ func TestRenderWorkConfigMapCommand(t *testing.T) {
 		contents    string
 		wantCommand []string
 		wantArgs    []string
+		wantModel   string
 	}{
 		{
 			name: "root model",
@@ -674,6 +675,7 @@ triggers:
 `,
 			wantCommand: []string{"opencode", "run"},
 			wantArgs:    []string{"--model", "anthropic/claude-sonnet-5-5", "review the order"},
+			wantModel:   "anthropic/claude-sonnet-5-5",
 		},
 		{
 			name: "workflow model overrides the root model",
@@ -686,6 +688,7 @@ triggers:
 `,
 			wantCommand: []string{"opencode", "run"},
 			wantArgs:    []string{"--model", "openai/gpt-5", "review the order"},
+			wantModel:   "openai/gpt-5",
 		},
 		{
 			name: "no model",
@@ -707,6 +710,7 @@ triggers:
 `,
 			wantCommand: []string{"opencode", "run"},
 			wantArgs:    []string{"--model", "anthropic/claude-sonnet-5-5", "review order {{body.order.id}}"},
+			wantModel:   "anthropic/claude-sonnet-5-5",
 		},
 		{
 			name: "command workflow is unchanged",
@@ -744,6 +748,9 @@ image:
 			}
 			if !slices.Equal(work.Args, tt.wantArgs) {
 				t.Errorf("args = %v, want %v", work.Args, tt.wantArgs)
+			}
+			if work.Model != tt.wantModel {
+				t.Errorf("model = %q, want %q", work.Model, tt.wantModel)
 			}
 		})
 	}

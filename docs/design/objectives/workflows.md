@@ -8,6 +8,6 @@
 
 ## Workflows
 
-* A workflow runs a command or an OpenCode prompt in a container. See [Work](../experience/work.md) and [OpenCode](../experience/opencode.md).
+* A workflow runs a command or an OpenCode prompt in a container. See [Work](../experience/work.md), [OpenCode](../experience/opencode.md), and [OCR](../experience/ocr.md).
 * A workflow can clone repositories, mount Secrets, accept JSON input, and publish JSON output. See [Git Auth](../experience/git-auth.md).
 * Octoba runs each workflow as an Argo Workflow in the repository namespace. See [Argo Workflows](../experience/argo.md).
