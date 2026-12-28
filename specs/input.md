@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Print the workflow input for a workflow command. See [Commands Design](../docs/design/commands.md#octoba-input) and [Work](work.md).
+Print the workflow input for a workflow command. See [Commands Design](../docs/design/experience/commands.md#octoba-input) and [Work](work.md).
 
 ## Requirements
 

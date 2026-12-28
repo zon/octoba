@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Define how the gateway, controller, and work step start, lose, and recover their NATS connection. See [NATS Connection Design](../docs/design/nats-connection.md).
+Define how the gateway, controller, and work step start, lose, and recover their NATS connection. See [NATS Connection Design](../docs/design/experience/nats-connection.md).
 
 ## Requirements
 
