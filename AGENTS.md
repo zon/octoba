@@ -12,14 +12,13 @@ Compute each version from its value on `main`, not from the version already on `
 * minor — new backward-compatible behavior or chart feature
 * patch — fixes and other backward-compatible changes to existing behavior
 
-See [Release Design](docs/design/release.md#version-file) for how the pipeline uses the files.
+See [Release Design](docs/design/experience/release.md#version-file) for how the pipeline uses the files.
 
 ## Zpecs
 
 * [Milestones](docs/milestones.md) - High level objectives
 * [Regressions](regressions.md) - How to organize and resolve bugs and problems found during other work
 * [Code](docs/zpecs/code.md) - Read before writing code
-  * [Architecture](docs/zpecs/architecture.md) - Read before planning code structure
   * [Dependencies](docs/zpecs/dependencies.md) - Read before adding, changing, or updating code dependencies
   * [Containers](docs/zpecs/containers.md) - Read before building or delivering a container image
 * [Prose](docs/zpecs/prose.md) - Read before writing any kind of prose

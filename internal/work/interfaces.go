@@ -52,6 +52,11 @@ type Runner interface {
 // OSFilesystem reads and writes files on the local filesystem.
 type OSFilesystem struct{}
 
+// MkdirAll creates a local directory and its parents.
+func (OSFilesystem) MkdirAll(name string, perm fs.FileMode) error {
+	return os.MkdirAll(name, perm)
+}
+
 // ReadFile reads one local file.
 func (OSFilesystem) ReadFile(name string) ([]byte, error) {
 	return os.ReadFile(name)

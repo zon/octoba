@@ -8,7 +8,7 @@ A runnable the project ships, like a server, worker, or CLI. Apps can group [spe
 
 ## Component
 
-A collection of resources in the repo that build the project. See [Architecture Format](architecture-outline.md).
+A collection of resources in the repo that build the project.
 
 ## Feature
 
@@ -36,4 +36,4 @@ A module that contains only value objects and pure functions: no I/O, no shared 
 
 ## Implementation Module
 
-A module that does the low-level work: database queries, API calls, file I/O, data transformations. See [Architecture Guidelines](architecture.md).
+A module that does the low-level work: database queries, API calls, file I/O, data transformations.

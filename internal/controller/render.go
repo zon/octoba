@@ -198,7 +198,8 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 	if workflow.DeadLetter != nil {
 		attempts = workflow.DeadLetter.Attempts
 	}
-	command, args := workCommand(workflow, effectiveModel(cfg, workflow))
+	model := effectiveModel(cfg, workflow)
+	command, args := workCommand(workflow, model)
 	git, err := resolvedGit(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("resolve git identity: %w", err)
@@ -212,6 +213,7 @@ func renderWorkConfigMap(cfg *apply.OctobaConfig, workflow *apply.OctobaWorkflow
 		Schemas:    workflowSchemas(cfg, workflow),
 		Out:        workflow.Out,
 		DeadLetter: workflow.DeadLetter,
+		Model:      model,
 		Attempts:   attempts,
 		Cron:       workflow.Cron,
 	})

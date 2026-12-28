@@ -23,7 +23,7 @@ The first release SHALL target linux/amd64 only. The image SHALL use a multi-sta
 
 ### Requirement: Work Image
 
-A work image SHALL include the `octoba` binary from a release image, `git`, and the `gh` CLI on `PATH`. A work image for a workflow with an effective model SHALL also include `opencode` on `PATH`. It SHALL keep its own base and tools. Octoba SHALL NOT check the image for the binary or tools. A workflow whose image lacks them SHALL fail when it uses them. See [Work](../docs/design/work.md#step), [OpenCode](../docs/design/opencode.md#image), and [Git Auth](../docs/design/git-auth.md#work).
+A work image SHALL include the `octoba` binary from a release image, `git`, and the `gh` CLI on `PATH`. A work image for a workflow with an effective model SHALL also include `opencode` on `PATH`. It SHALL keep its own base and tools. Octoba SHALL NOT check the image for the binary or tools. A workflow whose image lacks them SHALL fail when it uses them. See [Work](../docs/design/experience/work.md#step), [OpenCode](../docs/design/experience/opencode.md#image), and [Git Auth](../docs/design/experience/git-auth.md#work).
 
 #### Scenario: Work image copies the binary
 - GIVEN a work image that copies `/usr/local/bin/octoba` from a release image
