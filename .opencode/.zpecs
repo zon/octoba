@@ -5,7 +5,6 @@ skill .opencode/skills/update-dependency/SKILL.md
 skill .opencode/skills/update-dependency/scripts/in-kubernetes.sh
 skill .opencode/skills/update-dependency/scripts/open-update-prs.sh
 skill .opencode/skills/write-agent/SKILL.md
-skill .opencode/skills/write-architecture/SKILL.md
 skill .opencode/skills/write-project/SKILL.md
 skill .opencode/skills/write-skill/SKILL.md
 skill .opencode/skills/write-spec/SKILL.md

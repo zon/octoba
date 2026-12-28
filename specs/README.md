@@ -9,7 +9,7 @@
 - [Webhooks Config](webhooks-config.md) — validate the webhook gateway TLS and repo config and match repo URIs to their Secrets.
 - [Webhooks](webhooks.md) — deploy the webhook gateway and publish signed GitHub events to the stream.
 - [Message Dispatch](message-dispatch.md) — consume the stream and create Argo Workflows from trigger messages.
-- [Work](work.md) — run a trigger or schedule workflow step, validate its bodies, publish its outputs, and dead-letter failures.
+- [Work](work.md) — run a trigger or schedule workflow step, set up OCR credentials, validate its bodies, publish its outputs, and dead-letter failures.
 - [NATS Connection](nats-connection.md) — start, lose, and recover the NATS connection, and gateway readiness.
 - [Validate](validate.md) — check an output subject and payload before publishing.
 - [Output](output.md) — check an output and write its output file before publishing.
