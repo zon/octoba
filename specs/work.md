@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Run one workflow step from a dispatched message or a scheduled run, validate its input and output schemas, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/work.md), [Dead Letter Design](../docs/design/dead-letter.md), [Config Specification](config.md#requirement-input-mapping), [Schema Specification](schema.md), and [Schedule Specification](schedule.md).
+Run one workflow step from a dispatched message or a scheduled run, validate its input and output schemas, publish its outputs, and dead-letter failures. See [Work Design](../docs/design/experience/work.md), [Dead Letter Design](../docs/design/experience/dead-letter.md), [Config Specification](config.md#requirement-input-mapping), [Schema Specification](schema.md), and [Schedule Specification](schedule.md).
 
 ## Requirements
 
@@ -128,7 +128,7 @@ A scalar value SHALL resolve as its text. An object or array SHALL resolve as co
 
 ### Requirement: Repository Cloning
 
-`octoba work` SHALL read the repo list from the work ConfigMap. Before it runs the command, it SHALL clone each repo into `/workspace/<dir>`, where `<dir>` is the repo directory. It SHALL choose the transport from the repo `uri`. See [Git Auth](../docs/design/git-auth.md).
+`octoba work` SHALL read the repo list from the work ConfigMap. Before it runs the command, it SHALL clone each repo into `/workspace/<dir>`, where `<dir>` is the repo directory. It SHALL choose the transport from the repo `uri`. See [Git Auth](../docs/design/experience/git-auth.md).
 
 For an SSH repo, it SHALL clone `git@<host>:<path>` with the private key at `/etc/octoba/git/ssh-privatekey`. When the mounted Secret has `ssh-knownhosts`, it SHALL verify the host keys with that file. Otherwise it SHALL use the work image's known hosts.
 
@@ -312,6 +312,51 @@ Commits and annotated tags the workflow command creates SHALL use the configured
 - THEN the commit author and committer name is `ralph-zon[bot]`
 - AND the commit author and committer email is `ralph-zon[bot]@users.noreply.github.com`
 
+### Requirement: OCR Credentials
+
+When the work ConfigMap holds a model, `octoba work` SHALL read the OpenCode config at `/etc/opencode/opencode.json` and write an OCR config before it runs the command. It SHALL set `provider` to the model provider, `model` to the model name before any `#`, and copy each non-empty key from `providers.<provider>.settings.apiKey` to `providers.<provider>.api_key`.
+
+It SHALL write the file at `<ocr-home>/config.json`, where `<ocr-home>` is `OCR_HOME` when set, otherwise `$HOME/.opencodereview`. The file SHALL have mode 0600.
+
+It SHALL skip setup when the work ConfigMap holds no model or the OpenCode config is absent. It SHALL fail the step with exit code 1 when the model is invalid, the OpenCode config is invalid, or the model provider has no key. It MUST NOT run the command after a setup failure.
+
+#### Scenario: OCR config is written
+
+- GIVEN a work ConfigMap with model `deepseek/deepseek-flash#high`
+- AND an OpenCode config with a key for `deepseek`
+- WHEN `octoba work` runs
+- THEN it writes `provider: deepseek` and `model: deepseek-flash` in the OCR config
+- AND the OCR config holds the `deepseek` API key
+- AND it runs the command after writing the file
+
+#### Scenario: OCR_HOME overrides the config directory
+
+- GIVEN an environment with `OCR_HOME` set
+- WHEN `octoba work` writes the OCR config
+- THEN it writes `<OCR_HOME>/config.json`
+
+#### Scenario: No model skips OCR setup
+
+- GIVEN a work ConfigMap without a model
+- WHEN `octoba work` runs
+- THEN it writes no OCR config
+
+#### Scenario: Missing OpenCode config skips OCR setup
+
+- GIVEN a work ConfigMap with a model
+- AND no OpenCode config at `/etc/opencode/opencode.json`
+- WHEN `octoba work` runs
+- THEN it writes no OCR config
+- AND it runs the command
+
+#### Scenario: Missing provider key fails setup
+
+- GIVEN a work ConfigMap with a model
+- AND an OpenCode config without a key for its provider
+- WHEN `octoba work` runs
+- THEN it exits with code 1
+- AND it does not run the command
+
 ### Requirement: Command Execution
 
 `octoba work` SHALL set each output's environment variable to its file path. It SHALL add the directory holding the Octoba binary to `PATH`, so the command can run `octoba validate` and `octoba output`.
@@ -468,7 +513,7 @@ The work ConfigMap SHALL hold the workflow's dead letter and attempt limit. A wo
 
 In trigger mode, after a work failure that follows a successful fetch and input validation, `octoba work` SHALL publish the work dead letter only on the last attempt. Every attempt SHALL exit with code 1 so Argo retries the earlier attempts. A dead-letter publish failure SHALL fail the step.
 
-In trigger mode, the dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body. An input failure SHALL use phase `input`.
+In trigger mode, the dead letter SHALL carry the envelope and `Octoba-*` headers in the [Dead Letter Design](../docs/design/experience/dead-letter.md#envelope) with phase `work`, the failed attempt starting at 1, and the failure text. The source message SHALL hold the stream, epoch, sequence, subject, headers, and JSON body. An input failure SHALL use phase `input`.
 
 In trigger mode, `Nats-Msg-Id` SHALL be deterministic from the source stream, stream epoch, message sequence, target namespace, workflow name, and phase. An input failure and a work failure for the same source message SHALL have different `Nats-Msg-Id` values. A retry within the duplicate window MUST NOT publish a second dead letter.
 

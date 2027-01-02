@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Validate the Helm webhook gateway config values, render them into the chart's `webhooks` ConfigMap, and match repository URIs to their Secrets. See [Webhooks Config Design](../docs/design/webhooks-config.md), [Webhooks Design](../docs/design/webhooks.md#routing), [Config Webhooks](config.md#requirement-webhooks), and [OctobaConfig](octoba-config.md#requirement-webhook-routes).
+Validate the Helm webhook gateway config values, render them into the chart's `webhooks` ConfigMap, and match repository URIs to their Secrets. See [Webhooks Config Design](../docs/design/experience/webhooks-config.md), [Webhooks Design](../docs/design/experience/webhooks.md#routing), [Config Webhooks](config.md#requirement-webhooks), and [OctobaConfig](octoba-config.md#requirement-webhook-routes).
 
 ## Requirements
 

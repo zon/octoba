@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Consume the stream and create Argo Workflows for each trigger in an [`OctobaConfig`](octoba-config.md). The controller owns one durable consumer per config that has triggers and records its state in `status`. Schedules start workflows without the consumer. See [Consumers Design](../docs/design/consumers.md), [Controller Design](../docs/design/controller.md), and [Schedule](schedule.md).
+Consume the stream and create Argo Workflows for each trigger in an [`OctobaConfig`](octoba-config.md). The controller owns one durable consumer per config that has triggers and records its state in `status`. Schedules start workflows without the consumer. See [Consumers Design](../docs/design/experience/consumers.md), [Controller Design](../docs/design/experience/controller.md), and [Schedule](schedule.md).
 
 ## Requirements
 
@@ -495,7 +495,7 @@ It SHALL acknowledge the message once every matching workflow resolves.
 
 ### Requirement: Dispatch Dead Letters
 
-The controller SHALL publish a dead letter when a trigger workflow cannot be created. A schedule has no dispatch phase and no dispatch dead letter. The envelope and headers SHALL follow the [Dead Letter](../docs/design/dead-letter.md) contract with phase `dispatch`.
+The controller SHALL publish a dead letter when a trigger workflow cannot be created. A schedule has no dispatch phase and no dispatch dead letter. The envelope and headers SHALL follow the [Dead Letter](../docs/design/experience/dead-letter.md) contract with phase `dispatch`.
 
 It SHALL set `Nats-Msg-Id` from the source stream, stream epoch, sequence, target namespace, workflow name, and phase.
 

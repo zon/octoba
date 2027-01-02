@@ -30,6 +30,7 @@ type Config struct {
 	Schemas    map[string]map[string]any `yaml:"schemas,omitempty"`
 	Out        []config.Output           `yaml:"out,omitempty"`
 	DeadLetter *config.DeadLetter        `yaml:"deadLetter,omitempty"`
+	Model      string                    `yaml:"model,omitempty"`
 	Attempts   int                       `yaml:"attempts"`
 	Cron       string                    `yaml:"cron,omitempty"`
 }
