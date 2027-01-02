@@ -136,6 +136,9 @@ func TestWorkImageHasOpenCode(t *testing.T) {
 	if !strings.Contains(text, "/root/.opencode/bin") {
 		t.Errorf("work image Containerfile %s does not add opencode to PATH", path)
 	}
+	if packages := apkPackages(text); !packages["libstdc++"] {
+		t.Errorf("work image Containerfile %s does not install libstdc++ needed by opencode", path)
+	}
 }
 
 func apkPackages(containerfile string) map[string]bool {
