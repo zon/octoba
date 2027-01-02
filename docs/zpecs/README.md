@@ -5,14 +5,12 @@ The document formats and standards for spec-driven development with AI coding ag
 ## Formats
 
 - [Spec](specs.md) — behavior contracts: structured requirements and scenarios
-- [Architecture](architecture-outline.md) — the components of an application, in YAML
 - [Project](project.md) — a list of requirements for a coding agent to work through
 
 ## Standards
 
 - [Development Process](process.md) — the layered process from milestones to regressions
-- [Design](design.md) — how to write high level design docs
-- [Architecture](architecture.md) — component placement, and what belongs in each component type
+- [Design](design.md) — how to write objective and experience design docs
 - [Writing Requirements](requirements.md) — what makes a good unit of work
 - [Agent Prompts](prompts.md) — how to structure a single-task prompt
 - [Dependencies](dependencies.md) — when to use one instead of writing your own, and which to hold back

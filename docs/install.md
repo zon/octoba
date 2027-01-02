@@ -1,12 +1,12 @@
 # Install
 
-How to install an Octoba release. See [Release](design/release.md) for the image, version, and pipeline. To upgrade an existing install, see [Upgrade](upgrade.md).
+How to install an Octoba release. See [Release](design/experience/release.md) for the image, version, and pipeline. To upgrade an existing install, see [Upgrade](upgrade.md).
 
 ## Prerequisites
 
-* A Kubernetes cluster with [Argo Workflows](design/argo.md).
-* NATS 2.10 or later with JetStream and the stream described in [Cluster Config](design/cluster-config.md#stream).
-* The NATS Secret described in [Cluster Config](design/cluster-config.md#secret).
+* A Kubernetes cluster with [Argo Workflows](design/experience/argo.md).
+* NATS 2.10 or later with JetStream and the stream described in [Cluster Config](design/experience/cluster-config.md#stream).
+* The NATS Secret described in [Cluster Config](design/experience/cluster-config.md#secret).
 
 ## Steps
 
@@ -17,11 +17,11 @@ go install github.com/zon/octoba/cmd/octoba@v1.2.3
 octoba --version
 ```
 
-Use a release tag in place of `v1.2.3`. See [Release Version](design/release.md#version) and [Version Command](design/commands.md#octoba---version).
+Use a release tag in place of `v1.2.3`. See [Release Version](design/experience/release.md#version) and [Version Command](design/experience/commands.md#octoba---version).
 
 ### 2. Create the namespaces, NATS Secret, and stream
 
-The [Helm chart](design/helm.md) does not create namespaces. Create the Octoba namespace and one namespace for each repository:
+The [Helm chart](design/experience/helm.md) does not create namespaces. Create the Octoba namespace and one namespace for each repository:
 
 ```sh
 kubectl create namespace octoba
@@ -35,7 +35,7 @@ List the same namespaces in the chart values in step 4.
 kubectl apply -f nats-secret.yaml
 ```
 
-The Secret must hold the keys for one auth method. See [Cluster Config](design/cluster-config.md#secret).
+The Secret must hold the keys for one auth method. See [Cluster Config](design/experience/cluster-config.md#secret).
 
 ```yaml
 apiVersion: v1
@@ -49,7 +49,7 @@ stringData:
   password: <password>
 ```
 
-Create the stream named by `nats.stream` with JetStream. It must use `limits` retention and cover the dispatch deadline. See [Cluster Config](design/cluster-config.md#stream).
+Create the stream named by `nats.stream` with JetStream. It must use `limits` retention and cover the dispatch deadline. See [Cluster Config](design/experience/cluster-config.md#stream).
 
 ### 3. Check the cluster
 
@@ -60,7 +60,7 @@ octoba bootstrap \
   --nats-stream octoba
 ```
 
-The command checks the Secret and stream. It changes no resources. See [Bootstrap](design/commands.md#octoba-bootstrap) and [Cluster Config](design/cluster-config.md#connection).
+The command checks the Secret and stream. It changes no resources. See [Bootstrap](design/experience/commands.md#octoba-bootstrap) and [Cluster Config](design/experience/cluster-config.md#connection).
 
 ### 4. Install the Helm chart first
 
@@ -97,9 +97,9 @@ helm install octoba oci://ghcr.io/zon/charts/octoba \
   --values values.yaml
 ```
 
-The chart expects the Octoba namespace and every `repoNamespaces` entry to exist. It installs the `OctobaConfig` CRD, the controller Deployment, the shared RBAC, and the per-namespace RoleBindings and `octoba-nats` Secret copies. See [Helm](design/helm.md#resources).
+The chart expects the Octoba namespace and every `repoNamespaces` entry to exist. It installs the `OctobaConfig` CRD, the controller Deployment, the shared RBAC, and the per-namespace RoleBindings and `octoba-nats` Secret copies. See [Helm](design/experience/helm.md#resources).
 
-Use the release version without `v` as the chart version and image tag. See [Release Image](design/release.md#image) and [Release Version](design/release.md#version).
+Use the release version without `v` as the chart version and image tag. See [Release Image](design/experience/release.md#image) and [Release Version](design/experience/release.md#version).
 
 ### 5. Build each workflow image with the `octoba` binary
 
@@ -111,7 +111,7 @@ COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 
 Install `git` and the [gh](https://cli.github.com/) CLI in the image. The work step uses `gh` for HTTPS Git auth.
 
-Use an image from the same major version as the cluster. See [Work Image](design/release.md#work-image) and [Work](design/work.md#step). Octoba does not check the image for the binary or tools. A missing binary or tool fails when a workflow uses it.
+Use an image from the same major version as the cluster. See [Work Image](design/experience/release.md#work-image) and [Work](design/experience/work.md#step). Octoba does not check the image for the binary or tools. A missing binary or tool fails when a workflow uses it.
 
 ### 6. Add `.octoba/config.yaml` to each repository and run `octoba apply`
 
@@ -121,11 +121,11 @@ Point each workflow image at the image from step 5. Run the command in every rep
 octoba apply
 ```
 
-The command uses the Git origin as the repository. Pass `--repo` to override it. It converts the config to an `OctobaConfig` and waits for the controller to report `Ready`. See [Config Image](design/config.md#image), [Config Triggers](design/config.md#triggers), [Apply](design/commands.md#octoba-apply), and [Argo Workflows](design/argo.md#workflows).
+The command uses the Git origin as the repository. Pass `--repo` to override it. It converts the config to an `OctobaConfig` and waits for the controller to report `Ready`. See [Config Image](design/experience/config.md#image), [Config Triggers](design/experience/config.md#triggers), [Apply](design/experience/commands.md#octoba-apply), and [Argo Workflows](design/experience/argo.md#workflows).
 
 ### 7. Enable webhooks when the cluster receives GitHub webhooks
 
-Create one repo Secret per repository in the Octoba namespace with the GitHub webhook secret under the `secret` key. See [Webhooks Config](design/webhooks-config.md#repos).
+Create one repo Secret per repository in the Octoba namespace with the GitHub webhook secret under the `secret` key. See [Webhooks Config](design/experience/webhooks-config.md#repos).
 
 For TLS, use cert-manager when the cluster has it, or create the TLS Secret yourself.
 
@@ -169,4 +169,4 @@ webhooks:
 
 Run `octoba apply` in the repository. The controller adds the webhook subject to the stream and writes the route to the `webhook-routes` ConfigMap. The gateway reloads the route. Run `octoba apply` again after you change a webhook.
 
-See [Config Webhooks](design/config.md#webhooks), [Webhooks Config](design/webhooks-config.md), [Webhook TLS](design/webhooks.md#tls), [Webhooks](design/webhooks.md#routing), and [Helm](design/helm.md#webhooks).
+See [Config Webhooks](design/experience/config.md#webhooks), [Webhooks Config](design/experience/webhooks-config.md), [Webhook TLS](design/experience/webhooks.md#tls), [Webhooks](design/experience/webhooks.md#routing), and [Helm](design/experience/helm.md#webhooks).
