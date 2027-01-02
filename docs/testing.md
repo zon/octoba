@@ -33,7 +33,7 @@ Inject the clock and any hash seed. A test must not depend on the current time o
 
 ## Unit Tests
 
-Unit tests carry most of the suite. Cover the rules in [Config](design/config.md), [Commands](design/commands.md), and [Consumers](design/consumers.md):
+Unit tests carry most of the suite. Cover the rules in [Config](design/experience/config.md), [Commands](design/experience/commands.md), and [Consumers](design/experience/consumers.md):
 
 * Config defaults and every validation error
 * Repository and workflow names, including the 63 character limit and collisions
@@ -49,15 +49,15 @@ Use table-driven tests. Fuzz config parsing, subject matching, and name normaliz
 
 ## Seam Tests
 
-Drive the controller against fakes. Cover every case in [Startup](design/consumers.md#startup), and the replace steps with a crash before and after the status write. Add epoch mismatch, config deletion, re-apply, replay, retry, deadline, abandon, and a failed dead-letter publish.
+Drive the controller against fakes. Cover every case in [Startup](design/experience/consumers.md#startup), and the replace steps with a crash before and after the status write. Add epoch mismatch, config deletion, re-apply, replay, retry, deadline, abandon, and a failed dead-letter publish.
 
 Test the authoring config conversion to `OctobaConfig`. Cover every shorthand, default workflow name, and invalid field. Test the controller status reasons for a missing Secret, a rejected subject, and a namespace without access.
 
-Test [`octoba work`](design/work.md) with a temporary directory and a fake runner. Cover exit codes 0, 1, and 3, a missing output with and without a default, an empty output, invalid JSON, a payload that is too large, and the message ID.
+Test [`octoba work`](design/experience/work.md) with a temporary directory and a fake runner. Cover exit codes 0, 1, and 3, a missing output with and without a default, an empty output, invalid JSON, a payload that is too large, and the message ID.
 
-Test the [webhook gateway](design/webhooks.md) with `httptest`. Cover each response code, URI normalization, route selection and reloads, independent event and filter evaluation, multi-subject publishing, header copying, HMAC verification, message IDs, and store failures.
+Test the [webhook gateway](design/experience/webhooks.md) with `httptest`. Cover each response code, URI normalization, route selection and reloads, independent event and filter evaluation, multi-subject publishing, header copying, HMAC verification, message IDs, and store failures.
 
-Test [`octoba validate`](design/commands.md#octoba-validate-subject-file) with files, standard input, a payload limit, and each exit code.
+Test [`octoba validate`](design/experience/commands.md#octoba-validate-subject-file) with files, standard input, a payload limit, and each exit code.
 
 Run seam tests with `-race`.
 

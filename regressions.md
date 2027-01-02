@@ -10,4 +10,4 @@ The controller and webhooks deployments set no `securityContext`, so every rollo
 
 ## Default workflow names use `config`, not the repository identifier
 
-The [config design](docs/design/config.md#workflow) says a default workflow name is `<repository identifier>-<subject pattern>`. `internal/config` resolves the name from the constant `config`, so every repository in a namespace produces the same names, for example `config-orders-created`. Two repositories with the same subject pattern then collide on `NameConflict`. Name resolution needs the repository identity, which apply resolves after config load.
+The [config design](docs/design/experience/config.md#workflow) says a default workflow name is `<repository identifier>-<subject pattern>`. `internal/config` resolves the name from the constant `config`, so every repository in a namespace produces the same names, for example `config-orders-created`. Two repositories with the same subject pattern then collide on `NameConflict`. Name resolution needs the repository identity, which apply resolves after config load.

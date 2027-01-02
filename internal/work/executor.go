@@ -15,20 +15,23 @@ import (
 
 // Executor performs the side effects for a work plan.
 type Executor struct {
-	Filesystem   Filesystem
-	Clock        Clock
-	Runner       Runner
-	Cloner       Cloner
-	Tokens       TokenSource
-	Publisher    MessagePublisher
-	Environ      func() []string
-	Executable   string
-	WorkspaceDir string
-	GitDir       string
-	Stdin        io.Reader
-	Stdout       io.Writer
-	Stderr       io.Writer
-	Signals      <-chan os.Signal
+	Filesystem         Filesystem
+	Clock              Clock
+	Runner             Runner
+	Cloner             Cloner
+	Tokens             TokenSource
+	Publisher          MessagePublisher
+	Environ            func() []string
+	Executable         string
+	WorkspaceDir       string
+	GitDir             string
+	OpenCodeConfigPath string
+	OCRHome            string
+	Getenv             func(string) string
+	Stdin              io.Reader
+	Stdout             io.Writer
+	Stderr             io.Writer
+	Signals            <-chan os.Signal
 }
 
 // Execute writes every input file and runs the work command.
@@ -45,6 +48,10 @@ func (e *Executor) Execute(ctx context.Context, plan *Plan) error {
 		if err := filesystem.WriteFile(input.Path, input.Data, 0o644); err != nil {
 			return e.fail(ctx, plan, fmt.Errorf("write input file %q: %w", input.Path, err))
 		}
+	}
+
+	if err := setupOCRConfig(plan.Config, e.OpenCodeConfigPath, e.OCRHome, e.Getenv, filesystem); err != nil {
+		return e.fail(ctx, plan, err)
 	}
 
 	tokens, err := e.tokenSource(plan.Config.Repos, e.gitDirectory())

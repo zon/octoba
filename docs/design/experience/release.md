@@ -8,7 +8,7 @@ Octoba ships one public container image at `ghcr.io/zon/octoba`. It holds the `o
 
 The controller and webhook gateway run the image directly. See [Commands](commands.md).
 
-The image uses a multi-stage build and a minimal base. See [Container Standard](../zpecs/containers.md).
+The image uses a multi-stage build and a minimal base. See [Container Standard](../../zpecs/containers.md).
 
 ### Work Image
 
@@ -21,6 +21,8 @@ COPY --from=ghcr.io/zon/octoba:1.2.3 /usr/local/bin/octoba /usr/local/bin/octoba
 Install `git` and the [gh](https://cli.github.com/) CLI with the image's package manager. The work step uses `gh` for HTTPS Git auth and gives the workflow command an installation token for `gh`. See [Git Auth](git-auth.md#https) and [Git Auth Commands](git-auth.md#commands).
 
 A work image that runs `opencode` installs it with the OpenCode installer and pins the version.
+
+A work image that runs `ocr` includes it on `PATH`. OCR uses the same model and provider keys as OpenCode. See [OCR](ocr.md).
 
 A work image should use a binary from the same major version as the cluster. It keeps its own base and tools. Octoba does not check the image for the binary or tools. A workflow without them fails when it uses them. See [Work](work.md#step).
 
@@ -47,7 +49,7 @@ The `VERSION` file at the repository root holds the next prod app release as `<m
 
 Set each version relative to `main`: increment its major, minor, or patch number once to match the upcoming changes. Do not increment a version already on `dev`. With no `VERSION` on `main`, the newest prod tag without `v` sets the app base. With no prod tag, the app base is `0.0.0`. With no chart version on `main`, the chart base is `0.0.0`.
 
-`VERSION` covers the app changes in the pull request that writes it and every unreleased app change already on `dev`. The chart version covers the chart changes in the pull request and every unreleased chart change already on `dev`. Bump the chart version only when the chart changes. Set the highest level each combined change needs. Keep a version while `dev` already holds it. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit each changed version before posting each pull request. See [AGENTS.md](../../AGENTS.md).
+`VERSION` covers the app changes in the pull request that writes it and every unreleased app change already on `dev`. The chart version covers the chart changes in the pull request and every unreleased chart change already on `dev`. Bump the chart version only when the chart changes. Set the highest level each combined change needs. Keep a version while `dev` already holds it. A smaller pull request does not lower it while larger changes are still unreleased. Write and commit each changed version before posting each pull request. See [AGENTS.md](../../../AGENTS.md).
 
 The pipeline fails when `VERSION` or the `chart/Chart.yaml` version is not semver.
 
@@ -106,7 +108,7 @@ Octoba needs a Kubernetes cluster with Argo Workflows, a NATS JetStream stream, 
 
 The [Helm chart](helm.md) uses the release image for the controller and, when `webhooks.enabled` is true, the webhook gateway. The chart version comes from `chart/Chart.yaml`. The image tag comes from `VERSION`. Work images include the `octoba` binary from the same major version. See [Work image](#work-image).
 
-[Install](../install.md) gives the steps. [README](../../README.md) links it.
+[Install](../../install.md) gives the steps. [README](../../../README.md) links it.
 
 ## Upgrade
 
@@ -118,8 +120,8 @@ Rename the repository config `workflows` map to `triggers` before you re-apply. 
 
 Rebuild work images when moving to a new major version. See [Work image](#work-image).
 
-[Upgrade](../upgrade.md) gives the steps and names any flag changes.
+[Upgrade](../../upgrade.md) gives the steps and names any flag changes.
 
 ## Verification
 
-The kind suite builds the image, loads it into the cluster, installs the chart, and runs the CLI. It proves install, apply, status, dispatch, work, webhooks, delete, and replay as one flow. The suite uses the built image for the controller and the webhook gateway. Its work image includes the binary from the built image. See [Testing](../testing.md).
+The kind suite builds the image, loads it into the cluster, installs the chart, and runs the CLI. It proves install, apply, status, dispatch, work, webhooks, delete, and replay as one flow. The suite uses the built image for the controller and the webhook gateway. Its work image includes the binary from the built image. See [Testing](../../testing.md).
